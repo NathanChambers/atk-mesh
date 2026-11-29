@@ -183,10 +183,10 @@ fn guidance(requirement: &str) -> &'static str {
             "Record intended use, scale, geometry versus material detail, and uncertain features."
         }
         "reference" => {
-            "Register an approved reference or assess a saved part plan as a shape_brief. Identify the authoritative geometry targets and record inferred features."
+            "Use help topic reference-preparation to choose a modeling method and identify the most useful missing view. Register an approved reference or assess a saved part plan as a shape_brief. Record inferred features."
         }
         "primary_forms" => {
-            "Read the reference and a matching capture. Assess silhouette, proportions, taper, and attachment alignment; repair discrepancies before detailing."
+            "Follow blockout-review for a matched concept and mesh comparison, a material close-up and a true profile before detailing. Record each mismatch and the correction it needs."
         }
         "views" => {
             "Read at least two distinct camera views. Check thickness, depth, clearances and hidden assumptions; use cross-sections when relevant."
@@ -399,9 +399,9 @@ impl Workflow {
             "command":{"command":"workflow_part_plan"},
             "record_command":{"command":"workflow_part_plan","plan":{"parts":[{"name":"REPLACE with part name","silhouette_views":["side"],"profiles":[{"view":"side","outline":"REPLACE with the shape and where it changes","basis":"observed","checkpoints":["REPLACE with a visible landmark or intended proportion"]}]}],"relationships":[]}},
             "prompts":[
-                "Before blockout, list major parts and the views where each controls the silhouette. Identify which parts should follow a common outer form.",
+                "Before blockout, list major parts and assign the views that control each part's silhouette or fit. Identify which parts should follow a common outer form.",
                 "For silhouette-driving parts, record the target outline in each key view. Include taper direction, main section changes, major proportions, and where edges should stay sharp or roll over.",
-                "Mark each target profile observed or inferred. Check its landmarks in a matched view or section before accepting primary forms. Review profiles flagged by missing_profile_views.",
+                "Mark source-visible profiles observed and generated or guessed details inferred. Review missing_profile_views and inferred profiles. Propose the one shot most likely to change a modeling decision. Check the profile landmarks in a matched view or section before accepting primary forms.",
                 "For each important pair, describe how the interface should read, how it will be built, and what is inferred from the reference.",
                 "Use a shared mating profile for fitted separate parts. Bind planned parts to object and collection IDs as they are built. Check sections through the seam and preview one likely edit before detailing."
             ]
@@ -662,7 +662,7 @@ impl Workflow {
             ),
             (_, Some("reference")) => (
                 "prepare_references",
-                "Register and assess a reference, or record a part plan and assess it with basis: shape_brief and an empty evidence array.",
+                "Choose the simplest modeling method that answers the shape question. Record the profiles that control the form and propose one missing view if it would change the build. Register and assess a reference, or assess the part plan with basis: shape_brief and an empty evidence array.",
                 "reference-preparation",
                 json!({"command":"help","topic":"reference-preparation"}),
             ),
@@ -707,7 +707,7 @@ impl Workflow {
                 }
                 (
                     "review_primary_forms",
-                    "Compare the main masses as soon as they exist. Inspect silhouette, relative dimensions and attachment placement before adding detail. Refresh evidence after relevant changes.",
+                    "Match the concept view as soon as the main masses exist. Open a separate material close-up and true profile. Check crown, taper, feature inset, attachments and contact against the part plan. Record corrections before detailing and refresh evidence after edits.",
                     "blockout-review",
                     comparison,
                 )

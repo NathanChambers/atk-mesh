@@ -1344,7 +1344,7 @@
       },
       {
         "name": "loft",
-        "description": "Join ordered cross sections into a mesh surface.",
+        "description": "Build a mesh surface between known 3D cross sections or existing vertex loops. Sections must have matching vertex counts and be ordered so corresponding vertices share the same index.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1739,7 +1739,7 @@
       },
       {
         "name": "object_profile",
-        "description": "Generate a profile object along an ordered source chain.",
+        "description": "Build trim or a rail at a specified offset, width, and depth along an existing ordered edge chain. The chain must lie in an XY plane.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2398,7 +2398,7 @@
       },
       {
         "name": "reference_guides",
-        "description": "Convert image-space traces to camera rays and emit an SVG or JSON artifact. Optional world-to-pixel anchors fit a camera.",
+        "description": "Use pixel traces to guide modeling with an SVG overlay or JSON camera rays, with optional world-to-pixel anchors to fit a perspective camera. The guides leave feature depth unspecified.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -4346,7 +4346,7 @@
       },
       {
         "name": "visual_hull",
-        "description": "Build an approximate outer volume from segmented camera views and write OBJ or native project JSON.",
+        "description": "Estimate outer proportions for a blockout from two or more camera-aligned silhouette masks and 3D bounds. Use the OBJ or native project JSON as a guide and model recesses and attachment interfaces separately.",
         "inputSchema": {
           "type": "object",
           "properties": {

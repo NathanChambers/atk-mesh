@@ -30,7 +30,7 @@ impl Drop for Scratch {
 pub(super) fn tool() -> Value {
     command_catalog::tool(
         "reconstruct_volume",
-        "Generate an editable full-volume mesh candidate from a masked image using local TripoSR inference.",
+        "Use local TripoSR to generate a rough editable volume from a single PNG with an optional mask. The model infers hidden surfaces and details from that view.",
         json!({
             "type":"object",
             "properties":{

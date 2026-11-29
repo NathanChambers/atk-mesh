@@ -27,13 +27,13 @@ pub(crate) fn tools() -> [Value; 3] {
         "required":["camera","mask","depth","distance_range"],
         "additionalProperties":false
     });
-    let depth_mesh = crate::command_catalog::tool("depth_mesh", "Back-project a masked depth PNG into an editable open surface.", json!({
+    let depth_mesh = crate::command_catalog::tool("depth_mesh", "Build an editable surface from a masked depth PNG, a calibrated camera, and a known distance range. The mesh is open and follows only the surface visible in that view.", json!({
         "type":"object",
         "properties":{"view":view,"output_path":{"type":"string"}},
         "required":["view","output_path"],
         "additionalProperties":false
     }));
-    let fit_depth = crate::command_catalog::tool("fit_depth", "Fit selected visible vertices in a saved project toward masked depth samples and optional landmark pixels.", json!({
+    let fit_depth = crate::command_catalog::tool("fit_depth", "Correct a local region of a saved project using calibrated masked depth and optional pixel landmarks. The fit applies bounded moves to selected vertices visible in that view.", json!({
         "type":"object",
         "properties":{
             "view":view,"output_path":{"type":"string"},"project":{"type":"string"},
