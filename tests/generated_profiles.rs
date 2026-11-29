@@ -32,6 +32,66 @@ fn interpolated_loft_matches_explicit_sections() {
 }
 
 #[test]
+fn loft_and_quad_strip_report_warped_spans_and_roll_back() {
+    let start = [[4, 0, 0], [5, 0, 0], [6, 0, 0]];
+    let middle = [[4, 1, 0], [5, 1, 0], [6, 1, 0]];
+    let warped = [[4, 2, 0], [5, 2, 0], [6, 2, 1]];
+    let mut document = Document::default();
+    let before = document.execute(json!({"command":"save"})).unwrap();
+
+    for (command, section, contours) in [
+        ("loft", 1, vec![start, middle, warped]),
+        ("quad_strip", 0, vec![middle, warped]),
+    ] {
+        let request = json!({"command":command,"name":"Warped","closed":false,"contours":contours});
+        let error = document.execute(request.clone()).unwrap_err();
+        let next_section = section + 1;
+        let location = format!(
+            "{command} side between sections {section} and {next_section}, span 1 (vertex indices 1 and 2, zero-based)"
+        );
+        assert!(error.contains(&location), "{error}");
+        assert!(
+            error.contains("operation requires a planar face"),
+            "{error}"
+        );
+        assert_eq!(document.execute(json!({"command":"save"})).unwrap(), before);
+
+        let transaction = json!({
+            "command":"transaction","commit":true,"commands":[
+                {"command":"object_create_box","name":"Earlier edit","min":[8,0,0],"max":[9,1,1]},
+                request
+            ]
+        });
+        let transaction_error = document.execute(transaction).unwrap_err();
+        assert_eq!(
+            transaction_error,
+            format!("transaction step 1 ({command}): {error}")
+        );
+        assert_eq!(document.execute(json!({"command":"save"})).unwrap(), before);
+    }
+}
+
+#[test]
+fn loft_reports_the_nonplanar_cap_section_and_rolls_back() {
+    let start = [[4, 0, 0], [5, 0, 0], [5, 1, 0], [4, 1, 1]];
+    let end = start.map(|[x, y, z]| [x, y, z + 2]);
+    let mut document = Document::default();
+    let before = document.execute(json!({"command":"save"})).unwrap();
+
+    for (cap, section) in [("start", 0), ("end", 1)] {
+        let mut request = json!({"command":"loft","name":"Warped cap","contours":[start,end]});
+        request[format!("cap_{cap}")] = json!(true);
+
+        let error = document.execute(request).unwrap_err();
+        assert_eq!(
+            error,
+            format!("loft {cap} cap at section {section} must be planar")
+        );
+        assert_eq!(document.execute(json!({"command":"save"})).unwrap(), before);
+    }
+}
+
+#[test]
 fn radial_taper_and_ridge_match_explicit_samples() {
     let create = || {
         let mut document = Document::default();

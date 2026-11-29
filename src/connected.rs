@@ -107,21 +107,28 @@ pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Valu
             rings.push(ring);
         }
     }
+    let command = if strip { "quad_strip" } else { "loft" };
     let mut faces = vec![];
-    for pair in rings.windows(2) {
+    for (section, pair) in rings.windows(2).enumerate() {
+        let next_section = section + 1;
         for i in 0..if closed { count } else { count - 1 } {
             let j = (i + 1) % count;
             let quad = vec![pair[0][i], pair[0][j], pair[1][j], pair[1][i]];
-            topology::convex_face(mesh, &quad)?;
-            faces.push(mesh.add_face(quad)?);
+            let side_error = |error| {
+                format!(
+                    "{command} side between sections {section} and {next_section}, span {i} (vertex indices {i} and {j}, zero-based): {error}"
+                )
+            };
+            topology::convex_face(mesh, &quad).map_err(side_error)?;
+            faces.push(mesh.add_face(quad).map_err(side_error)?);
         }
     }
-    for (enabled, ring, reverse) in [
-        (cap_start, &rings[0], true),
-        (cap_end, rings.last().unwrap(), false),
+    for (enabled, section, cap_name, reverse) in [
+        (cap_start, 0, "start", true),
+        (cap_end, rings.len() - 1, "end", false),
     ] {
         if enabled {
-            let mut cap = ring.clone();
+            let mut cap = rings[section].clone();
             if reverse {
                 cap.reverse();
             }
@@ -134,7 +141,9 @@ pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Valu
                 .iter()
                 .any(|id| dot(sub(mesh.vertices[id], origin), normal).abs() > 1e-8)
             {
-                return Err("loft end cap must be planar".into());
+                return Err(format!(
+                    "{command} {cap_name} cap at section {section} must be planar"
+                ));
             }
             let points: Vec<_> = cap
                 .iter()
@@ -145,8 +154,11 @@ pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Valu
                     ]
                 })
                 .collect();
-            for triangle in crate::shaping::polygon_triangles(&points)? {
-                faces.push(mesh.add_face(triangle.map(|i| cap[i]).to_vec())?);
+            let cap_error =
+                |error| format!("{command} {cap_name} cap at section {section}: {error}");
+            for triangle in crate::shaping::polygon_triangles(&points).map_err(cap_error)? {
+                let vertices = triangle.map(|i| cap[i]).to_vec();
+                faces.push(mesh.add_face(vertices).map_err(cap_error)?);
             }
         }
     }
