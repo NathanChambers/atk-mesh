@@ -677,7 +677,7 @@ test('viewer launch opens the workspace picker and discovers newly saved project
         paths.push('.mesh/fuel');
         now += 5000;
         await poll();
-        assert.deepEqual(element('workspace-results').children.map(option => option.textContent), paths);
+        assert.deepEqual(element('workspace-results').children.map(option => option.getAttribute('data-workspace')), paths);
     } finally {
         Date.now = originalNow;
         environment.window.dispatchEvent(new Event('pagehide'));
@@ -748,10 +748,16 @@ test('project viewer scopes selection and polls saved revisions without writing'
         environment.document.dispatchEvent(shortcut);
         assert.equal(shortcut.defaultPrevented, true);
         assert.equal(picker.open, true);
+        const folders = element('workspace-folders');
+        const models = folders.children.find(button => button.getAttribute('data-folder') === 'models');
+        models.dispatchEvent(new Event('click'));
+        assert.equal(element('workspace-folder-select').value, 'models');
+        element('workspace-list').dispatchEvent(new Event('click'));
+        assert.equal(element('workspace-results').getAttribute('data-layout'), 'list');
         const search = element('workspace-search');
         search.value = 'm nse';
         search.dispatchEvent(new Event('input'));
-        assert.deepEqual(element('workspace-results').children.map(option => option.textContent), ['models/nose']);
+        assert.deepEqual(element('workspace-results').children.map(option => option.getAttribute('data-workspace')), ['models/nose']);
         const enter = new Event('keydown', { cancelable: true });
         Object.assign(enter, { key: 'Enter' });
         search.dispatchEvent(enter);

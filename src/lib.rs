@@ -168,6 +168,23 @@ impl Document {
         }
     }
 
+    pub(crate) fn read_saved(source: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let project: Value = serde_json::from_str(source.trim_start_matches('\u{feff}'))?;
+        let saved_revision = project["revision"].as_u64().filter(|revision| *revision < u64::MAX);
+        let mut document = Self::empty();
+        document.execute(json!({"command":"load","project":project}))?;
+        document.undo.clear();
+        if let Some(revision) = saved_revision {
+            document.revision = revision;
+        }
+        Ok(document)
+    }
+
+    pub fn saved_thumbnail(source: &str) -> Result<Vec<u8>, String> {
+        let document = Self::read_saved(source).map_err(|error| error.to_string())?;
+        render::thumbnail(&document.mesh)
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }

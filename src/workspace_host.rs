@@ -1,15 +1,24 @@
-use atk_mesh::session::Session;
+use atk_mesh::{Document, session::Session};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+const THUMBNAIL_CAPACITY: usize = 64;
+
+#[derive(Default)]
+pub struct ThumbnailCache {
+    images: VecDeque<(String, Arc<[u8]>)>,
+}
 
 pub enum WorkspaceHost {
     Editor { session: Session, _lock: File },
-    Viewer { root: PathBuf },
+    Viewer { root: PathBuf, thumbnails: ThumbnailCache },
 }
 
 impl WorkspaceHost {
@@ -35,7 +44,7 @@ impl WorkspaceHost {
         if !root.is_dir() {
             return Err("project root must be a directory".into());
         }
-        Ok(Self::Viewer { root })
+        Ok(Self::Viewer { root, thumbnails: ThumbnailCache::default() })
     }
 
     pub fn list(&self) -> Value {
@@ -43,7 +52,7 @@ impl WorkspaceHost {
             Self::Editor { session, .. } => {
                 json!({"ok":true,"result":{"mode":"editor","workspaces":[{"path":session.workspace()}]}})
             }
-            Self::Viewer { root } => {
+            Self::Viewer { root, .. } => {
                 let workspaces = discover(root);
                 json!({"ok":true,"result":{"mode":"viewer","project_file":true,"root":root,"workspaces":workspaces}})
             }
@@ -62,7 +71,7 @@ impl WorkspaceHost {
                     json!({"ok":true,"result":session.state(),"workspace":session.workspace()});
                 Ok((None, Some(state)))
             }
-            Self::Viewer { root } => {
+            Self::Viewer { root, .. } => {
                 let workspace = resolve(root, workspace)?;
                 let mut file = File::open(workspace.join("project.json"))
                     .map_err(|error| format!("cannot read saved mesh: {error}"))?;
@@ -94,15 +103,46 @@ impl WorkspaceHost {
     }
 
     pub fn project_file(&self, workspace: Option<&str>) -> Result<(File, u64, Option<String>), String> {
-        let Self::Viewer { root } = self else { return Err("select a saved project in the viewer".into()); };
+        let Self::Viewer { root, .. } = self else { return Err("select a saved project in the viewer".into()); };
         let directory = resolve(root, workspace)?;
         let file = File::open(directory.join("project.json")).map_err(|error| error.to_string())?;
         let metadata = file.metadata().map_err(|error| error.to_string())?;
         Ok((file, metadata.len(), saved_state_tag(&directory, &metadata)))
     }
 
+    pub fn thumbnail(&mut self, workspace: Option<&str>, if_none_match: Option<&str>) -> Result<(Option<String>, Option<Arc<[u8]>>), String> {
+        let (mut project, _, tag) = self.project_file(workspace)?;
+        let Self::Viewer { thumbnails, .. } = self else {
+            return Err("saved mesh thumbnails are available on the project viewer port".into());
+        };
+        if tag.as_deref().is_some_and(|tag| Some(tag) == if_none_match) {
+            return Ok((tag, None));
+        }
+
+        if let Some(tag) = &tag
+            && let Some(index) = thumbnails.images.iter().position(|(key, _)| key == tag)
+        {
+            let image = thumbnails.images.remove(index).unwrap();
+            let bytes = Arc::clone(&image.1);
+            thumbnails.images.push_back(image);
+            return Ok((Some(tag.clone()), Some(bytes)));
+        }
+
+        let mut source = String::new();
+        project.read_to_string(&mut source).map_err(|error| format!("cannot read saved mesh: {error}"))?;
+        let bytes = Arc::from(Document::saved_thumbnail(&source)?);
+        if let Some(tag) = &tag {
+            if thumbnails.images.len() == THUMBNAIL_CAPACITY {
+                thumbnails.images.pop_front();
+            }
+            thumbnails.images.push_back((tag.clone(), Arc::clone(&bytes)));
+        }
+
+        Ok((tag, Some(bytes)))
+    }
+
     pub fn state_metadata(&self, workspace: Option<&str>) -> Result<Value, String> {
-        let Self::Viewer { root } = self else {
+        let Self::Viewer { root, .. } = self else {
             return Err("saved state metadata is available on the project viewer port".into());
         };
         let tag = saved_workspace_tag(root, workspace)?;
@@ -115,7 +155,7 @@ impl WorkspaceHost {
                 require_editor_target(workspace)?;
                 session.read(route)
             }
-            Self::Viewer { root } => {
+            Self::Viewer { root, .. } => {
                 let path = resolve(root, workspace)?;
                 Session::read_saved_recordings(&path, route)
             }

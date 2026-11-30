@@ -1,6 +1,7 @@
 import { ModelViewer } from './renderer.js';
 import { ObjectInspector } from './objects.js';
 import { createAnimationSampler } from './animation.js';
+import { ProjectBrowser } from './project-browser.js';
 
 const element = id => document.getElementById(id);
 const workspaceTarget = new URLSearchParams(window.location.search).get('workspace');
@@ -20,10 +21,8 @@ let inspector = null;
 let workspace = null;
 let savedViewerSnapshot = null;
 let workspaceMode = null;
-let workspacePaths = [];
 let directProjects = false;
-let workspaceMatches = [];
-let workspaceSelection = -1;
+const projectBrowser = new ProjectBrowser(selectWorkspace, fuzzySearchScore);
 let nextDiscovery = 0;
 let animation = null;
 let clipMatches = [];
@@ -418,15 +417,10 @@ async function discoverWorkspaces(options) {
     const paths = data.result.workspaces.map(workspace => workspace.path);
     element('workspace-path').textContent = workspaceTarget ?? 'No workspace selected';
     element('workspace-path').title = workspaceTarget ?? '';
+    projectBrowser.setWorkspaces(paths);
     if (firstDiscovery && workspaceTarget === null) {
-        workspacePaths = paths;
         openWorkspacePicker();
-        return;
     }
-    if (paths.length === workspacePaths.length && paths.every((path, index) => path === workspacePaths[index])) { return; }
-
-    workspacePaths = paths;
-    if (element('workspace-picker').open === true) { renderWorkspaceMatches(); }
 }
 
 function fuzzySearchScore(label, terms) {
@@ -450,53 +444,10 @@ function fuzzySearchScore(label, terms) {
     return score;
 }
 
-function renderWorkspaceMatches() {
-    const search = element('workspace-search');
-    const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    workspaceMatches = workspacePaths.map(path => ({ path, score: fuzzySearchScore(path, terms) }))
-        .filter(match => Number.isFinite(match.score))
-        .sort((left, right) => left.score - right.score)
-        .map(match => match.path);
-    const options = workspaceMatches.map((path, index) => {
-        const option = document.createElement('div');
-        option.id = `workspace-option-${index}`;
-        option.setAttribute('role', 'option');
-        option.textContent = path;
-        option.addEventListener('click', () => selectWorkspace(path));
-        return option;
-    });
-    element('workspace-results').replaceChildren(...options);
-    element('workspace-empty').hidden = options.length > 0;
-    const current = terms.length === 0 ? workspaceMatches.indexOf(workspaceTarget) : -1;
-    highlightWorkspace(Math.max(0, current));
-}
-
-function highlightWorkspace(index) {
-    const search = element('workspace-search');
-    const options = element('workspace-results').children;
-    workspaceSelection = options.length === 0 ? -1 : index;
-    if (workspaceSelection === -1) {
-        search.removeAttribute('aria-activedescendant');
-        return;
-    }
-
-    for (const [position, option] of Array.from(options).entries()) {
-        option.setAttribute('aria-selected', String(position === index));
-    }
-    search.setAttribute('aria-activedescendant', options[index].id);
-    options[index].scrollIntoView({ block: 'nearest' });
-}
-
 function openWorkspacePicker() {
-    const picker = element('workspace-picker');
-    if (picker.open === true) {
-        element('workspace-search').focus();
-        return;
-    }
-
-    element('workspace-search').value = '';
-    picker.showModal();
-    renderWorkspaceMatches();
+    const alreadyOpen = element('workspace-picker').open === true;
+    projectBrowser.open(workspaceTarget);
+    if (alreadyOpen) { return; }
     nextDiscovery = 0;
     if (typeof EventSource === 'function') { requestRefresh(); }
 }
@@ -708,22 +659,7 @@ function initialize() {
         });
     }
     const picker = element('workspace-picker');
-    const search = element('workspace-search');
     element('workspace-open').addEventListener('click', openWorkspacePicker);
-    picker.addEventListener('click', event => { if (event.target === picker) { picker.close(); } });
-    search.addEventListener('input', renderWorkspaceMatches);
-    search.addEventListener('keydown', event => {
-        if (event.isComposing === true || workspaceSelection === -1) { return; }
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault();
-            const step = event.key === 'ArrowDown' ? 1 : -1;
-            const count = workspaceMatches.length;
-            highlightWorkspace((workspaceSelection + step + count) % count);
-        } else if (event.key === 'Enter') {
-            event.preventDefault();
-            selectWorkspace(workspaceMatches[workspaceSelection]);
-        }
-    });
     const settings = element('viewer-settings');
     const settingsButton = element('settings-button');
     element('objects-open').addEventListener('click', () => {
@@ -759,7 +695,7 @@ function initialize() {
         }
     });
     document.addEventListener('keydown', event => {
-        if (workspaceMode === 'viewer' && event.key.toLowerCase() === 'p' && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+        if (workspaceMode === 'viewer' && event.key.toLowerCase() === 'p' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
             event.preventDefault();
             openWorkspacePicker();
             return;

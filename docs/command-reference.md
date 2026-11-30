@@ -22,7 +22,7 @@ Start the read-only viewer from the project root. Use `--project ROOT` to select
 atk-mesh --port 7878
 ```
 
-Open http://127.0.0.1:7878 in your browser. Click the folder icon or press Ctrl+P to search for a mesh workspace. You can also list the discovered directories with `atk-mesh-cli --port 7878 --list-workspaces`.
+Open http://127.0.0.1:7878 in your browser. Click the folder icon or press Ctrl+P to browse workspace folders, see mesh previews, or search by workspace path. You can also list the discovered directories with `atk-mesh-cli --port 7878 --list-workspaces`.
 
 To edit a mesh, start an API-only editor for its workspace on a different port. The editor creates the workspace if needed and always runs without launching or serving the browser UI.
 

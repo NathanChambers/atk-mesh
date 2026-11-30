@@ -54,19 +54,12 @@ impl Session {
         fs::create_dir_all(&path)?;
         let workspace = fs::canonicalize(path)?;
         let project_path = workspace.join("project.json");
-        let mut document = Document::empty();
-        if project_path.exists() {
+        let document = if project_path.exists() {
             let source = fs::read_to_string(&project_path)?;
-            let project: Value = serde_json::from_str(source.trim_start_matches('\u{feff}'))?;
-            let saved_revision = project["revision"]
-                .as_u64()
-                .filter(|revision| *revision < u64::MAX);
-            document.execute(json!({"command":"load","project":project}))?;
-            document.undo.clear();
-            if let Some(revision) = saved_revision {
-                document.revision = revision;
-            }
-        }
+            Document::read_saved(&source)?
+        } else {
+            Document::empty()
+        };
         let session = Self::create(workspace.join("sessions"), document, Some(workspace), debug_session, compress_recordings)?;
         session.write_workspace_project(project_path)?;
         Ok(session)

@@ -28,7 +28,7 @@ Add the [`atk-mesh` skill](.agents/skills/atk-mesh/SKILL.md) using your agent's 
 
 ## Open the viewer
 
-Run `atk-mesh` from your project directory. Open the printed URL to see the read-only viewer with a searchable list of saved workspaces under that directory. Choose a workspace to follow its saved updates, or use the folder button to switch. From there, orbit the model, switch between shaded and wireframe views, or preview an animation.
+Run `atk-mesh` from your project directory and open the printed URL. The project browser shows thumbnails of saved meshes in their existing project folders. Search by name or path, switch to the compact list, or use the arrow keys and Enter to open a workspace. Use the folder button or Ctrl+P to reopen the browser. The read-only viewer follows saved updates and lets you orbit the model, switch render modes, or preview an animation.
 
 To open the viewer from another device on a trusted local network, run `atk-mesh --lan --port 7878` and use `http://<host-LAN-IP>:7878` with the host computer's IPv4 address. By default, the viewer listens only on localhost.
 

@@ -233,6 +233,25 @@ fn handle(
         }
         [_, "/mcp", _] => (405, "text/plain", String::new()),
         ["GET", "/workspaces", _] => (200, "application/json", host.list().to_string()),
+        ["GET", "/workspace-thumbnail", _] if matches!(&host, WorkspaceHost::Viewer { .. }) => {
+            let result = parse_workspace_query(query)
+                .and_then(|workspace| host.thumbnail(workspace.as_deref(), if_none_match.as_deref()));
+            match result {
+                Ok((tag, image)) => {
+                    if let Some(tag) = tag {
+                        etag_header = format!("ETag: {tag}\r\n");
+                    }
+                    if let Some(image) = image {
+                        write!(stream, "HTTP/1.0 200 OK\r\nContent-Type: image/png\r\nCache-Control: no-cache\r\n{etag_header}Content-Length: {}\r\nConnection: close\r\n\r\n", image.len())?;
+                        stream.write_all(&image)?;
+                    } else {
+                        write!(stream, "HTTP/1.0 304 Not Modified\r\nCache-Control: no-cache\r\n{etag_header}Connection: close\r\n\r\n")?;
+                    }
+                    return Ok(());
+                }
+                Err(error) => (400, "application/json", json!({"ok":false,"error":error}).to_string()),
+            }
+        }
         ["GET", "/state/meta", _] => {
             let response = parse_workspace_query(query)
                 .and_then(|workspace| host.state_metadata(workspace.as_deref()));
@@ -314,6 +333,8 @@ fn viewer_asset(path: &str) -> (u16, &'static str, String) {
         "/animation.js" => ("text/javascript", include_str!("../web/animation.js")),
         "/objects.js" => ("text/javascript", include_str!("../web/objects.js")),
         "/viewer.css" => ("text/css", include_str!("../web/viewer.css")),
+        "/project-browser.js" => ("text/javascript", include_str!("../web/project-browser.js")),
+        "/project-browser.css" => ("text/css", include_str!("../web/project-browser.css")),
         _ => return (404, "text/plain", "Not found".into()),
     };
     (200, content_type, content.into())
@@ -323,7 +344,7 @@ fn workspace_updates(host: &WorkspaceHost, query: &str) -> Result<WorkspaceUpdat
     let workspace = parse_workspace_query(query)?;
     match (host, workspace) {
         (WorkspaceHost::Editor { .. }, None) => Ok(WorkspaceUpdates::Editor),
-        (WorkspaceHost::Viewer { root }, Some(workspace)) => Ok(WorkspaceUpdates::Saved {
+        (WorkspaceHost::Viewer { root, .. }, Some(workspace)) => Ok(WorkspaceUpdates::Saved {
             root: root.clone(),
             workspace,
         }),

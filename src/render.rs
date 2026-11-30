@@ -209,16 +209,68 @@ impl CaptureVisibility {
 }
 
 pub(super) fn capture(mesh: &Mesh, view: &View, options: &Options) -> Result<Value, String> {
-    capture_with_depths(mesh, view, options, None)
+    capture_image(mesh, view, options, None, None)
 }
 
 pub(crate) fn capture_depths(mesh: &Mesh, view: &View, options: &Options) -> Result<Vec<f64>, String> {
     let mut depths = Vec::new();
-    capture_with_depths(mesh, view, options, Some(&mut depths))?;
+    capture_image(mesh, view, options, Some(&mut depths), None)?;
     Ok(depths)
 }
 
-fn capture_with_depths(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mut Vec<f64>>) -> Result<Value, String> {
+pub(super) fn thumbnail(mesh: &Mesh) -> Result<Vec<u8>, String> {
+    if mesh.faces.is_empty() {
+        return Err("saved mesh has no faces to preview".into());
+    }
+
+    for (yaw, pitch) in [(45.0, 35.264389682754654), (-45.0, 35.264389682754654), (0.0, 0.0)] {
+        let mut request = json!({"width":224,"height":168,"yaw":yaw,"pitch":pitch});
+        let camera = crate::projection::Camera::parse(&request)?;
+        fit_thumbnail_camera(mesh, &camera, &mut request)?;
+
+        let options = Options::parse(&request)?;
+        let view = View::project(mesh, &request, 0)?;
+        let mut png = Vec::new();
+        capture_image(mesh, &view, &options, None, Some(&mut png))?;
+        if !png.is_empty() {
+            return Ok(png);
+        }
+    }
+
+    Err("saved mesh has no visible faces to preview".into())
+}
+
+fn fit_thumbnail_camera(mesh: &Mesh, camera: &crate::projection::Camera, request: &mut Value) -> Result<(), String> {
+    let anchor = *mesh.vertices.values().next().ok_or("saved mesh has no vertices to preview")?;
+    let mut lower = [f64::INFINITY; 2];
+    let mut upper = [f64::NEG_INFINITY; 2];
+    for id in mesh.faces.values().flatten() {
+        let point = mesh.vertices[id];
+        let offset = std::array::from_fn(|axis| point[axis] - anchor[axis]);
+        let projected = [dot(offset, camera.right), dot(offset, camera.up)];
+        for axis in 0..2 {
+            lower[axis] = lower[axis].min(projected[axis]);
+            upper[axis] = upper[axis].max(projected[axis]);
+        }
+    }
+
+    let scale = (camera.width as f64 / 800.0).min(camera.height as f64 / 600.0);
+    let pixels_per_unit = (camera.width as f64 / (upper[0] - lower[0]))
+        .min(camera.height as f64 / (upper[1] - lower[1])) * 0.84;
+    let zoom = pixels_per_unit / scale;
+    if !zoom.is_finite() || zoom <= 0.0 {
+        return Err("saved mesh falls outside the thumbnail camera range".into());
+    }
+
+    let x = lower[0].midpoint(upper[0]);
+    let y = lower[1].midpoint(upper[1]);
+    let center: [f64; 3] = std::array::from_fn(|axis| anchor[axis] + x * camera.right[axis] + y * camera.up[axis]);
+    request["center"] = json!(center);
+    request["zoom"] = json!(zoom);
+    Ok(())
+}
+
+fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mut Vec<f64>>, thumbnail: Option<&mut Vec<u8>>) -> Result<Value, String> {
     let width = options.width;
     let height = options.height;
     let background = match options.mode {
@@ -537,6 +589,21 @@ fn capture_with_depths(mesh: &Mesh, view: &View, options: &Options, depths: Opti
         *depths = canvas.depths;
         return Ok(Value::Null);
     }
+    if let Some(thumbnail) = thumbnail {
+        if canvas.occupied.contains(&true) {
+            let mut rgba = Vec::with_capacity(width * height * 4);
+            for (color, occupied) in canvas.pixels.chunks_exact(3).zip(&canvas.occupied) {
+                if *occupied {
+                    rgba.extend_from_slice(color);
+                    rgba.push(255);
+                } else {
+                    rgba.extend_from_slice(&[0; 4]);
+                }
+            }
+            *thumbnail = encode_png(width, height, png::ColorType::Rgba, &rgba)?;
+        }
+        return Ok(Value::Null);
+    }
     if options.mode == Mode::Topology || !options.clean {
         for (id, face) in &mesh.faces {
             if !view.visibility.includes_vertex(&face[0]) {
@@ -603,16 +670,7 @@ fn capture_with_depths(mesh: &Mesh, view: &View, options: &Options, depths: Opti
             }
         }
     }
-    let mut png = vec![];
-    {
-        let mut encoder = png::Encoder::new(&mut png, width as u32, height as u32);
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
-        writer
-            .write_image_data(&canvas.pixels)
-            .map_err(|error| error.to_string())?;
-    }
+    let png = encode_png(width, height, png::ColorType::Rgb, &canvas.pixels)?;
     let encoded = base64::encode(&png);
     let svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\"><image width=\"{width}\" height=\"{height}\" href=\"data:image/png;base64,{encoded}\"/></svg>"
@@ -629,6 +687,17 @@ fn capture_with_depths(mesh: &Mesh, view: &View, options: &Options, depths: Opti
         result["tessellation"] = json!({"triangle_count":triangle_count,"nonplanar_face_count":nonplanar_count,"nonplanar_face_sample":nonplanar_sample});
     }
     Ok(result)
+}
+
+fn encode_png(width: usize, height: usize, color: png::ColorType, pixels: &[u8]) -> Result<Vec<u8>, String> {
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, width as u32, height as u32);
+    encoder.set_color(color);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
+    writer.write_image_data(pixels).map_err(|error| error.to_string())?;
+    drop(writer);
+    Ok(png)
 }
 
 impl View {

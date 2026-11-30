@@ -6,13 +6,14 @@
     <meta name="theme-color" content="#171a20">
     <title>Mesh workspace</title>
     <link rel="stylesheet" href="/viewer.css">
+    <link rel="stylesheet" href="/project-browser.css">
 </head>
 <body>
     <main id="viewer">
         <canvas id="viewport" tabindex="0" aria-label="3D model. Drag to orbit, right-drag to pan, scroll to zoom."></canvas>
         <header>
             <div class="workspace" aria-label="Model workspace">
-                <button id="workspace-open" type="button" aria-label="Switch workspace" aria-haspopup="dialog" aria-controls="workspace-picker" aria-keyshortcuts="Control+p" title="Switch workspace (Ctrl+P)" hidden>
+                <button id="workspace-open" type="button" aria-label="Browse project" aria-haspopup="dialog" aria-controls="workspace-picker" aria-keyshortcuts="Control+p Meta+p" title="Browse project (Ctrl+P)" hidden>
                     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7V5h6l2 2h10v12H3Z"/></svg>
                 </button>
                 <div class="workspace-info">
@@ -81,10 +82,49 @@
                 </div>
             </div>
         </header>
-        <dialog id="workspace-picker" aria-label="Switch workspace">
-            <input id="workspace-search" type="text" role="combobox" aria-label="Search workspaces" aria-controls="workspace-results" aria-expanded="true" autocomplete="off" spellcheck="false" placeholder="Search workspaces…" autofocus>
-            <div id="workspace-results" role="listbox" aria-label="Workspaces"></div>
-            <p id="workspace-empty" role="status" hidden>No matching workspaces.</p>
+        <dialog id="workspace-picker" aria-labelledby="workspace-browser-title">
+            <div class="browser-heading">
+                <h2 id="workspace-browser-title">Project browser</h2>
+                <button id="workspace-close" type="button" class="icon-control" aria-label="Close project browser" title="Close">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                </button>
+            </div>
+            <div class="browser-toolbar">
+                <label class="browser-search">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></svg>
+                    <input id="workspace-search" type="text" role="combobox" aria-label="Search workspaces" aria-controls="workspace-results" aria-expanded="true" autocomplete="off" spellcheck="false" placeholder="Search by name or path" autofocus>
+                </label>
+                <div class="browser-layouts" role="group" aria-label="Browser layout">
+                    <button id="workspace-grid" type="button" class="icon-control" aria-label="Thumbnail grid" title="Thumbnail grid" aria-pressed="true">
+                        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg>
+                    </button>
+                    <button id="workspace-list" type="button" class="icon-control" aria-label="Compact list" title="Compact list" aria-pressed="false">
+                        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+                    </button>
+                </div>
+            </div>
+            <div class="browser-body">
+                <nav class="browser-folders" aria-label="Project folders">
+                    <h3>Folders</h3>
+                    <div id="workspace-folders"></div>
+                    <select id="workspace-folder-select" aria-label="Folder"></select>
+                </nav>
+                <div class="browser-main">
+                    <nav id="workspace-breadcrumbs" aria-label="Current folder"></nav>
+                    <div id="workspace-results" role="listbox" aria-label="Workspaces" data-layout="grid"></div>
+                    <p id="workspace-empty" role="status" hidden></p>
+                </div>
+                <aside id="workspace-details" aria-label="Selected workspace" hidden>
+                    <div class="browser-detail-preview"><img id="workspace-detail-preview" alt="" width="256" height="176"></div>
+                    <strong id="workspace-detail-name"></strong>
+                    <span id="workspace-detail-path"></span>
+                    <button id="workspace-detail-folder" type="button" hidden>Browse containing folder</button>
+                </aside>
+            </div>
+            <div class="browser-footer">
+                <span id="workspace-count" role="status"></span>
+                <button id="workspace-choose" type="button" disabled>Open workspace</button>
+            </div>
         </dialog>
         <dialog id="animation-clip-picker" aria-label="Choose animation clip">
             <input id="animation-clip-search" type="text" role="combobox" aria-label="Search animation clips" aria-controls="animation-clip-results" aria-expanded="true" autocomplete="off" placeholder="Search clips…" autofocus>
