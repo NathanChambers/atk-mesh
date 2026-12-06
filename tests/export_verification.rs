@@ -10,21 +10,6 @@ fn send(session: &mut Session, request: Value) -> Value {
     reply
 }
 
-fn allow_fixture_export(session: &mut Session) {
-    for requirement in [
-        "intent",
-        "reference",
-        "primary_forms",
-        "views",
-        "export_validation",
-    ] {
-        send(
-            session,
-            json!({"command":"workflow_waive","requirement":requirement,"reason":"Isolate exporter behavior in this fixture."}),
-        );
-    }
-}
-
 fn modify_glb(path: &Path, destination: &Path, edit: impl FnOnce(&mut Value)) {
     let bytes = std::fs::read(path).unwrap();
     let length = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
@@ -47,7 +32,6 @@ fn each_exporter_verifies_its_output_and_glb_respects_merge_and_visibility() {
     let root = std::env::temp_dir().join(format!("mesh-verify-formats-{}", std::process::id()));
     common::write_cube_project(&root);
     let mut session = Session::open_workspace(root.clone()).unwrap();
-    allow_fixture_export(&mut session);
     let box_result = send(
         &mut session,
         json!({"command":"object_create_box","name":"Upper","min":[0,3,0],"max":[1,4,1]}),
@@ -131,8 +115,7 @@ fn review_verifies_bytes_and_reuses_receipts_across_sessions() {
     for name in ["front", "side", "top", "three_quarter", "intended"] {
         assert!(Path::new(result["artifacts"][name]["path"].as_str().unwrap()).is_file());
     }
-    assert!(result["artifacts"]["glb"].is_null());
-    allow_fixture_export(&mut session);
+    assert!(result["artifacts"]["glb"]["path"].is_string());
     let exported = send(&mut session, json!({"command":"export","format":"glb"}));
     let export = Path::new(
         exported["result"]["artifacts"]["glb"]["path"]
@@ -171,22 +154,8 @@ fn review_verifies_bytes_and_reuses_receipts_across_sessions() {
                 .any(|finding| finding["check"] == field && finding["status"] == "failed")
         );
     }
-    let registration = send(
-        &mut session,
-        json!({"command":"workflow_resource","kind":"evidence","capture":"report","description":"Verified test export","session":review["trace"]["session"],"event":review["trace"]["event"]}),
-    );
     drop(session);
     let mut reopened = Session::open_editor(root.clone(), false, false).unwrap();
-    let workflow = send(&mut reopened, json!({"command":"workflow_report"}));
-    let report = std::fs::read_to_string(
-        workflow["result"]["artifacts"]["markdown"]["path"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(report.contains(registration["result"]["id"].as_str().unwrap()));
-    assert!(report.contains(receipt["artifact_hash"].as_str().unwrap()));
-    assert!(report.contains("export_verify (failed)"));
     std::fs::write(
         root.join("sample.obj"),
         "o test\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
@@ -200,21 +169,5 @@ fn review_verifies_bytes_and_reuses_receipts_across_sessions() {
         obj["result"]["observed"]["pivots"]["status"], "format_limitation",
         "{obj}"
     );
-    send(
-        &mut reopened,
-        json!({"command":"workflow_assess","requirement":"intent","assessment":"Final asset must be production-ready","evidence":[],"require_production_ready":true}),
-    );
-    for requirement in ["primary_forms", "reference", "views", "export_validation"] {
-        send(
-            &mut reopened,
-            json!({"command":"workflow_waive","requirement":requirement,"reason":"Isolate the production stage check in this fixture."}),
-        );
-    }
-    let completion = reopened.execute(json!({"command":"workflow_stage","stage":"complete"}));
-    assert_eq!(
-        completion["result"]["object_stages"][0]["stage"],
-        "blockout"
-    );
-    assert_eq!(completion["result"]["requirement"], "production_ready");
     std::fs::remove_dir_all(root).unwrap();
 }

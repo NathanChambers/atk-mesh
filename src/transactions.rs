@@ -338,12 +338,13 @@ pub(super) fn execute(document: &mut Document, request: &Value) -> Result<Value,
                 | "save"
                 | "capture"
                 | "measure_clearance"
-        ) || command.starts_with("workflow_")
+                | "resource_add"
+        )
             || command.starts_with("query_")
             || command.starts_with("inspect")
             || command.starts_with("review_")
         {
-            return Err("transactions accept document edits only; reset, history, queries, workflow, exports and captures are excluded".into());
+            return Err("transactions accept document edits only; reset, history, queries, resources, exports and captures are excluded".into());
         }
         let result = temporary
             .execute(step.clone())

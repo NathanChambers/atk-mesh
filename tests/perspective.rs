@@ -94,7 +94,7 @@ fn perspective_camera_fit_persists_without_mesh_mutation_and_reference_move_is_e
         root.join("reference.png"),
     )
     .unwrap();
-    session.execute(json!({"command":"workflow_resource","kind":"reference","path":"reference.png","description":"Synthetic perspective","view":{"projection":"perspective","position":[0.2,0.15,5.4],"yaw":2,"pitch":-1,"fov":63,"width":400,"height":400}}));
+    session.execute(json!({"command":"resource_add","kind":"reference","path":"reference.png","description":"Synthetic perspective","view":{"projection":"perspective","position":[0.2,0.15,5.4],"yaw":2,"pitch":-1,"fov":63,"width":400,"height":400}}));
     let state = session.state();
     let focal = 200.0 / (30_f64.to_radians().tan());
     let landmarks: Vec<_>=state["mesh"]["vertices"].as_object().unwrap().iter().map(|(id,p)| {

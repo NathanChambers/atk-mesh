@@ -21,6 +21,18 @@ pub(super) struct Triangle {
     pub max: [f64; 3],
 }
 
+pub(super) fn triangle_indices(mesh: &Mesh, id: u64, face: &[u64]) -> Result<Vec<[usize; 3]>, String> {
+    let normal = normals::face(mesh, face);
+    let axis = (0..3)
+        .max_by(|a, b| normal[*a].abs().total_cmp(&normal[*b].abs()))
+        .unwrap();
+    let points: Vec<_> = face.iter().map(|v| {
+        [mesh.vertices[v][(axis + 1) % 3], mesh.vertices[v][(axis + 2) % 3]]
+    }).collect();
+    crate::shaping::polygon_triangles(&points)
+        .map_err(|error| format!("cannot triangulate face {id}: {error}"))
+}
+
 pub(super) fn triangles(mesh: &Mesh, faces: &BTreeSet<u64>) -> Result<Vec<Triangle>, String> {
     let owners: BTreeMap<_, _> = mesh
         .objects
@@ -30,22 +42,7 @@ pub(super) fn triangles(mesh: &Mesh, faces: &BTreeSet<u64>) -> Result<Vec<Triang
     let mut triangles = vec![];
     for id in faces {
         let face = mesh.faces.get(id).ok_or("unknown face")?;
-        let normal = normals::face(mesh, face);
-        let axis = (0..3)
-            .max_by(|a, b| normal[*a].abs().total_cmp(&normal[*b].abs()))
-            .unwrap();
-        let points: Vec<_> = face
-            .iter()
-            .map(|v| {
-                [
-                    mesh.vertices[v][(axis + 1) % 3],
-                    mesh.vertices[v][(axis + 2) % 3],
-                ]
-            })
-            .collect();
-        let indices = crate::shaping::polygon_triangles(&points)
-            .map_err(|e| format!("cannot triangulate face {id}: {e}"))?;
-        for indices in indices {
+        for indices in triangle_indices(mesh, *id, face)? {
             let points = indices.map(|i| mesh.vertices[&face[i]]);
             let min =
                 std::array::from_fn(|a| points.iter().map(|p| p[a]).fold(f64::INFINITY, f64::min));

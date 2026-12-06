@@ -155,6 +155,149 @@ pub(super) fn move_vertices(mesh: &mut Mesh, request: &Value) -> Result<Value, S
     Ok(json!({"object":id,"moved_vertices":moved,"max_displacement":maximum}))
 }
 
+/// Shapes an authored polygon region without changing vertex IDs or skin weights.
+pub(super) fn shape_region(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
+    let id = request["object"].as_u64().ok_or("object must be an ID")?;
+    let object = mesh.objects.get(&id).ok_or("unknown object")?;
+    let read_ids = |key: &str| -> Result<BTreeSet<u64>, String> {
+        let ids = request.get(key).map(|value| serde_json::from_value(value.clone()))
+            .transpose().map_err(|_| format!("{key} must contain vertex IDs"))?
+            .unwrap_or_else(BTreeSet::<u64>::new);
+        if ids.iter().any(|vertex| !object.vertices.contains(vertex)) {
+            return Err(format!("{key} must belong to the target object"));
+        }
+        Ok(ids)
+    };
+    let seeds = if request.get("vertices").is_some() {
+        read_ids("vertices")?
+    } else {
+        mesh.selection.iter().filter(|vertex| object.vertices.contains(vertex)).copied().collect()
+    };
+    let pinned = read_ids("pinned")?;
+    if seeds.is_empty() {
+        return Err("vertices must contain at least one seed".into());
+    }
+
+    let radius = number(request, "radius", 0.0, 0.0, f64::MAX)?;
+    let strength = number(request, "strength", 1.0, 0.0, 1.0)?;
+    let translation = request.get("delta").map(crate::vector).transpose()?;
+    let radial = request.get("radial_scale").map(|scale| {
+        let scale = scale.as_f64().filter(|value| value.is_finite() && *value > 0.0)
+            .ok_or("radial_scale must be finite and positive")?;
+        let center = crate::vector(&request["center"])?;
+        let axis = crate::vector(&request["axis"])?;
+        let magnitude = length(axis);
+        if magnitude == 0.0 || !magnitude.is_finite() {
+            return Err("axis must be nonzero and finite".to_owned());
+        }
+        Ok((scale, center, axis.map(|component| component / magnitude)))
+    }).transpose()?;
+    let relax = number(request, "relax", 0.0, 0.0, 1.0)?;
+    let slide = number(request, "slide", 0.0, 0.0, 1.0)?;
+    let operations = [translation.is_some(), radial.is_some(), relax > 0.0, slide > 0.0];
+    if operations.into_iter().filter(|enabled| *enabled).count() != 1 {
+        return Err("provide one of delta, radial_scale, positive relax, or positive slide".into());
+    }
+
+    let mut neighbors = BTreeMap::<u64, BTreeSet<u64>>::new();
+    for face in mesh.faces.values().filter(|face| object.vertices.contains(&face[0])) {
+        for (&a, &b) in face.iter().zip(face.iter().cycle().skip(1)) {
+            neighbors.entry(a).or_default().insert(b);
+            neighbors.entry(b).or_default().insert(a);
+        }
+    }
+    let mut rails = BTreeMap::new();
+    if slide > 0.0 {
+        if radius > 0.0 {
+            return Err("loop slide uses the selected vertices and requires a zero radius".into());
+        }
+        let pairs: Vec<[u64; 2]> = serde_json::from_value(request["rails"].clone())
+            .map_err(|_| "rails must contain [vertex, neighbor] pairs")?;
+        for [vertex, neighbor] in pairs {
+            if !seeds.contains(&vertex) || seeds.contains(&neighbor)
+                || !neighbors.get(&vertex).is_some_and(|list| list.contains(&neighbor))
+                || rails.insert(vertex, neighbor).is_some()
+            {
+                return Err("each rail must lead from a distinct seed to an adjacent unselected vertex".into());
+            }
+        }
+        if seeds.iter().any(|vertex| !pinned.contains(vertex) && !rails.contains_key(vertex)) {
+            return Err("provide a rail for each unpinned slide vertex".into());
+        }
+    }
+
+    let mut distances: BTreeMap<_, _> = seeds.iter().map(|&vertex| (vertex, 0.0)).collect();
+    // Positive floating-point distance bits have the same order as their values.
+    let mut queue: BinaryHeap<_> = seeds.iter().map(|&vertex| Reverse((0, vertex))).collect();
+    while let Some(Reverse((bits, vertex))) = queue.pop() {
+        let distance = f64::from_bits(bits);
+        if distance != distances[&vertex] || distance >= radius || pinned.contains(&vertex) {
+            continue;
+        }
+        for &neighbor in neighbors.get(&vertex).into_iter().flatten() {
+            let next = distance + length(subtract(mesh.vertices[&vertex], mesh.vertices[&neighbor]));
+            if next < radius && next < distances.get(&neighbor).copied().unwrap_or(f64::INFINITY) {
+                distances.insert(neighbor, next);
+                queue.push(Reverse((next.to_bits(), neighbor)));
+            }
+        }
+    }
+
+    let mut offsets = BTreeMap::new();
+    for (vertex, distance) in distances {
+        if pinned.contains(&vertex) {
+            continue;
+        }
+        let point = mesh.vertices[&vertex];
+        let delta = if let Some(delta) = translation {
+            delta
+        } else if let Some((scale, center, axis)) = radial {
+            let relative = subtract(point, center);
+            let axial = dot(relative, axis);
+            std::array::from_fn(|i| (relative[i] - axis[i] * axial) * (scale - 1.0))
+        } else if slide > 0.0 {
+            subtract(mesh.vertices[&rails[&vertex]], point).map(|value| value * slide)
+        } else {
+            let Some(adjacent) = neighbors.get(&vertex) else { continue };
+            let mut average = [0.0; 3];
+            for neighbor in adjacent {
+                for (sum, value) in average.iter_mut().zip(mesh.vertices[neighbor]) {
+                    *sum += value / adjacent.len() as f64;
+                }
+            }
+            subtract(average, point).map(|value| value * relax)
+        };
+        let t = if radius > 0.0 { 1.0 - distance / radius } else { 1.0 };
+        offsets.insert(vertex, delta.map(|value| value * strength * t * t * (3.0 - 2.0 * t)));
+    }
+
+    if let Some(pairs) = request.get("mirror_pairs") {
+        let pairs: Vec<[u64; 2]> = serde_json::from_value(pairs.clone())
+            .map_err(|_| "mirror_pairs must contain [source, opposite] vertex IDs")?;
+        let mut paired = BTreeSet::new();
+        for [source, opposite] in pairs {
+            if !object.vertices.contains(&source) || !object.vertices.contains(&opposite)
+                || !paired.insert(source) || !paired.insert(opposite)
+            {
+                return Err("mirror_pairs must contain distinct target object vertices".into());
+            }
+            if pinned.contains(&opposite) {
+                continue;
+            }
+            if let Some([x, y, z]) = offsets.get(&source).copied() {
+                if offsets.insert(opposite, [-x, y, z]).is_some() {
+                    return Err("mirror target is already affected by the source region".into());
+                }
+            }
+        }
+    }
+    if offsets.is_empty() {
+        return Ok(json!({"object":id,"moved_vertices":0,"max_displacement":0.0}));
+    }
+    let offsets: Vec<_> = offsets.into_iter().map(|(vertex, delta)| json!({"vertex":vertex,"delta":delta})).collect();
+    move_vertices(mesh, &json!({"object":id,"offsets":offsets}))
+}
+
 pub(super) fn sculpt_stroke(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
     let id = request["object"].as_u64().ok_or("object must be an ID")?;
     let (vertices, faces) = targets(mesh, request)?;

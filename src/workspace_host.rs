@@ -91,11 +91,10 @@ impl WorkspaceHost {
                 let mut project: Value =
                     serde_json::from_str(source.trim_start_matches('\u{feff}'))
                         .map_err(|error| format!("cannot read saved mesh: {error}"))?;
-                let mut mesh = project["mesh"].take();
+                let mesh = project["mesh"].take();
                 if !mesh["vertices"].is_object() || !mesh["faces"].is_object() {
                     return Err("project.json does not contain a native mesh".into());
                 }
-                Session::normalize_saved_stages(&mut mesh);
                 let state = json!({"ok":true,"result":{"mesh":mesh,"revision":project["revision"]},"workspace":workspace});
                 Ok((etag, Some(state)))
             }

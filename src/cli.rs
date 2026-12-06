@@ -8,7 +8,7 @@ use std::net::TcpStream;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use atk_mesh::{command_catalog, feedback};
+use atk_mesh::{command_catalog, feedback, viewer_context};
 mod recording;
 
 fn main() {
@@ -51,10 +51,11 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
         );
         println!("Use --file FILE as an alias for --input FILE, or --command JSON for inline input.");
         println!("Use --debug to record requests, replies, and session state. Use --replay FILE [--frame NUMBER] to read a recording.");
-        println!("\nLocal reconstruction commands: reference_guides (JSON/SVG), visual_hull, depth_mesh, fit_depth and reconstruct_volume (project JSON/OBJ). Use --input and --output with no editor required.");
+        println!("\nLocal reconstruction commands: reference_guides (JSON/SVG), depth_mesh, fit_depth and reconstruct_volume (project JSON/OBJ). Use --input and --output with no editor required.");
         println!("\nMesh sculpting: send JSON help with topic \"local-sculpting\" to an editor for move_vertices, sculpt_stroke, and local connectivity checks.");
         println!("\nLocal feedback commands: feedback_submit (kind, summary, goal, observed) and feedback_list (optional kind, limit, before). Run as single JSON requests without an editor. MESH_FEEDBACK_DIR overrides the per-user inbox.");
         println!("\nUse --mcp with --port PORT for stdio MCP, or --commands for machine-readable help.");
+        println!("Use --project ROOT for local viewer context and snapshot queries, including in stdio MCP.");
         return Ok(());
     }
 
@@ -68,6 +69,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut command = None;
     let mut output = None;
     let mut port = None;
+    let mut project = None;
     let mut timeout = None;
     let mut list_workspaces = false;
     let mut positional = Vec::new();
@@ -93,7 +95,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 list_workspaces = true;
             }
-            "-i" | "--input" | "--file" | "--command" | "-o" | "--output" | "--port" | "--timeout" => {
+            "-i" | "--input" | "--file" | "--command" | "-o" | "--output" | "--port" | "--timeout" | "--project" => {
                 let value = arguments
                     .next()
                     .ok_or_else(|| format!("{argument} requires a value"))?;
@@ -102,6 +104,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
                     "--command" => &mut command,
                     "-o" | "--output" => &mut output,
                     "--timeout" => &mut timeout,
+                    "--project" => &mut project,
                     _ => &mut port,
                 };
                 let previous = target.replace(value.clone());
@@ -153,6 +156,13 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
         let port = read_port()?;
         let tools = command_catalog::cli_tools();
         return Ok(mcp::serve("atk-mesh", tools, batch_guidance, |name, arguments| {
+            if let Some(project) = project.as_deref() {
+                let root = Path::new(project);
+                let request = if name == "batch" { Value::Null } else { mcp::native_command(name, arguments)? };
+                if let Some(result) = viewer_context::run(root, &request, |session| viewer_context::model_revision(root, session)) {
+                    return result.map(|result| json!({"ok":true,"result":result}));
+                }
+            }
             execute_mcp_tool(name, arguments, port, timeout).map_err(|error| error.to_string())
         })?);
     }
@@ -189,6 +199,14 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut request: Value = serde_json::from_str(input.trim_start_matches('\u{feff}'))?;
     if !batch && !request.is_array() {
+        if let Some(project) = project.as_deref() {
+            let root = Path::new(project);
+            if let Some(result) = viewer_context::run(root, &request, |session| viewer_context::model_revision(root, session)) {
+                println!("{}", json!({"ok":true,"result":result?}));
+                return Ok(());
+            }
+            return Err("--project is available for viewer context and snapshot queries".into());
+        }
         let local = feedback::is_command(&request)
             || request["command"].as_str().is_some_and(atk_mesh::reconstruction::is_local);
         if local {
@@ -437,15 +455,15 @@ fn write_requested_output(
             .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
         let extension = if let Some(format) = binary_output {
             format
+        } else if png_output && request["command"] == "review_run" {
+            if result["artifacts"].get("contact_sheet").is_some() || result["views"].get("contact_sheet").is_some() { "contact_sheet" } else { "neutral" }
         } else if png_output {
             "png"
-        } else if request["command"] == "workflow_report" {
-            "markdown"
         } else if request["command"] == "export_verify" {
             "report"
         } else if request["command"] == "save" {
             "project"
-        } else if request["command"] == "capture" || request["command"] == "capture_uv" {
+        } else if matches!(request["command"].as_str(), Some("capture" | "capture_uv" | "inspect_section")) {
             "svg"
         } else {
             "obj"
@@ -462,8 +480,8 @@ fn write_requested_output(
             let bytes = atk_mesh::base64::decode(encoded)?;
             std::fs::write(path, bytes)?;
         } else if png_output {
-            let encoded = result["png_base64"]
-                .as_str()
+            let encoded = result["png_base64"].as_str()
+                .or_else(|| result["views"][extension]["png_base64"].as_str())
                 .ok_or("PNG output requires a capture command")?;
             let bytes = atk_mesh::base64::decode(encoded)?;
             std::fs::write(path, bytes)?;

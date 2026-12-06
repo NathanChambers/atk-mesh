@@ -67,7 +67,7 @@ fn boundary<'a>(faces: impl IntoIterator<Item = &'a Vec<u64>>) -> Result<Vec<u64
     Ok(ordered)
 }
 
-fn source(mesh: &Mesh, request: &Value) -> Result<(u64, BTreeSet<u64>, Vec<u64>), String> {
+pub(super) fn source(mesh: &Mesh, request: &Value) -> Result<(u64, BTreeSet<u64>, Vec<u64>), String> {
     let object = crate::surface_ops::object(mesh, request)?;
     let faces = crate::regions::selection(mesh, request)?;
     let perimeter = boundary(faces.iter().map(|id| &mesh.faces[id]))?;

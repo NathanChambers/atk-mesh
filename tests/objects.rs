@@ -44,27 +44,19 @@ fn bounds_center_rotation_keeps_the_authored_origin() {
 }
 
 #[test]
-fn stage_labels_round_trip_and_legacy_approval_requires_review() {
+fn legacy_stage_history_round_trips_without_controlling_edits() {
     let mut document = Document::default();
     create_gate(&mut document);
-    let query = json!({"command":"query_mesh","kind":"objects"});
-    let objects = document.execute(query.clone()).unwrap();
-    assert_eq!(objects["items"][1]["stage"], "blockout");
-    assert!(document.execute(json!({
-        "command":"object_set_stage","object":2,"stage":"production_ready","note":"Review"
-    })).is_err());
-    assert!(document.execute(json!({"command":"object_set_stage","object":2,"stage":"refined"})).is_err());
-    document.execute(json!({"command":"object_set_stage","object":2,"stage":"detailed"})).unwrap();
+    assert!(document.execute(json!({"command":"object_set_stage","object":2,"stage":"detailed"})).is_err());
     let mut saved = document.execute(json!({"command":"save"})).unwrap();
     saved["mesh"]["objects"]["1"]["stage"] = json!("production_ready");
     saved["mesh"]["objects"]["1"]["stage_note"] = json!("Old approval");
     document
         .execute(json!({"command":"load","project":saved}))
         .unwrap();
-    let objects = document.execute(query).unwrap();
-    assert_eq!(objects["items"][0]["stage"], "detailed");
-    assert!(objects["items"][0]["stage_note"].is_null());
-    assert_eq!(objects["items"][1]["stage"], "detailed");
+    let saved = document.execute(json!({"command":"save"})).unwrap();
+    assert_eq!(saved["mesh"]["objects"]["1"]["stage"], "production_ready");
+    assert_eq!(saved["mesh"]["objects"]["1"]["stage_note"], "Old approval");
 }
 
 #[test]

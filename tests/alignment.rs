@@ -15,7 +15,7 @@ fn fixture(name: &str) -> (PathBuf, Session) {
         .as_str()
         .unwrap();
     std::fs::copy(path, root.join("reference.png")).unwrap();
-    let registered = session.execute(json!({"command":"workflow_resource","kind":"reference","path":"reference.png","description":"Synthetic calibration fixture","view":{"yaw":0,"pitch":0,"zoom":160,"width":200,"height":200}}));
+    let registered = session.execute(json!({"command":"resource_add","kind":"reference","path":"reference.png","description":"Synthetic calibration fixture","view":{"yaw":0,"pitch":0,"zoom":160,"width":200,"height":200}}));
     assert_eq!(registered["ok"], true);
     (root, session)
 }
@@ -245,6 +245,10 @@ fn bad_landmarks_degenerate_fits_and_changed_sources_do_not_mutate_state() {
         degenerate
     );
     std::fs::write(root.join("reference.png"), b"changed").unwrap();
+    let resources = session.execute(json!({"command":"query_resources","id":"resource-1"}));
+    let cached = resources["result"]["items"][0]["path"].as_str().unwrap();
+    assert_eq!(session.execute(json!({"command":"project_reference","reference":"resource-1"}))["ok"], true);
+    std::fs::write(root.join(cached), b"corrupt cache").unwrap();
     assert_eq!(
         session.execute(json!({"command":"project_reference","reference":"resource-1"}))["ok"],
         false

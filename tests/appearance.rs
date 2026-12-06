@@ -308,15 +308,14 @@ fn texture_import_persistence_and_capture_evidence_follow_the_native_session() {
     );
     let capture =
         session.execute(json!({"command":"capture","mode":"vertex_colors","width":64,"height":64}));
-    let resource = session.execute(json!({"command":"workflow_resource","kind":"capture","session":capture["trace"]["session"],"event":capture["trace"]["event"],"description":"Unpainted cube","object":1}));
+    let resource = session.execute(json!({"command":"resource_add","kind":"capture","session":capture["trace"]["session"],"event":capture["trace"]["event"],"description":"Unpainted cube","object":1}));
     assert_eq!(resource["ok"], true);
-    assert_eq!(session.execute(json!({"command":"workflow_assess","requirement":"primary_forms","object":1,"outcome":"accepted","assessment":"Reviewed the unpainted cube.","evidence":[resource["result"]["id"]]}))["ok"],true);
     assert_eq!(
         session.execute(json!({"command":"vertex_color_set","vertices":[5],"color":[1,0,0]}))["ok"],
         true
     );
-    let stale = session.execute(json!({"command":"workflow_resource","kind":"capture","session":capture["trace"]["session"],"event":capture["trace"]["event"],"description":"Old capture","object":1}));
-    assert_eq!(stale["ok"], false);
+    let stale = session.execute(json!({"command":"resource_add","kind":"capture","session":capture["trace"]["session"],"event":capture["trace"]["event"],"description":"Old capture","object":1}));
+    assert_eq!(stale["ok"], true);
     let before = session.state();
     let project: Value =
         serde_json::from_slice(&std::fs::read(root.join("project.json")).unwrap()).unwrap();

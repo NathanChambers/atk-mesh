@@ -6,6 +6,7 @@ Build, edit, and inspect 3D meshes with an AI agent. Review saved models in a lo
 
 ## What you can do
 
+- [Block out shapes with Form Guides](docs/workflow.md#blockout-with-form-guides) to establish silhouettes, cross-sections, and proportions before building geometry.
 - Model with geometry edits, solid booleans, connected rim bevels, and creased subdivision.
 - Inspect topology, measure geometry, review rendered captures, and preview materials and animation.
 - Import FBX or GLB, unwrap and pack UVs, and export OBJ, FBX, GLB, or mesh-only STL.
@@ -36,7 +37,7 @@ To open the viewer from another device on a trusted local network, run `atk-mesh
 
 - [Command reference](docs/command-reference.md) for modeling, import, export, and debug recordings.
 - [Modeling workflow](docs/workflow.md) for inspection, review, and exports.
-- [Image-based reconstruction](docs/reconstruction.md) for reference guides and visual hulls.
+- [Image-based reconstruction](docs/reconstruction.md) for reference guides and depth or full-volume reconstruction.
 - [Project integration](docs/project-integration.md) for workspace layout and editor setup.
 
 ## Related tools
@@ -47,3 +48,52 @@ To open the viewer from another device on a trusted local network, run `atk-mesh
 ## License
 
 [MIT](LICENSE)
+
+## Viewer snapshots
+
+Open **Snapshots** to save the current view. Leave the name blank for a short default. Use **Copy reference** to paste an exact snapshot ID into an agent request, **Restore** to return to a saved view, or **Delete** to remove the snapshot.
+
+Mesh captures include the active workspace, camera, display mode, object selection and visibility, and the selected animation position when available. Use Ctrl or Command while clicking object names to select several objects.
+
+The CLI and MCP expose `list_viewer_sessions`, `viewer_context`, `list_viewer_snapshots`, and `viewer_snapshot`. Pass the copied ID as `id` to `viewer_snapshot`. Snapshots live in a separate viewer metadata directory and preserve the authored model. A snapshot reports whether its model revision has changed.
+Mesh also supports these read-only requests offline with `atk-mesh-cli --project ROOT`. Existing running-viewer queries can use `--port PORT`.
+
+
+## Anatomy editing
+
+Keep a welded control cage as the editable object. Register a PNG with
+`resource_add` and `kind:"reference"`, using `view` for the saved
+orthographic camera, crop, and optional `reference_opacity`. Adjust these saved
+settings with `reference_view`.
+The image is independent of the cage and is used for visual comparison.
+
+Select or save a loop with the existing selection or region commands. Run
+`shape_region` with explicit `vertices` or the active selection. A zero radius
+affects just those vertices. A positive radius spreads the edit along connected
+edges in workspace units. Use `pinned` for landmarks and explicit
+`mirror_pairs:[[source,opposite],...]` to reflect deltas across X. Supply one
+operation per call.
+
+```json
+{"command":"shape_region","object":1,"vertices":[12,13],"delta":[0.015,0,0],"radius":0.045,"pinned":[22],"mirror_pairs":[[12,31],[13,32]]}
+{"command":"shape_region","object":1,"vertices":[12,13],"radial_scale":1.08,"center":[0.2,1.3,0],"axis":[1,0,0]}
+{"command":"shape_region","object":1,"vertices":[12,13],"relax":0.3,"pinned":[22]}
+{"command":"shape_region","object":1,"vertices":[12,13],"slide":0.25,"rails":[[12,32],[13,33]]}
+```
+
+Preview each edit without creating geometry in the saved workspace. Use
+`layout:"overlay"` for a silhouette comparison, or `side_by_side` with
+`show_cage:true` for a shaded PNG with through-surface cage lines. A posed
+preview reuses the cage's interpolated skin weights and the existing clip.
+Replace the IDs, reference and clip name with those in your workspace.
+
+```json
+{"command":"compare_reference","reference":"front-reference","layout":"overlay","reference_opacity":0.6,"subdivision":{"source":1,"levels":2}}
+{"command":"compare_reference","reference":"front-reference","layout":"side_by_side","subdivision":{"source":1,"levels":2,"show_cage":true}}
+{"command":"capture","clip":"Bend test","time":0.6,"subdivision":{"source":1,"levels":2,"show_cage":true}}
+```
+
+Save previews with the usual CLI `--output preview.png`. Generate previews
+on demand after edits. Preview vertex IDs are temporary and preview captures
+do not create a selection view. Use the regular subdivision command when a
+permanent derived mesh is needed.

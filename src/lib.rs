@@ -18,6 +18,7 @@ mod diagnostics;
 mod export_groups;
 mod fbx;
 mod fbx_import;
+mod form_guides;
 mod geometry;
 mod glb;
 mod help;
@@ -27,7 +28,6 @@ mod material;
 mod modeling;
 mod normals;
 mod normal_bake;
-mod object_review;
 mod objects;
 mod paint_masks;
 mod physical_constraints;
@@ -45,6 +45,8 @@ mod stl;
 mod stretch;
 mod solid;
 mod subdivision;
+mod landmarks;
+mod sections;
 mod surface;
 mod surface_ops;
 mod source_metrics;
@@ -87,6 +89,10 @@ pub struct Mesh {
     pub vertices: BTreeMap<u64, [f64; 3]>,
     pub faces: BTreeMap<u64, Vec<u64>>,
     pub selection: BTreeSet<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    form_guides: BTreeMap<String, form_guides::FormGuide>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    landmarks: BTreeMap<String, landmarks::Landmark>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub flat_faces: BTreeSet<u64>,
     #[serde(default)]
@@ -223,18 +229,9 @@ impl Document {
     }
 
     pub fn execute(&mut self, request: Value) -> Result<Value, String> {
-        self.execute_edit(request, false)
-    }
-
-    pub(crate) fn execute_edit(&mut self, request: Value, reviewed: bool) -> Result<Value, String> {
         let request = modeling::resolve_request(&self.mesh, request)?;
         let request = self.collection_request(request)?;
         let command = request["command"].as_str().ok_or("command is required")?;
-        let needs_review = command == "object_review_check"
-            || (command == "object_set_stage" && matches!(request["stage"].as_str(), Some("refined" | "production_ready")));
-        if needs_review && !reviewed {
-            return Err("run review checks and production approval through the workspace CLI".into());
-        }
         if let Some(expected) = request["revision"].as_u64()
             && expected != self.revision
         {
@@ -242,15 +239,18 @@ impl Document {
         }
 
         match command {
-            "query_object_review" => {
-                let id = request["object"].as_u64().ok_or("object is required")?;
-                let object = self.mesh.objects.get(&id).ok_or("unknown object")?;
-                Ok(json!({"object":id,"stage":object.stage,"checks":object.review}))
-            }
             "transaction" => transactions::execute(self, &request),
             "inspect" => {
                 let mut result = self.inspect();
                 result["source_metrics"] = source_metrics::inspect(&self.mesh, &request)?;
+                if let Some(limits) = request.get("constraints") {
+                    if ["objects", "faces", "region"].iter().any(|key| request.get(key).is_some()) {
+                        return Err("constraint checks accept the whole mesh or one object".into());
+                    }
+                    let object = request["object"].as_u64();
+                    let checks = source_metrics::constraints(&self.mesh, object, limits, &result["source_metrics"])?;
+                    result["constraint_results"] = json!(checks);
+                }
                 Ok(result)
             }
             "query_components" => construction::query(&self.mesh, &request, self.revision),
@@ -280,6 +280,9 @@ impl Document {
             "inspect_region" => objects::region(&self.mesh, &request, self.revision),
             "inspect_profile" => profiles::inspect(&self.mesh, &request, self.revision),
             "inspect_loop" => shaping::inspect_loop(&self.mesh, &request),
+            "query_form_guides" => form_guides::query(&self.mesh, &request, self.revision),
+            "query_landmarks" => landmarks::query(&self.mesh, &request, self.revision),
+            "inspect_section" => sections::inspect(&self.mesh, &request, self.revision),
             "inspect_shading" => regions::inspect(&self.mesh, &request, self.revision),
             "inspect_patch" => patches::inspect(&self.mesh, &request, self.revision),
             "capture" => self.capture(&request),
@@ -381,13 +384,12 @@ impl Document {
                     .and_then(|()| collections::validate(&self.mesh))
                     .and_then(|()| construction::validate(&self.mesh))
                     .and_then(|()| modeling::validate(&self.mesh))
+                    .and_then(|()| landmarks::validate(&self.mesh))
+                    .and_then(|()| form_guides::validate(&self.mesh))
                     .and_then(|()| validate(&self.mesh));
                 if let Err(error) = validation {
                     self.mesh = previous;
                     return Err(error);
-                }
-                if !matches!(command, "load" | "cube" | "object_set_stage" | "object_review_plan" | "object_review_check") {
-                    objects::refresh_stages(&previous, &mut self.mesh);
                 }
                 self.undo.push(previous);
                 if self.undo.len() > 100 {
@@ -465,6 +467,12 @@ impl Document {
                 | "regenerate_component"
         ) {
             return modeling::edit(&mut self.mesh, command, request).map(Some);
+        }
+        if matches!(command, "form_guide_set" | "form_guide_remove") {
+            return form_guides::edit(&mut self.mesh, command, request).map(Some);
+        }
+        if matches!(command, "landmark_set" | "landmark_remove") {
+            return landmarks::edit(&mut self.mesh, command, request).map(Some);
         }
         if construction::generator(command) {
             return construction::generate(&mut self.mesh, command, request).map(Some);
@@ -587,6 +595,8 @@ impl Document {
             }
             "bevel_edges" => return connected::bevel(&mut self.mesh, request).map(Some),
             "move_vertices" => return surface::move_vertices(&mut self.mesh, request).map(Some),
+            "shape_region" => return surface::shape_region(&mut self.mesh, request).map(Some),
+            "shape_section" => return sections::shape(&mut self.mesh, request).map(Some),
             "sculpt_stroke" => return surface::sculpt_stroke(&mut self.mesh, request).map(Some),
             "relax_surface" => return surface::relax(&mut self.mesh, request).map(Some),
             "improve_triangulation" => return surface::improve(&mut self.mesh, request).map(Some),
@@ -681,7 +691,6 @@ impl Document {
                         texture.filter.get_or_insert(uv::Filter::Linear);
                     }
                 }
-                objects::normalize_legacy_stages(&mut self.mesh);
                 if request["project"]["version"] == 1 {
                     objects::initialize(&mut self.mesh);
                 }
@@ -830,9 +839,6 @@ impl Document {
             | "object_delete"
             | "object_delete_components"
             | "object_set_origin"
-            | "object_set_stage"
-            | "object_review_plan"
-            | "object_review_check"
             | "object_move"
             | "object_scale"
             | "object_rotate"
@@ -908,17 +914,50 @@ impl Document {
     }
 
     fn capture(&mut self, request: &Value) -> Result<Value, String> {
+        let mut preview = None;
+        let mut render_request = request.clone();
+        if let Some(subdivision) = request.get("subdivision") {
+            let mut settings = subdivision.as_object().cloned().ok_or("subdivision must be an object")?;
+            if settings.contains_key("object") || request.get("solo_objects").is_some() || request.get("hide_objects").is_some()
+                || request.get("solo_collections").is_some() || request.get("hide_collections").is_some()
+            {
+                return Err("subdivision previews render only the generated surface".into());
+            }
+            settings.entry("name").or_insert(json!("Subdivision preview"));
+            let mut mesh = self.mesh.clone();
+            let result = subdivision::generate(&mut mesh, &Value::Object(settings))?;
+            render_request["solo_objects"] = json!([result["object"]]);
+            preview = Some((mesh, result));
+        }
+
         if request.get("clip").is_some() || request.get("time").is_some() {
             let name = request["clip"].as_str().ok_or("pose capture requires a clip name")?;
             let time = request["time"].as_f64().filter(|time| time.is_finite())
                 .ok_or("pose capture requires a finite time in seconds")?;
-            let (posed, sampled_time) = rig::sample_pose(&self.mesh, name, time)?;
-            let (mut result, _) = self.render_mesh_view(&posed, request)?;
+            let mesh = preview.as_ref().map_or(&self.mesh, |(mesh, _)| mesh);
+            let (posed, sampled_time) = rig::sample_pose(mesh, name, time)?;
+            let (mut result, view) = self.render_mesh_view(&posed, &render_request)?;
+            if let Some((_, subdivision)) = &preview {
+                self.overlay_preview_cage(&posed, &view, request, subdivision, &mut result)?;
+            }
+            form_guides::overlay(&self.mesh, request, &view.camera, &mut result)?;
             result["animation"] = json!({"clip": name,"time": time,"sampled_time": sampled_time});
+            if let Some((_, subdivision)) = preview {
+                result["subdivision"] = subdivision;
+            }
+            return Ok(result);
+        }
+
+        if let Some((mesh, subdivision)) = preview {
+            let (mut result, view) = self.render_mesh_view(&mesh, &render_request)?;
+            self.overlay_preview_cage(&mesh, &view, request, &subdivision, &mut result)?;
+            form_guides::overlay(&self.mesh, request, &view.camera, &mut result)?;
+            result["subdivision"] = subdivision;
             return Ok(result);
         }
 
         let (mut result, view) = self.render_view(request)?;
+        form_guides::overlay(&self.mesh, request, &view.camera, &mut result)?;
         let id = self.next_view;
         self.next_view += 1;
         self.views.insert(id, view);
@@ -928,6 +967,20 @@ impl Document {
         }
         result["view_id"] = json!(id);
         Ok(result)
+    }
+
+    fn overlay_preview_cage(&self, mesh: &Mesh, view: &View, request: &Value, subdivision: &Value, result: &mut Value) -> Result<(), String> {
+        let show = request["subdivision"].get("show_cage").map_or(Some(false), Value::as_bool)
+            .ok_or("show_cage must be a boolean")?;
+        if !show {
+            return Ok(());
+        }
+
+        let source = subdivision["source"].as_u64().ok_or("missing cage source")?;
+        comparison::overlay_cage(mesh, source, &view.camera, result)?;
+        // The SVG still describes the underlying render only.
+        result.as_object_mut().unwrap().remove("svg");
+        Ok(())
     }
 
     fn export_obj(
@@ -1037,6 +1090,8 @@ fn cube() -> Mesh {
         modern_material_defaults: true,
         rig: None,
         constructions: BTreeMap::new(),
+        landmarks: BTreeMap::new(),
+        form_guides: BTreeMap::new(),
         intersection_allowances: vec![],
         defer_validation: false,
         components: BTreeMap::new(),
@@ -1179,3 +1234,5 @@ fn visible(id: u64, view: &View, mesh: &Mesh) -> bool {
     }
     true
 }
+
+pub mod viewer_context;

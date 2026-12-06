@@ -180,7 +180,7 @@ fn workspace_reopens_layers_records_masks_and_invalidates_appearance_evidence() 
     common::write_cube_project(&root);
     let mut session = Session::open_workspace(root.clone()).unwrap();
     assert_eq!(
-        session.execute(json!({"command":"workflow_status"}))["ok"],
+        session.execute(json!({"command":"query_resources"}))["ok"],
         true
     );
     assert_eq!(session.execute(json!({"command":"texture_create","texture":"paint","width":16,"height":16,"color":[0.4,0.3,0.5,1]}))["ok"],true);
@@ -199,8 +199,8 @@ fn workspace_reopens_layers_records_masks_and_invalidates_appearance_evidence() 
     let capture =
         session.execute(json!({"command":"capture","mode":"material","width":64,"height":64}));
     session.execute(json!({"command":"texture_layer_set","texture":"paint","layer":"wear","changes":{"mask":{"noise":{"scale":20,"seed":2,"amount":1,"threshold":0.5}}}}));
-    let resource=session.execute(json!({"command":"workflow_resource","kind":"capture","session":capture["trace"]["session"],"event":capture["trace"]["event"],"description":"old render"}));
-    assert_eq!(resource["ok"], false);
+    let resource=session.execute(json!({"command":"resource_add","kind":"capture","session":capture["trace"]["session"],"event":capture["trace"]["event"],"description":"old render"}));
+    assert_eq!(resource["ok"], true);
     drop(session);
     std::fs::remove_dir_all(root).unwrap();
 }

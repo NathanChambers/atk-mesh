@@ -35,7 +35,7 @@ Send commands to that editor from another terminal.
 ```powershell
 '{"command":"help"}' | atk-mesh-cli --port 7879
 '{"command":"help","topic":"workflow"}' | atk-mesh-cli --port 7879
-'{"command":"workflow_status"}' | atk-mesh-cli --port 7879
+'{"command":"query_resources"}' | atk-mesh-cli --port 7879
 '{"command":"query_mesh","kind":"objects"}' | atk-mesh-cli --port 7879
 '{"command":"capture","yaw":35,"pitch":25}' | atk-mesh-cli --port 7879 --output preview.png
 ```
@@ -75,7 +75,7 @@ A native workspace can store a bone hierarchy, per-vertex skin weights, and name
 - Use `animation_sample` with `clip` and `time` for world-space posed bounds and bone transforms. Pass `bones` to filter by name. Use `kind:"vertices"` and optional `vertices` IDs to read skinned coordinates. Both queries support paging and return a revision. Rotations are XYZW quaternions.
 - Use `animation_keys_edit` with a clip `name` and an array of edits. `set` takes `bone` and `key` and replaces a key at the same time. `remove` takes `bone` and `time`. `retime` takes `bones`, inclusive `start` and `end`, and optional `scale` and `shift`. Scale is about `start`, then shift is applied in seconds. Invalid times, duplicate times, and empty tracks reject the entire edit.
 - Use `animation_ik_bake` with a clip `name`, a three-bone `chain` in parent order, world-space `target` and `pole` points, and `start`, `end`, and optional `fps`. The pole sets the bend direction. The bake reports unreachable samples and maximum reach error. It replaces keys inside the interval, sampling neighboring poses one frame outside when there is room. Optional `tip_rotation` is a world-space XYZ rotation in degrees. Omit it to preserve the tip's sampled world rotation. The contact is baked into the tracks, so check between-frame drift when precision matters.
-- `export` with `format:"glb"` writes static meshes with their pivots, or rigged meshes with skin weights, inverse bind matrices and clips with root motion. Cubic easing is baked at up to 60 samples per second per interval, and step tracks remain step tracks. Looping metadata is stored in clip extras. Faces with complete UVs and an alpha cutoff embed their base-color PNG in a double-sided unlit mask material. Opaque materials with complete UVs embed base color, tangent-space normal and packed metallic/roughness maps. Height and specular are available separately through `texture_export`. OBJ and FBX export rest geometry. Animated GLB export follows the same workflow export gate.
+- `export` with `format:"glb"` writes static meshes with their pivots, or rigged meshes with skin weights, inverse bind matrices and clips with root motion. Cubic easing is baked at up to 60 samples per second per interval, and step tracks remain step tracks. Looping metadata is stored in clip extras. Faces with complete UVs and an alpha cutoff embed their base-color PNG in a double-sided unlit mask material. Opaque materials with complete UVs embed base color, tangent-space normal and packed metallic/roughness maps. Height and specular are available separately through `texture_export`. OBJ and FBX export rest geometry.
 - For still images, pass `clip` and `time` in seconds to `capture`. All camera, visibility and render mode options apply. Looping clips wrap the time and one-shot clips clamp it. The reply reports the requested and sampled times under `animation`. Pose captures render a temporary mesh and return artifacts without creating a modeling selection view.
 
 ```powershell
@@ -92,17 +92,13 @@ Each browser tab has its own mesh selection. The viewer polls the selected mesh'
 
 Each editor saves changes automatically and owns its own undo history. Stop an editor with Ctrl+C when you finish editing. The project viewer continues to display the latest saved geometry and revision.
 
-Successful mesh edits include a compact top-level `turn_handoff` with the resulting revision and a workflow status request. Use the latest receipt when finishing the user's turn. Summarize what changed, what current evidence verifies, and any remaining uncertainty or next step. Check workflow status when checkpoint or export readiness matters. Selection changes, previews, and read-only commands omit the receipt.
-
-If an edit makes a satisfied modeling assessment stale and its evidence used a saved review with an unchanged preset, the receipt can include one `invalidated_review`. Its `command` reruns that preset at the resulting revision. Use it when the affected assessment matters to the task. Inspect the result before updating the assessment. This also works for edits committed through a transaction.
-
-If a committed edit changes a surface or pivot in an object-to-object clearance check from a saved review preset, the receipt can include one `affected_clearance`. Its `command` measures the pair at the resulting revision. Compare the returned distance with the cue's `minimum` when present. The measurement covers the current pose. Repeat at relevant open poses to check a moving part.
+After changing a surface or pivot, rerun the relevant inspection preset to measure clearance in the new pose. For a moving part, repeat the measurement in the poses where the gap is smallest.
 
 When workspace persistence fails, the CLI prints the command reply and exits with status 1. A batch stops at that reply. `ok` reports whether the command succeeded, while `recording_error` reports the write failure. `persistence.revision` identifies the editor's current revision, and `persistence.revision_changed_in_memory` tells you whether the command advanced it. `persistence.project_saved` is true when that revision reached `project.json`, false when a required project write did not complete, and null when the command required no project write. Check these fields before resending an edit.
 
 ## Command discovery
 
-Send `{"command":"help"}` for a short task index or `{"command":"help","all":true}` for the complete topic list. Open one topic at a time with `{"command":"help","topic":"workflow"}`. Use `modeling-requirements` for checkpoint commands and `command-api` for the core command reference.
+Send `{"command":"help"}` for a short task index or `{"command":"help","all":true}` for the complete topic list. Open one topic at a time with `{"command":"help","topic":"workflow"}`. Use `workspace-resources` for references and saved captures and `command-api` for the core command reference.
 
 The server embeds this reference, the modeling workflow, and the project guide. Topic responses contain `text`, `total` line count, `offset`, and `next_offset`. Pages default to 32 lines. Set `limit` to 1–256 and request the next page using the returned `next_offset` until it is null. Help is read-only and appears in the command recording. Invalid topic names or pagination values return a structured error.
 
@@ -149,14 +145,14 @@ Use pixel-aligned depth and mask PNGs with camera dimensions matching the maps. 
 
 For `fit_depth`, also supply `project` as a saved JSON path and `vertices` as vertex IDs. Optional `landmarks` entries use `{"vertex":12,"pixel":[180,96]}`. `strength` defaults to 0.5 and `maximum_move` defaults to the view's `maximum_jump`. Use a new output path to keep the original project available for comparison. The reported mean distances measure movement toward the sampled targets for that pass. Calibrate the camera and fit range before comparing results.
 
-`depth_mesh`, `fit_depth`, and `visual_hull` include a `reference_coverage` advisory. Label views with `aspect` and `source` when known. The response suggests missing side and rear references. Generated views are recorded as such and can be used as companion references.
+`depth_mesh` and `fit_depth` include a `reference_coverage` advisory. Label views with `aspect` and `source` when known. The response suggests missing side and rear references. Generated views are recorded as such and can be used as companion references.
 
 ## Batch commands
 
 Pass a JSON array of 1–1024 command objects through stdin, `--command JSON`, or a UTF-8 file. The CLI detects arrays automatically. Use `--batch` to require array input. Update both the CLI and server to use single-request batching.
 
 ```powershell
-'[{"command":"workflow_status"},{"command":"query_mesh","kind":"objects"}]' | atk-mesh-cli --port 7879 --batch
+'[{"command":"query_resources"},{"command":"query_mesh","kind":"objects"}]' | atk-mesh-cli --port 7879 --batch
 atk-mesh-cli --port 7879 --batch --input recipe.json
 ```
 
@@ -166,43 +162,81 @@ The CLI prints one JSON line per attempted command after the batch reply arrives
 
 ## Reference preparation
 
-Run `workflow_status` before editing. Start with the intended use, fixed dimensions, moving parts, and essential visual traits. Separate measured or specified dimensions from image proportions. Name the shape question that would change your first modeling decision and choose the simplest method that answers it.
+Start with the intended use, fixed dimensions, moving parts, and essential visual traits. Separate measured dimensions from proportions inferred from images.
 
 1. **Model directly** when primitives, a profile extrusion, parallel sections, or a loft can express the shape and meet the fit constraints. For a hinge bracket with a known mounting footprint and thickness, extrude the outline to size and use a side view only if it would resolve the bend or offset.
-2. **Use a visual hull** when the outer proportions of an irregular form are hard to judge and two or more aligned, segmented views with known cameras are available. For a sculpted housing, use front and side masks with `visual_hull` to estimate the outer envelope. Inspect a section or another source view for recesses hidden from those silhouettes.
-3. **Use depth** when the shape question is the relief of a visible surface and a calibrated, pixel-aligned depth map and mask are available. For a shallow carved panel, use `depth_mesh` for an open front surface or `fit_depth` for selected vertices on an existing blockout. Plan the back and concealed surfaces separately.
-4. **Use full-volume reconstruction** when an irregular volume needs an editable estimate and simpler methods leave essential shape unresolved. Treat `reconstruct_volume` output as a starting mesh and check it against the source views and fixed dimensions. Record unseen geometry as inferred.
+2. **Use depth** when the shape question is the relief of a visible surface and a calibrated, pixel-aligned depth map and mask are available. For a shallow carved panel, use `depth_mesh` for an open front surface or `fit_depth` for selected vertices on an existing blockout. Plan the back and concealed surfaces separately.
+3. **Use full-volume reconstruction** when an irregular volume needs an editable estimate and simpler methods leave essential shape unresolved. Treat `reconstruct_volume` output as a starting mesh and check it against the source views and fixed dimensions. Record unseen geometry as inferred.
 
-In `workflow_part_plan`, assign each major part only the `silhouette_views` that control its shape or fit. Record a `profiles` entry for each known or intentionally inferred target with the `view`, `outline`, `basis`, and nonempty `checkpoints` for landmarks or proportions. Optionally link a registered `reference` ID. Mark details visible in a source photograph, drawing, or approved design `observed`. Mark geometry guessed from a source view or suggested by a generated companion image `inferred`.
+Use the views that resolve each part's silhouette or fit. Describe whether the geometry follows an observed profile or an inferred shape. When views conflict, use the original design and check consequential inferences against a dimension or another view.
 
-When views conflict, follow the approved source for visible design. Use a generated companion view to answer the specific shape or material question the source leaves open. Record the conflict and the resulting inference in the part plan or reference assessment. Verify consequential inferences with a source view or dimension.
+Save relevant images or URLs with `resource_add` and retrieve them with `query_resources`. A workspace-local PNG can supply a camera-aligned reference for overlays.
 
-Read `workflow_part_plan` back and review `missing_profile_views` and any profiles with `basis:"inferred"`. Propose one next shot only if it would change construction, scale, or fit. Specify the part, direction, landmark, and decision. For a front-only housing with an unclear rear taper, ask for a true side view showing the rear edge and a known dimension to choose between a constant extrusion and tapered sections. If the shot is unavailable, record the uncertainty. Keep a reversible assumption when the brief permits it, or wait for confirmation if the decision controls a required fit or dimension.
+See `editable-solids-and-subdivision` for direct construction, and `depth-reconstruction` and `full-volume-reconstruction` for reconstruction inputs.
 
-Copy selected resources into the workspace and register them with `workflow_resource` as `kind:"reference"`. Describe the source or generated origin and what each view controls. Use `workflow_assess` for `reference` to record the supporting reference IDs and remaining assumptions. When working from written targets, save at least one profile, cover every declared silhouette view, and assess with `basis:"shape_brief"` and `evidence:[]`. The calling agent handles any search or image generation.
+## Anatomy sections
 
-Read `modeling-requirements` for part plan and assessment commands, `editable-solids-and-subdivision` for direct construction, `depth-reconstruction` and `full-volume-reconstruction` for their inputs, and [Visual hull](reconstruction.md#visual-hull) for mask and camera setup.
+Use a form guide to trace a desired contour and a section measurement to inspect the current surface. Compare measurements at the same locations after an edit.
+
+### Form guides
+
+Use `form_guide_set` to save a named world-space polyline. A guide may sit on, inside, or outside the mesh and stays fixed when vertices move or are replaced. Pass `closed:true` to join the last point to the first. `query_form_guides` reads the guide points and `form_guide_remove` deletes a guide. Setting a guide with an existing name replaces it. These edits are undoable.
+
+```json
+{"command":"form_guide_set","name":"lower pec","points":[[0.02,1.34,0.11],[0.10,1.31,0.12],[0.19,1.35,0.09]]}
+{"command":"capture","yaw":35,"pitch":0,"form_guides":["lower pec"]}
+```
+
+To trace in a camera view, replace `points` with `trace:{camera:{...},samples:[[pixel_x,pixel_y,depth],...]}`. Depth is measured along the camera ray. Positive depth goes into the view. For an orthographic camera, the ray starts on the camera's center plane, so points toward the viewer have negative depth. Use `form_guides:true` to include every guide in a PNG capture, or use **Settings → Form guides** to show or hide the overlay while orbiting in the project viewer.
+
+Set `interpolation:"spline"` to draw a smooth curve through the control points. Existing guides can switch modes with just the name and interpolation, and `interpolation:"polyline"` restores straight segments. Closed splines wrap smoothly across the seam. Use `query_form_guides` with `samples:true` to return the same sampled 3D curve used for captures, alongside the editable control points.
+
+Use `landmark_set` to save a fixed world coordinate or bind a name to the centroid of mesh vertices. `query_landmarks` returns current positions and accepts a `names` filter. A binding with deleted vertices reports the missing IDs and a null position until you rebind it. `landmark_remove` deletes a named point. Landmark edits are undoable and saved with the project.
+
+```json
+{"command":"landmark_set","name":"chest target","position":[0,1.4,0]}
+{"command":"landmark_set","name":"sternum","vertices":[12,13]}
+{"command":"query_landmarks","names":["chest target","sternum"]}
+```
+
+Both `inspect_section` and `shape_section` accept `landmark:"chest target"` in place of `origin`.
+
+Use `inspect_section` to measure a plane cut through an object. Set the origin at the body landmark you want to check, use the plane normal along the torso or limb axis, and supply a width direction. The tool projects that direction onto the plane and uses `normal × width_axis` as positive depth. Choose the sign of the normal so that positive depth points toward the front of the body.
+
+```json
+{"command":"inspect_section","object":1,"origin":[0,1.4,0],"normal":[0,-1,0],"width_axis":[1,0,0],"svg":true}
+```
+
+Contours are in section-plane coordinates, ordered as width and depth. The bounds give minimum and maximum extents across all contours, so a plane through both legs reports their combined span. Each contour reports whether it is closed. The result describes the authored polygon mesh. An empty cut has no extent or SVG. With `svg:true`, use CLI `--output section.svg` to save the outline at its measured aspect ratio.
+
+Use `shape_section` on the vertex IDs of an authored loop or patch to adjust its width, depth, and depth offset independently about the same origin. The edit preserves axial positions and vertex IDs. Select all rings that should change together or use smaller edits across neighboring rings to control the transition. Use `shape_region` for local smoothing and muscle shaping.
+
+```json
+{"command":"shape_section","object":1,"vertices":[12,13,14,15],"origin":[0,1.4,0],"normal":[0,-1,0],"width_axis":[1,0,0],"depth_scale":1.12,"depth_offset":0.015}
+```
+
+To repeat a chest or pelvis measurement alongside fixed-camera images, add named section requests to a saved review. `standard_views:true` includes front, side, rear, top, and three-quarter images. Choose orthographic projection for matched proportion checks. Use a separate shaded subdivision capture with `subdivision.show_cage:true` to check how the editable loops support the surface.
+
+```json
+{"command":"review_define","name":"torso-form","view":{"projection":"orthographic","width":640,"height":640,"center":[0,1.4,0],"zoom":500},"standard_views":true,"sections":[{"name":"chest","object":1,"origin":[0,1.4,0],"normal":[0,-1,0],"width_axis":[1,0,0]}]}
+{"command":"review_run","name":"torso-form","response":"full"}
+```
 
 ## Blockout review
 
-Enter `primary` and block out the main masses and attachment points. Check `workflow_status` when they are recognizable and before adding fittings or dense topology. The response's `next_action` suggests an advisory step based on workspace state.
+Choose the views and measurements that reveal the shape at the intended viewing distance.
 
 As soon as the main masses and interfaces are recognizable, run a matched concept and mesh review before detailing. Use `compare_reference` to match the main concept camera and framing, or use a fixed capture against the written shape brief. Open a separate `material` close-up to check provisional surface transitions, and a true orthographic profile to check depth and fit. Save a review preset when repeating a view. Use trusted landmarks for framing and other landmarks or silhouette regions for evaluation.
 
-Compare the silhouette and proportions, crown curvature, profile taper, feature inset, attachment alignment, and contact or clearance where applicable. Use part plan checkpoints to identify drift. Record the part, view, observed mismatch, and specific geometry correction. Mark any judgment based on inferred depth. Revise major mismatches, then repeat the same views. Register fresh captures with `workflow_resource` using their trace session and event. Record the findings with `workflow_assess` for `primary_forms` and `views`. Re-run `workflow_status` after edits to see which assessments need fresh evidence.
-
-Follow rough blockout with primary-form refinement before adding secondary detail. Resolve the interfaces that make the asset read as one designed object in neutral views. Use a connected recess, a shared mating profile, or a deliberate seam according to how the parts fit and move. Review at player height and from an oblique angle to judge whether the transition reads at the intended distance.
-
-New `primary_forms` assessments require `"outcome":"accepted"` or `"outcome":"needs_revision"`. Use `needs_revision` when a primary form still misses the brief. Record the corrections needed in `assessment` and the reviewed views in `evidence`. This blocks detail, completion and export, and keeps the findings and prior evidence IDs visible after edits. Repeat the relevant views and register current evidence before accepting. Existing saved assessments retain their previous status rules.
+Check the silhouette, taper, feature insets, attachments and clearance where applicable. Revise mismatches against the brief and repeat the same view to see the effect.
 
 ## Variant review
 
 Use a controlled variant when the right edit is uncertain. Name the question, the region or parts involved, and the measurements or constraints that must hold. Record what would count as acceptable at this phase.
 
-1. Save a baseline project or make a disposable copy. Define fixed views and relevant dimensions, clearances, or protected volumes with `review_define`. Run `review_run` and inspect the saved images and report. Register the useful baseline captures with their trace and include them in the review assessment.
+1. Save a baseline project or make a disposable copy. Define fixed views and relevant measurements with `review_define`. Run `review_run` and keep the baseline images.
 2. Test one change at a time when practical. Use a transaction preview to check edit validity and guards. To render the change, apply it in the disposable copy or use an undoable edit backed by the saved checkpoint.
-3. Run the same preset on the variant and compare it with the baseline. A `needs_revision` assessment backed by saved reviews lists them in `workflow_status.result.next_action.baseline_reviews`. Each matching preset includes a `review_run` command pinned to its version. If the preset was updated, collect a new baseline and rerun the variant with that version.
-4. Keep the variant that best fits the brief and register its current evidence. Record why you chose it. Use `outcome:"needs_revision"` for remaining blockers or `outcome:"accepted"` with optional `follow_up` text for work that can carry into the next phase. Stage and status replies include those notes.
+3. Run the same preset on the variant and compare it with the baseline. Use the same preset version for both runs.
 
 ## Junction review
 
@@ -210,9 +244,7 @@ Decide how the surfaces should meet before adding local detail. For a continuous
 
 Use a review preset for shaded and wireframe views, and add local clearance or protected-volume checks if needed. In a disposable copy, try one expected future edit such as widening an opening or moving a seam. Check whether adjacent surfaces, shading, and clearances still hold. Record any construction issue that would make downstream edits expensive.
 
-When accepting primary forms, provide optional `critical_regions:["spindle seat","cheek bevel"]` on `workflow_assess`. These are planning labels and may identify regions still to build. `workflow_status` exposes the prompts before and during detail, and `workflow_stage` returns them when entering detail.
-
-Plan the connections before building each region. Keep quad strips through curves, bevels, and openings that must support later edits. Transition to coarser topology on flatter areas by redirecting or terminating loops. Flat static caps can use planar n-gons or well-placed triangles. Reuse the construction profile for symmetric parts, or use `select_related` with `kind:"mirrored"` to identify existing counterparts for paired edits. Compare the test edit in shaded, topology, and tessellation views. Record whether it preserved the intended silhouette, shading, symmetry, and clearance in the workflow evidence before accepting delivery.
+Plan the connections before building each region. Keep quad strips through curves, bevels, and openings that must support later edits. Transition to coarser topology on flatter areas by redirecting or terminating loops. Flat static caps can use planar n-gons or well-placed triangles. Reuse the construction profile for symmetric parts, or use `select_related` with `kind:"mirrored"` to identify existing counterparts for paired edits. Compare the test edit in shaded, topology, and tessellation views. Record whether it preserved the intended silhouette, shading, symmetry, and clearance.
 
 ## Tessellation review
 
@@ -241,9 +273,7 @@ Use a new, disposable workspace for this example. Start `atk-mesh --workspace .m
 
 ```powershell
 '{"command":"help","topic":"workflow"}' | atk-mesh-cli --port 17879
-'{"command":"workflow_status"}' | atk-mesh-cli --port 17879
 '{"command":"query_mesh","kind":"objects"}' | atk-mesh-cli --port 17879
-'{"command":"workflow_assess","requirement":"intent","assessment":"Practice moving a cube and saving a preview and native geometry.","evidence":[]}' | atk-mesh-cli --port 17879
 '{"command":"cube"}' | atk-mesh-cli --port 17879
 '{"command":"select_object","object":1}' | atk-mesh-cli --port 17879
 '{"command":"move","value":[0,0.25,0]}' | atk-mesh-cli --port 17879
@@ -252,8 +282,6 @@ Use a new, disposable workspace for this example. Start `atk-mesh --workspace .m
 ```
 
 Check each exit status and JSON response before continuing. Open `quickstart.png` to inspect the result; view the saved mesh in the project viewer with `atk-mesh --project . --port 7878`. The server persists edits in `.mesh/quickstart/project.json`; `quickstart.json` is an additional native model save. Stop and restart the server with the same workspace to resume.
-
-This example stays in blockout and leaves visual requirements pending. Before detailing a real asset, review its references and captures and assess the relevant modeling requirements. When the user is ready to integrate the asset, complete export validation, export the requested format, and verify it with an independent import.
 
 ## Run from source
 
@@ -280,7 +308,7 @@ In a separate terminal, send commands to the editor:
 
 Add `--debug` to `atk-mesh-cli` to save a JSONL timeline in the workspace's `recordings/` directory. The CLI prints its path to stderr. Use `atk-mesh-cli --replay FILE` to read the timeline or add `--frame N` to select a snapshot. Frame 0 is the initial state. Replay leaves the workspace untouched. A batch submission without confirmed replies may still have reached the editor. Check the workspace before retrying.
 
-Start a workspace editor with `--debug` in either a debug or release build to record all API/CLI commands, including failures and undo/redo, under `<model-workspace>/sessions/<session-id>/`. The editor writes gzip events and snapshots, starting with the initial document and adding snapshots on revision changes. Without the flag, the editor saves the workspace normally and records successful capture, comparison and review commands with the snapshots needed for workflow evidence. Viewer polling uses `GET /state` and is excluded from recordings. Previous sessions remain readable.
+Start a workspace editor with `--debug` in either a debug or release build to record all API/CLI commands, including failures and undo/redo, under `<model-workspace>/sessions/<session-id>/`. The editor writes gzip events and snapshots, starting with the initial document and adding snapshots on revision changes. Without the flag, the editor saves the workspace normally and records successful capture, comparison and review commands with the snapshots used by saved captures. Viewer polling uses `GET /state` and is excluded from recordings. Previous sessions remain readable.
 
 Replies are compact by default, including `inspect`, load, undo and redo: they omit full mesh, adjacency and edge lists. Revision, counts, validation and history remain available. Collections larger than eight entries return `{count, sample, truncated:true, path}` instead of every ID or topology mapping. A shared node budget and nesting limit further bound complex results; large strings return byte counts. `path` is a JSON pointer into the original result and can be passed to `query_record`. Small collections remain unchanged. Add `"response":"full"` to request the original complete result, including inline artifact payloads. This deliberately replaces the earlier default of full `inspect` results and unbounded edit selections.
 
@@ -312,47 +340,24 @@ atk-mesh-cli '{"command":"export","format":"obj"}' mesh.obj
 atk-mesh-cli '{"command":"save"}' mesh.json
 ```
 
-## Modeling requirements
+## Workspace resources
 
-Every workspace, including existing models, starts with pending `intent`, `reference`, `primary_forms`, `views`, and `export_validation` requirements. Run `workflow_status`. No check is implicitly exempt: use `workflow_waive` with a specific `reason` when inapplicable. Object-scoped exceptions do not replace project defaults.
+Save a reference URL, workspace file or recorded capture with `resource_add`. Use `query_resources` to find it again. An object ID scopes the resource to a part. Keep the workspace's resource files and recorded sessions with the project.
 
-`workflow_stage` accepts `blockout`, `primary` (intent/reference), and `detail` and `complete` (also primary forms/views). A modeling or texturing session can finish with a reviewed native project and pending export validation. Direct `export` separately requires all five. Reserve export and importer checks for a user-requested export or integration session. Blocking returns `ok:false`, `error:"requirements_missing"`, required resources, reading prompts and command templates. Edits remain available for repairs.
+Local PNG references support camera framing, landmark alignment, and `compare_reference`. A link records the external source. To render an overlay, register a local copy of the image.
 
-`workflow_status` and the primary/detail stage replies include an advisory `part_review`. Record the plan before building, then add object or collection IDs as those parts exist. Each part requires a unique `name` and `silhouette_views` (an empty list is valid). Relationships require part names `a` and `b`, `intent` and `verification`. Extra notes, including a `shared_profile` or uncertainty, are preserved as authored context.
-
-```json
-{"command":"workflow_part_plan","plan":{"parts":[{"name":"Housing","silhouette_views":["side"],"objects":[2]},{"name":"Faceplate","silhouette_views":[],"collections":[1]}],"relationships":[{"a":"Housing","b":"Faceplate","intent":"Seat the faceplate inside the lip","shared_profile":"Front seat","verification":"Check the reveal in three sections"}]}}
-{"command":"workflow_part_plan","object":2}
-```
-
-Omit `plan` to read. A write replaces the complete workspace plan. Filter reads by `object` or `collection` to retrieve matching parts and their direct relationships. Collection membership comes from the current mesh. Deleted bindings are reported as missing. The part plan records design intent in `workflow.json`; construction geometry and collection membership remain owned by the mesh.
-
-Record silhouette targets under each part's optional `profiles` array. Each entry has a `view` from `silhouette_views`, an `outline`, a `basis` of `observed` or `inferred`, and nonempty `checkpoints`. A `reference` can point to a registered reference ID. Queries flag unrecorded targets in `missing_profile_views`, including on older plans. Describe the direction of taper, section transitions, and which edges should break or roll. Use measurements or landmarks as checkpoints when the reference supports them.
-
-To build from the written plan, save at least one silhouette target and cover every declared silhouette view, then assess the reference checkpoint with `{"command":"workflow_assess","requirement":"reference","basis":"shape_brief","assessment":"Build from the recorded profiles and fit targets.","evidence":[]}`. The primary-form review returns the brief and suggests a shaded capture. Changes to the brief require reassessment. Object and collection binding changes preserve the assessment. Captures and distinct-view checks still apply.
-
-| Command | Input / behavior |
-| --- | --- |
-| `workflow_status` | Requirements and paged resources: `offset`, `limit` 1..64, default 8. |
-| `workflow_resource` | `kind:"reference"` or `"evidence"`, existing workspace-local `path`, `description`, optional `object`. References can save `view` camera/resolution options and `crop:[left,top,right,bottom]`. |
-| `workflow_resource` | `kind:"capture"`, trace `session`, `event`, `description`, optional `object`. Derives path/camera from a successful capture/comparison and verifies its source snapshot matches current geometry. |
-| `workflow_assess` | `requirement`, `assessment`, required `evidence:[resource_id,...]`, optional `object`. Reference needs reference evidence; primary forms a capture; views two distinct camera records; export validation report/evidence. Intent needs an assessment but no file: explicitly send `evidence:[]`. |
-| `workflow_waive` / `workflow_reopen` | `requirement`, `reason`, optional `object`; explicitly exempt or reset a check. |
-| `workflow_stage` | `stage`; enforces the corresponding requirements. |
-| `compare_reference` | Registered `reference` ID and optional saved-view overrides. Produces PNG: cropped reference left, current render right. Manual camera alignment; no automatic accuracy score. Supports capture camera, mode and resolution. |
-| `taper` | Selection, `axis`, `center`, `profile:[[axial_position,first_scale,second_scale],...]`, optional object guard. Positive interpolated scales on perpendicular axes `(axis+1)%3`, `(axis+2)%3`; outside the interval unchanged. Triangulate quads first if deformation would warp them. |
-
-The serialized Session owns workflow state, atomically persisted in `workflow.json`. All commands, assessments and waivers appear in normal Replay input/output. Keep resources and sessions with the workspace. File hashes detect modified/missing evidence; geometry-dependent checks become pending after relevant geometry, origin or shading edits. Selection changes do not invalidate checks. Scoped checks survive unrelated-object edits; hashes survive restarts. Intent/reference checks survive geometry edits. Waivers remain explicit until reopened/reassessed.
-
-Changing intent or reference assessments also invalidates dependent form/view/export checks. Distinct views require different camera directions; changing zoom or adding 360 degrees does not satisfy a second view.
-
-Assessments are agent claims supported by resources, not proof of correct image interpretation. Capture provenance is verified; manually registered reports remain declared evidence. Export validation is a preflight check; independent import verification follows export. Direct UV editing, image texture assignments and vertex painting are supported; full material/shader graphs are not authored by the tool.
-
-An intent assessment without evidence files still includes the required array:
+Examples below use a boot with object ID 1. Replace the local path and trace IDs with your workspace values.
 
 ```json
-{"command":"workflow_assess","requirement":"intent","assessment":"Create a mesh-only van candidate with separate doors and a rear-clearance study; rigging and engine integration are separate work.","evidence":[]}
+{"command":"resource_add","name":"Boot concept","object":1,"url":"https://example.org/boot"}
+{"command":"resource_add","name":"Measured side profile","object":1,"kind":"reference","path":"references/boot-side.png"}
+{"command":"resource_add","name":"Toe before reshape","object":1,"session":"SESSION_FROM_TRACE","event":3}
+{"command":"query_resources","object":1}
 ```
+
+For a review run, use its trace to retain the complete set of outputs, or supply `capture:"contact_sheet"` or `capture:"view_1"` to retain a single artifact. Use `id`, `name`, `kind`, or `object` as filters for `query_resources` and follow `next_offset` for subsequent pages. Local files are copied into the workspace resource directory.
+
+See `saved-reference-reviews` for repeatable captures and measurements.
 
 ### Reference alignment
 
@@ -371,7 +376,7 @@ The alignment tools work with any registered PNG reference. Targets are manually
 
 Both move commands preserve camera-space depth, object origins and connectivity, and use normal document rollback/undo/redo and object guards. A pixel move can still produce poor topology or an implausible hidden shape; validate another view and the affected region. Single-image matching does not determine depth. Moving a point on a sloped planar face can disturb that face's planarity; choose suitable vertex groups and inspect shading.
 
-Saved landmarks, contours, camera/crop and alignment versions live on the existing reference resource in `workflow.json`; geometry stays in `project.json`. Updates invalidate dependent form/view/export assessments. Missing/rebound geometry or modified reference files fail explicitly. `workflow_status` shows counts rather than dumping landmark arrays; original command inputs, outputs and overlay PNGs remain in Replay.
+Saved landmarks, contours, camera and crop live on the reference resource. Geometry stays in `project.json`. Missing bindings or modified reference files are reported when the reference is used.
 
 ```json
 {"command":"reference_landmarks","reference":"resource-1","landmarks":[{"name":"left","pixel":[120,200],"vertices":[11]},{"name":"right","pixel":[420,200],"vertices":[12]},{"name":"fastener","pixel":[270,260],"object":7}]}
@@ -423,10 +428,6 @@ To recover an exact array or object from a previous compact reply, send `query_r
 | `inspect_region` | `faces: [id,...]` and/or `vertices: [id,...]`, optional `object`, `response:"full"` | Read-only local positions, face loops, neighbors, adjacency, bounds, boundary edges and disconnected-component count. Default collections may be summarized; full returns exact region data. Vertex IDs expand to incident faces |
 | `object_create_box` | `name`, `min`, `max`, optional `origin` | Add an independent object without replacing existing geometry; returns object ID |
 | `object_rename` | `object`, `name` | Set a unique object name |
-| `object_set_stage` | `object`, `stage`, optional `note` | Record progress. Production ready requires a completed object review and a note |
-| `object_review_plan` | `object`, `checks` | Replace the object’s checklist and reopen its review |
-| `object_review_check` | `object`, `check`, `outcome`, `reason`, optional `evidence` | Record a review result against the object’s checklist |
-| `query_object_review` | `object` | Read the checklist, recorded outcomes and stage |
 | `object_set_origin` | `object`, `origin: [x,y,z]` | Set pivot without moving vertices |
 | `object_move` | `object`, `value: [x,y,z]` or `align` | Translate the object's vertices and origin together |
 | `object_rotate` | `object`, `value: [x,y,z]`, optional `pivot:[x,y,z]` or `pivot:"bounds_center"` | Rotate all object vertices in incremental degrees, X then Y then Z. Defaults to its origin. A temporary pivot leaves the authored origin in place. |
@@ -459,7 +460,7 @@ To recover an exact array or object from a previous compact reply, send `query_r
 | `import_glb` | `path` inside the active model workspace | Append static GLB 2.0 triangle geometry as editable objects, undoable; preserves existing geometry and IDs |
 | `import_fbx` | `path` inside the active model workspace | Append static binary or ASCII FBX polygon geometry as editable objects, undoable; preserves existing geometry and IDs |
 | `import_obj` | `path` inside the active model workspace | Append Wavefront OBJ polygon geometry as editable objects, undoable; preserves existing geometry and IDs |
-| `export` | optional `format: "fbx"`, `"glb"`, `"stl"` or `"obj"`, `response:"full"` | Compact replies provide a file path and size under `artifacts`. Full replies return `fbx_base64`, `glb_base64`, `stl_base64` or `obj`. The API defaults to OBJ. CLI output extensions `.fbx`, `.glb` and `.stl` select their corresponding formats. Workflow checks gate export |
+| `export` | optional `format: "fbx"`, `"glb"`, `"stl"` or `"obj"`, `response:"full"` | Compact replies provide a file path and size under `artifacts`. Full replies return `fbx_base64`, `glb_base64`, `stl_base64` or `obj`. The API defaults to OBJ. CLI output extensions `.fbx`, `.glb` and `.stl` select their corresponding formats. |
 
 Cube face 4 is the top. IDs remain stable through transforms; extrusion and inset preserve the cap face ID. New topology commands return an `operation` object alongside the normal inspection result, including created IDs, removed IDs or vertex remapping as appropriate. Deleting vertices or faces does not recycle their IDs in subsequent edits. Allocation high-water marks are included in native projects; older version-1 projects without them still load. Undo/redo restores the full mesh state, including selections and ID allocation. Loading or resetting a document replaces its ID namespace. Views expire after 32 captures and become stale after any document mutation. History retains 100 edits. The browser checks for CLI edits every 400 ms.
 
@@ -581,7 +582,7 @@ Run `cargo test` for engine and CLI integration checks. Run `npm test` for viewe
 
 For localized work, query `{"command":"inspect_region","faces":[40]}` and capture a closeup with `{"command":"capture","center":[0,2.14,0.48],"zoom":650}`. The optional camera `center` defaults to the origin and is included in capture metadata. Image selection uses the same centered projection.
 
-Capture metadata includes `thin_features` for the declared camera and output resolution. Set `thin_feature_pixels` to a positive threshold (default 2). The report counts short authored edges and narrow faces with all vertices in frame, including occluded geometry. Face width is the span perpendicular to the longest projected perimeter edge. Counts and location samples are advisory until a project constraint applies.
+Capture metadata includes `thin_features` for the declared camera and output resolution. Set `thin_feature_pixels` to a positive threshold (default 2). The report counts short authored edges and narrow faces with all vertices in frame, including occluded geometry. Face width is the span perpendicular to the longest projected perimeter edge. Use an inspect request with a thin_features constraint to compare the counts with requested limits.
 
 Choose capture detail with `width` and `height`, for example `{"command":"capture","width":400,"height":300}` for a quick check or `{"command":"capture","width":1600,"height":1200}` for a detailed view. Each dimension must be an integer from 64 to 4096, with at most 4,194,304 pixels total. Omitted dimensions independently default to 800 and 600. All render modes support the same sizes. Zoom is measured in pixels/unit at the 800×600 reference resolution, then multiplied by `min(width/800, height/600)`, preserving framing at the same aspect ratio. Other aspect ratios expand the field of view along the longer axis. `camera.pixels_per_unit` reports the effective projection scale. `select_image.rect` always uses actual output-image pixel coordinates. Dimensions, command input and render results are retained in the workspace replay log.
 
@@ -591,7 +592,7 @@ Choose capture detail with `width` and `height`, for example `{"command":"captur
 | --- | --- |
 | `sweep` | `name` or destination `object`, simple closed `profile:[[u,v],...]`, `path:[[x,y,z],...]`, optional `up` (default X), `scales:[[u,v],...]` per path point. Sweeps capped sections with transported frames and triangulated sides. Alternatively use `path:{"helix":{"radius":[a,b],"height":h,"turns":n,"steps":s,"center":[x,y,z],"start":degrees}}`, with optional `axis` X/Y/Z (default Y); helix sections use radial frames. Profile limit 64 points, path limit 4097 points, vertex budget 150,000; at least 12 steps per helical turn. Repeated/reversing paths, parallel up vectors, invalid scales and degenerate topology reject atomically. Returns ring ID ranges. Tight bends and overlapping sections require visual validation; global self-intersections are not detected. |
 | `revolve` | `name` (or destination `object`), `profile`, `segments` (8–512), optional `axis` (X/Y/Z, default Y), `center`, `origin`, `start` (degrees), `sweep` (greater than 0, at most 360), `closed_profile`. Creates shared rings, welded poles and a welded full-sweep seam. Partial sweeps have triangulated end caps. Returns ring ID ranges and face bands. |
-| `inspect_loop`, `select_loop` | `edge:[a,b]` traces a closed regular quad edge loop. Inspection is read-only; selection is undoable. Ambiguous junctions, triangles and branching/open paths are rejected. |
+| `inspect_loop`, `select_loop` | `edge:[a,b]` traces a closed regular quad edge loop. At a junction, provide an ordered `path:[a,b,c,...]` along existing edges. Paths close by default. Use `closed:false` for an open chain. Both commands return ordered vertices, edges, and positions. `select_loop` replaces the active vertex selection and is undoable. |
 | `triangulate` | `object`: triangulate convex planar polygons, preserving each source face ID for its first triangle. |
 | `bisect_plane` | `object`, `normal`, `offset` or `offsets:[...]` (up to 32): split convex planar faces at `dot(unit(normal),position)=offset`, retaining both sides. Intersection vertices are shared; the last cut is selected. Returns cut vertices and face mappings. Optional `snap_tolerance` (0–0.001 world units, default zero) projects near-plane vertices and reports their IDs. Exact cuts do not move existing vertices. |
 | `radial_offset` | `axis`, optional `center`, `distance`: change selected vertices' distance from an axis, preserving axial positions; crossing the axis is rejected. |
@@ -727,7 +728,7 @@ For a separate PNG, use `bake_surface_map` with the same source, target and dist
 
 ## Export
 
-Run `workflow_status` before exporting. The editor requires all applicable workflow checks, including `export_validation`. See the `modeling-requirements` topic for assessments and the `objects-origins-and-game-assets` topic for pivot and format details.
+Use `export_verify` to inspect a saved export. See `objects-origins-and-game-assets` for pivot and format details.
 
 - Use `format:"obj"` for static geometry and named objects.
 - Use `format:"fbx"` for static geometry with object pivots.
@@ -740,56 +741,6 @@ Run `workflow_status` before exporting. The editor requires all applicable workf
 ```
 
 Use `texture_export` to save texture images for the consuming application. Import the result in the intended tool and verify its geometry, transforms, and animation as applicable.
-
-## Object detail stages
-
-Use a stage to record how far each object has progressed for its intended style and use. A stylized part can be ready with a few clean shapes. Judge it against its own brief, viewing distance, and production requirements.
-
-| Stage | What to look for |
-| --- | --- |
-| Blockout (`blockout`) | Establish scale, silhouette, major volumes and the placement of parts. Proportions and interfaces are still being worked out. New objects and objects without a saved label start here. |
-| Refined (`refined`) | Ready to use as a placeholder for its declared purpose. Verify primary forms, required visible features, assembly and placement from the intended views. |
-| Detailed (`detailed`) | Resolve secondary forms and finish to the target style. Check details such as bevels, seams and recesses at the intended viewing distance. Finish topology and any appearance or motion work the part needs. Production review is still pending. |
-| Production ready (`production_ready`) | Review the object for its intended use. Verify fit and geometry, plus shading, UVs, materials, motion and budget where applicable. Record the intended use and the checks performed. |
-
-Set a stage by object ID. Revisit the label as the part evolves.
-
-```json
-{"command":"object_set_stage","object":12,"stage":"detailed","note":"Checked seams and highlight continuity in the close-up review views."}
-```
-
-Use `query_mesh` with `kind:"objects"` to read stages and notes. The viewer shows stages in the Objects panel and includes them in its search. New duplicates and instances begin at Blockout with their own checklist. Workspace workflow and export validation run separately.
-
-Define the checks before detailing so the reviewer knows what to look for. Cover each review area with one or more observable criteria appropriate to the object’s brief, viewing distance and intended use.
-
-| Area | Review question |
-| --- | --- |
-| `form` | Do the silhouette, proportions and primary forms match the brief in the intended views? |
-| `interfaces` | Do supports, attachments, seams, fit and any intended motion read correctly? |
-| `finish` | Do the details, shading and applicable materials hold up at the intended distance? |
-| `technical_fit` | Does the object meet the relevant topology, budget, rigging or integration requirements? |
-
-```json
-{"command":"object_review_plan","object":12,"checks":[{"id":"profile","area":"form","criterion":"The jaw tops align in side view."},{"id":"mount","area":"interfaces","criterion":"The screw visibly seats in its supports."},{"id":"grip","area":"finish","criterion":"The grip grooves shade evenly in close-up."},{"id":"topology","area":"technical_fit","criterion":"The surface defect scan is complete and finds no unexpected defects."}]}
-{"command":"object_review_check","object":12,"check":"mount","outcome":"needs_work","reason":"The screw appears unsupported in side view.","evidence":["resource-4"]}
-{"command":"query_object_review","object":12}
-```
-
-Use `pass`, `needs_work` or `not_applicable` and give a reason. A pass requires registered evidence. Passes for form, interfaces and finish require at least one current capture. Use `workflow_resource` with a capture trace and an optional object ID, or register a technical report as `kind:"evidence"`. For a saved review report use `kind:"evidence",capture:"report"` with the `review_run` trace. Use workspace-scoped evidence for checks that depend on other objects, such as the fit between two parts.
-
-The CLI checks that every result is resolved, at least one passes, and the cited files, geometry and rig are current before accepting `object_set_stage` with `stage:"production_ready"` and a note. The reviewer judges whether the view actually shows the feature and whether it passes. A clean defect scan supports technical fit, while form, interfaces and finish have their own criteria.
-
-For **Refined**, record the intended camera, viewing distance, scale and required interaction in the workspace intent. Record an approved reference or shape brief, accepted primary forms, and two distinct workspace views. Then use `workflow_assess` with each of the following requirements and an `outcome` of `accepted` or `needs_revision`.
-
-| Workspace requirement | Evidence to review |
-| --- | --- |
-| `placeholder_features` | List the visible features the brief requires and use captures that show each one clearly. |
-| `placeholder_assembly` | Show how the primary parts fit. Include representative poses if the brief requires motion. |
-| `placeholder_placement` | Show scale, orientation and pivot in the intended camera and placement context, or document them against a measured stand-in. |
-
-Add at least one `required_features` check to each object plan. Form and required features must pass, and interfaces must pass or have an explicit reason they do not apply. Visual passes require current captures. Use `object_set_stage` with `stage:"refined"` to see workspace and object blockers. Relevant object or assembly edits reopen the Refined review. The gate applies to new promotions to Refined. Saved legacy labels can be reset explicitly.
-
-Changing geometry, appearance, pivot, instance source or relevant rig data reopens the affected object’s checks. Assembly changes also reopen checks that used workspace-scoped evidence. Replacing a checklist clears its results. Reopening an approved object returns it to Detailed. Older labels without a completed checklist also appear as Detailed.
 
 ## Objects, origins and game assets
 
@@ -822,17 +773,17 @@ Joining combines ownership; it does not weld vertices, bridge gaps, union inters
 
 `delete_faces` requires one `object`, a nonempty array of `faces` belonging to it, and explicit `remove_orphan_vertices:true` or `false`. Unknown or foreign IDs reject the entire edit. With `true` it removes only vertices made unused by these faces; `false` retains them for reconstruction. Selection, UVs, vertex colors, texture assignments and flat-face flags are reconciled while surviving IDs, object origin and collections are preserved. Texture resources remain available. It may leave open boundaries or disconnected face fans; inspect topology before subsequent operations that require manifold geometry. Deleting every face of an object outside a transaction is rejected: use `object_delete` for a whole object. Instance masters propagate deletion through the existing linked-instance mechanism; edit a master or make an instance unique before deleting its faces.
 
-Both commands use normal atomic document edits, revision guards, undo/redo, workspace persistence and replay. They do not bypass workflow requirements. Discover them in JSON `help` under `geometry_cleanup`.
+Both commands use normal atomic document edits, revision guards, undo/redo, workspace persistence and replay. Discover them in JSON `help` under `geometry_cleanup`.
 
 ### Measuring the source mesh
 
+To evaluate limits on demand, send `{"command":"inspect","object":1,"constraints":{"max_triangles":2000,"closed_surfaces":true,"pivot":[0,0,0]}}`. Omit `object` to check the entire mesh. Read each metric, target, measurement and pass result in `constraint_results`. Other supported limits include `max_corners`, `max_uv_corners`, `max_painted_corners`, `max_texture_size`, `thin_features`, `min_wall_thickness`, `clearance` and `protected_volume`.
+
 `inspect` and saved reviews include `source_metrics`. Object and material totals count triangles and authored face corners, including corners carrying UV or color values. Texels per meter is the square root of mapped texture area divided by its corresponding surface area. A null density indicates insufficient mapped surface area. Projection and generator regions are checked per UV corner, including corners moved by later UV edits.
 
-Each connected shell reports boundary and non-manifold edge counts. Fold candidates identify face pairs with a normal change greater than 170 degrees. The overlap scan reports its completeness, tested triangle pairs, and detected contacts. The closed-shell integrity gate checks inconsistent winding, inward orientation, and unintended overlap within the same closed shell. Declared contact allowances apply to overlap findings. Back-facing pixels and projected feature widths are measured from each capture's camera.
+Each connected shell reports boundary and non-manifold edge counts. Fold candidates identify face pairs with a normal change greater than 170 degrees. The overlap scan reports its completeness, tested triangle pairs, and detected contacts. The closed-shell inspection reports inconsistent winding, inward orientation, and unintended overlap within the same closed shell. Declared contact allowances apply to overlap findings. Back-facing pixels and projected feature widths are measured from each capture's camera.
 
-Supply `constraints` on a project or object `workflow_assess` for `intent`. For example, `{"command":"workflow_assess","requirement":"intent","object":1,"assessment":"Closed housing with a ground pivot","evidence":[],"constraints":{"closed_surfaces":true,"pivot":[0,0,0],"max_triangles":2000}}`. Completion and export evaluate the saved constraints against the current mesh and return the failed metric, target, and measured result. Counts support `max_triangles`, `max_corners`, `max_uv_corners`, and `max_painted_corners`. `max_texture_size` bounds the longest side of any assigned image. For a project-level pivot constraint, every object origin is checked.
-
-`min_wall_thickness` takes a positive distance in meters. Its report describes the sampling method and coverage. `clearance` accepts `minimum` and the surface selectors `a` and `b`. In an object intent, `a` defaults to that object. `protected_volume` accepts the bounds used by `inspect_volume`. `thin_features` accepts a capture `camera`, `threshold_pixels`, and allowed `max_faces` and `max_edges` counts. These depend on the declared camera and resolution.
+`min_wall_thickness` takes a positive distance in meters. Its report describes the sampling method and coverage. `clearance` accepts `minimum` and the surface selectors `a` and `b`. In an object-scoped inspection, `a` defaults to that object. `protected_volume` accepts the bounds used by `inspect_volume`. `thin_features` accepts a capture `camera`, `threshold_pixels`, and allowed `max_faces` and `max_edges` counts. These depend on the declared camera and resolution.
 
 ### Instance scale
 
@@ -892,7 +843,7 @@ Loft/strip correspondence is the caller's contour order; it never guesses an off
 
 ## Repair transactions
 
-`transaction` with `commands:[...]` runs 1..128 native document edits against a temporary document. Use `commit:false` to preview or `commit:true` to validate and commit in one request. Intermediate topology may be open or invalid. The completed mesh must pass topology validation and the requested guards. A commit makes one undo entry. Reset/load, history, workflow, query, export and capture commands are excluded. Ordinary `--batch` remains sequential and non-atomic.
+`transaction` with `commands:[...]` runs 1..128 native document edits against a temporary document. Use `commit:false` to preview or `commit:true` to validate and commit in one request. Intermediate topology may be open or invalid. The completed mesh must pass topology validation and the requested guards. A commit makes one undo entry. Reset/load, history, resource, query, export and capture commands are excluded. Ordinary `--batch` remains sequential and non-atomic.
 
 A successful preview returns a `preview_id` and its base `revision`. After reading the evidence, send `{"command":"transaction","commit":true,"preview_id":"ID_FROM_PREVIEW","revision":42}` with the returned revision. This commits the already validated mesh using its original guards and skips rerunning edits, diagnostics, and renders. The editor keeps one candidate in memory. A successful newer preview replaces it, and a revision change, commit, or editor restart requires a fresh preview. Pass commands and guards in the preview request.
 
@@ -934,7 +885,7 @@ Surface findings are paged with `next_offset`; `max_pairs` defaults 250,000 and 
 
 Definitions contain numeric parameters and 1..64 generator steps with explicit object, append mode and distinct region names. Parameter descriptors evaluate `parameter * scale + offset` recursively in command data; omitted scale/offset mean 1/0. `construction_apply` regenerates all dependent steps in recorded order as one atomic edit, initially appending each missing region and subsequently replacing it. Failed parameters/construction restore everything. All participating steps share the same parameter values. Manual details within replaced regions are deliberately replaced; details sharing vertices require surface repair instead. This is an explicit recorded construction recipe, not an inferred constraint solver or unrestricted scripting language. Query parameter plans with paged `query_constructions` and generated face records with `query_components`; use `response:"full"` for exact saved data.
 
-## Export verification and workflow reports
+## Export verification
 
 Define the same preset in each workspace to compare variants at identical world-space scale. `standard_views:true` adds front, side, top, three-quarter, and intended-camera material captures. All inherit the fixed center, projection scale and resolution from `view`.
 
@@ -943,13 +894,11 @@ Define the same preset in each workspace to compare variants at identical world-
 {"command":"review_run","name":"asset"}
 ```
 
-An optional `export` object passes the format and options to the exporter during the review. Preflight produces the receipt before the export gate. A passed review also returns the model artifact when the standard export gate permits delivery. The report includes the source revision, preset version, options, artifact hash, source measurements, and findings from inspecting the exported bytes. Static GLB geometry is reimported in memory. The receipt identifies unsupported reimport features. OBJ and STL record pivot limitations. Use the report artifact for the full measurements.
+An optional `export` object passes the format and options to the exporter during the review. The report includes the source revision, preset version, options, artifact hash, source measurements, and findings from inspecting the exported bytes. Static GLB geometry is reimported in memory. OBJ and STL record pivot limitations.
 
-To check an existing workspace file, send `{"command":"export_verify","path":"exports/asset.glb"}`. This validates the file and reports its settings. Add `"baseline":"source"` to compare against a fresh export of the current revision, optionally supplying `"export":{"format":"glb","merge":"all"}`. Alternatively, pass a workspace-relative verification receipt or review report path as `baseline`. A receipt with `status:"failed"` identifies the invalid structure or mismatched field. Register a successful trace with `workflow_resource`, `kind:"evidence"`, and `capture:"report"`.
+To check an existing workspace file, send `{"command":"export_verify","path":"exports/asset.glb"}`. This validates the file and reports its settings. Add `"baseline":"source"` to compare against a fresh export of the current revision, optionally supplying `"export":{"format":"glb","merge":"all"}`. Alternatively, pass a workspace-relative verification receipt or review report path as `baseline`. A receipt with `status:"failed"` identifies the invalid structure or mismatched field.
 
 Check runtime mesh and material primitive counts separately from export validity. For GLB, read `observed.meshes` and `observed.primitives` in the verification receipt and compare them with the asset budget. When a target runtime is available, check its imported mesh and material submesh counts as well. An export consolidation can reduce mesh count while material groups still produce separate primitives. Record the counts and any budget findings alongside the receipt.
-
-Send `{"command":"workflow_report"}` to generate a Markdown artifact from workflow state and recorded events. Use `--output workflow.md` to copy it. The report lists assessments, remaining checks, evidence, recorded invalidations, export artifacts, verification results, object stages, and workspace-linked feedback. Include a `workspace` path in a local `feedback_submit` request to link the submission. A project intent assessment can set `require_production_ready:true` to require that object stage for workflow completion. The completion reply lists the actual stages.
 
 ## Saved reference reviews
 
@@ -962,11 +911,16 @@ Send `{"command":"workflow_report"}` to generate a Markdown artifact from workfl
 {"command":"review_run","name":"operator-approach"}
 ```
 
-One `review_run` produces a neutral PNG and a report with the mesh revision, preset version, fixed camera and requested measurements. Set `wireframe:false` for a shaded-only view or `tessellation:true` to review how a surface triangulates. Pass `defects:false` to skip the surface scan or `defects:{"objects":[2,3]}` to scope it to those objects. Defaults retain the topology view and full-model defect scan. Reference presets also produce a silhouette overlay and track the reference content hash. Use `query_reviews` to list presets and `review_update` to change them. Runs reject inline camera overrides and changed reference contents. Presets survive reopening.
+One `review_run` produces a neutral PNG and a report with the mesh revision, preset version, fixed camera and requested measurements. Set `wireframe:false` for a shaded-only view or `tessellation:true` to review how a surface triangulates. Pass `defects:false` to skip the surface scan or `defects:{"objects":[2,3]}` to scope it to those objects. Single-camera presets include the topology view and full-model defect scan by default. Named-camera presets enable these outputs on request. Reference presets also produce a silhouette overlay and track the reference content hash. Use `query_reviews` to list presets, filter by exact `name`, or pass `object` for presets that solo the object or its collection. Use `review_update` to change a preset. Runs reject inline camera overrides and changed reference contents. Presets survive reopening.
 
-Save different approach and oblique presets once. Run the views relevant to a revision in one CLI batch, for example `[{"command":"review_run","name":"operator-approach"},{"command":"review_run","name":"cab-side"}]`. Put contact checks on the preset that shows the affected interface and use protected volumes for space the new geometry must leave open.
+Use `views` for one to eight named cameras in a single preset. Choose unique labels of up to 48 characters using ASCII letters, digits, spaces, hyphens, underscores or periods. All views share the preset's visibility. For example, substitute your boot's object ID and frame the cameras in workspace coordinates:
 
-Read the images/reports before assessing accuracy. To register a produced view as workflow evidence, use `workflow_resource` with `kind:"capture"`, returned trace `session`/`event`, and `capture:"neutral"`, `"wireframe"` or `"silhouette_overlay"`. This evidence does not automatically approve the model or waive workflow requirements. Review presets are workspace workflow state; native geometry, regions, parameters and undo remain owned by the document.
+```json
+{"command":"review_define","name":"boot-shape","visibility":{"solo_objects":[1]},"wireframe":false,"defects":false,"views":[{"name":"Outer side","view":{"projection":"perspective","position":[3,0.4,0],"target":[0,0.4,0],"width":400,"height":400}},{"name":"Front quarter","view":{"projection":"perspective","position":[2,1,2],"target":[0,0.4,0],"width":400,"height":400}},{"name":"Rear quarter","view":{"projection":"perspective","position":[2,1,-2],"target":[0,0.4,0],"width":400,"height":400}}]}
+{"command":"review_run","name":"boot-shape"}
+```
+
+Read the `contact_sheet` image to compare the labeled views side by side, or open an individual `view_1`, `view_2`, or `view_3` artifact. Run the same preset after an edit to repeat the frozen cameras. Retain a useful run with `resource_add` and the run's trace.
 
 ## Removing disconnected parts
 
@@ -1066,7 +1020,7 @@ Projects contain mesh and selection, not history or cameras. The server is singl
 
 ## UV editing and vertex painting
 
-This toolset exposes explicit values. An agent chooses coordinates, colors, seams and texture assignments, then queries and captures the result. No projection, unwrap, packing or painting algorithm is required. Start with `workflow_status` and inspect the existing IDs before editing. These commands use normal atomic edits, revision guards, undo/redo, save/load and replay.
+This toolset exposes explicit values. An agent chooses coordinates, colors, seams and texture assignments, then queries and captures the result. No projection, unwrap, packing or painting algorithm is required. Inspect the existing IDs before editing. These commands use normal atomic edits, revision guards, undo/redo, save/load and replay.
 
 | Command | Fields and behavior |
 | --- | --- |
@@ -1109,9 +1063,9 @@ After creating a cube with `{"command":"cube"}`, assign four explicit corners an
 {"command":"capture_uv","faces":[2],"texture":"body"}
 ```
 
-Use actual IDs on an existing mesh. Supply your own `resources/body.png` inside the workspace. Save captures with CLI `--output preview.png`, save the layout with `--output layout.png` or `layout.svg`, and open them before recording assessments. `capture_uv` is a UV-space diagnostic, not a 3D camera capture for the workflow's distinct-view requirement. Read-only queries/captures preserve the model revision.
+Use actual IDs on an existing mesh. Supply your own `resources/body.png` inside the workspace. Save captures with CLI `--output preview.png`, save the layout with `--output layout.png` or `layout.svg`,. Use `capture_uv` for UV-space diagnostics. Read-only queries/captures preserve the model revision.
 
-Moving geometry preserves bound values. Topology edits retain values for surviving face/vertex bindings and remove deleted bindings; newly created corners/vertices remain unmapped/unpainted until explicitly assigned. Incomplete faces show magenta in UV/texture previews. Duplication copies appearance, and linked instances inherit UVs, texture assignments and paint from their master; edit the master or make the instance unique. Linking existing objects requires matching appearance as well as geometry. Appearance edits invalidate affected capture evidence and dependent workflow assessments, including after restart.
+Moving geometry preserves bound values. Topology edits retain values for surviving face/vertex bindings and remove deleted bindings; newly created corners/vertices remain unmapped/unpainted until explicitly assigned. Incomplete faces show magenta in UV/texture previews. Duplication copies appearance, and linked instances inherit UVs, texture assignments and paint from their master; edit the master or make the instance unique. Linking existing objects requires matching appearance as well as geometry.
 
 Basic UV/texture/vertex-paint data requires at least version 3; layers/maps use version 4, extended shared masks use version 5, and authored components/construction metadata uses version 6. Legacy versions still load, and models without newer data retain their earlier format level. Use the updated tool for version 3 projects. FBX exports UVs and vertex RGB by polygon corner. If any face of an object has UVs, FBX requires that object's entire mapping to be complete rather than inventing coordinates. OBJ emits explicit `vt` indices and supports partially mapped faces; painted `v` records append the common RGB extension, whose reader support varies. GLB embeds supported images. For OBJ and FBX, use `texture_export` to deliver the maps separately. See *Editable solids and subdivision* for automatic UV unwrapping and packing.
 
@@ -1127,7 +1081,6 @@ For example, on an inspected starter cube:
 
 ```json
 [
-  {"command":"workflow_status"},
   {"command":"uv_project","object":1,"mode":"box","region":[0.012,0.512,0.488,0.988]},
   {"command":"vertex_color_gradient","object":1,"start":[0,-1,0],"end":[0,1,0],"from":[0.3,0.2,0.15],"to":[1,0.9,0.8]},
   {"command":"vertex_color_shade","object":1,"direction":[-0.25,0.45,0.85],"absolute_axes":[2],"ambient":0.66,"strength":0.3,"blend":"multiply"},
@@ -1165,7 +1118,6 @@ For example, after inspecting face IDs and assigning UVs:
 
 ```json
 [
-  {"command":"workflow_status"},
   {"command":"texture_create","texture":"head","width":512,"height":512,"color":[0.25,0.18,0.26,1]},
   {"command":"texture_layer_add","texture":"head","layer":{"name":"edge-wear","color":[0.75,0.65,0.72,1],"mask":{"fill":0}}},
   {"command":"texture_layer_mask_faces","texture":"head","layer":"edge-wear","faces":[2],"mode":"boundary","radius":0.015},
@@ -1178,7 +1130,7 @@ For example, after inspecting face IDs and assigning UVs:
 ]
 ```
 
-Supply actual mapped face IDs. Run an array with CLI `--batch --input FILE`. Inspect mask, atlas and mesh captures; command success is not evidence of a reference match. Existing workflow checkpoints still apply.
+Supply actual mapped face IDs. Run an array with CLI `--batch --input FILE`. Inspect mask, atlas and mesh captures; command success is not evidence of a reference match.
 
 `capture` mode `material` and the viewer's **Lit material + detail maps** use matching studio light directions, gamma-2.2 base-color conversion, linear data maps, UV-derived tangents with mirrored handedness, roughness-controlled Blinn–Phong highlights, metallic/specular reflectance and tone mapping. This is an approximate material preview, not a full physically based engine renderer. The prior `textured` mode remains unlit for base-color/vertex-paint inspection. Degenerate UV triangles ignore normal perturbation; missing UVs remain magenta. The preview uses a procedural reflection with a brighter overhead region.
 
@@ -1247,7 +1199,7 @@ Stacks using named masks, material-channel bundles, mask filters, transforms or 
 
 Use `object_instance` for repeated parts that should share future shape edits. `object_duplicate` still creates an independent copy. Any independent object can be a master; no registration step is required.
 
-Read `instancing_review` in `workflow_status` at the start of blockout. Identify repeated shapes within each assembly before building it. For an office, build one workstation master and reuse the typical-floor placement offsets at each storey elevation. Batch direct instances from the master, and use separate masters for geometry variants. Verify placements in fixed review views and preview a representative master edit. Object queries include each master's linked instance IDs and names in `instances`.
+Identify repeated shapes within each assembly before building it. For an office, build one workstation master and reuse the typical-floor placement offsets at each storey elevation. Batch direct instances from the master, and use separate masters for geometry variants. Verify placements in fixed review views and preview a representative master edit. Object queries include each master's linked instance IDs and names in `instances`.
 
 ```json
 {"command":"object_instance","object":1,"name":"Support 02","value":[0,0,-4]}

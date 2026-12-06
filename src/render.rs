@@ -138,7 +138,7 @@ pub(crate) struct CaptureVisibility {
 }
 
 impl CaptureVisibility {
-    pub fn parse(request: &Value, mesh: &Mesh) -> Result<Self, String> {
+    pub(crate) fn object_sets(request: &Value, mesh: &Mesh) -> Result<(Option<BTreeSet<u64>>, BTreeSet<u64>), String> {
         let ids = |key: &str| -> Result<Option<BTreeSet<u64>>, String> {
             let Some(value) = request.get(key) else {
                 return Ok(None);
@@ -173,6 +173,11 @@ impl CaptureVisibility {
                 hidden.extend(objects);
             }
         }
+        Ok((solo, hidden))
+    }
+
+    pub fn parse(request: &Value, mesh: &Mesh) -> Result<Self, String> {
+        let (solo, hidden) = Self::object_sets(request, mesh)?;
         let mut vertices = BTreeSet::new();
         let mut visible_count = 0;
         for (id, object) in &mesh.objects {

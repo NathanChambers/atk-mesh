@@ -10,11 +10,56 @@ fn send(session: &mut Session, request: Value) -> Value {
 }
 
 #[test]
+fn named_perspective_views_repeat_at_the_same_cameras() {
+    let root = std::env::temp_dir().join(format!("mesh-named-views-{}", std::process::id()));
+    common::write_cube_project(&root);
+    let mut session = Session::open_workspace(root.clone()).unwrap();
+    let mut views = Vec::new();
+    for (name, position) in [("Outer side",[4,0,0]),("Front quarter",[3,1,4]),("Rear quarter",[3,1,-4])] {
+        views.push(json!({"name":name,"view":{"projection":"perspective","position":position,"target":[0,0,0],"width":160,"height":120}}));
+    }
+    send(&mut session, json!({"command":"review_define","name":"boot","views":views,"visibility":{"solo_objects":[1]}}));
+    let found = send(&mut session, json!({"command":"query_reviews","object":1,"name":"boot"}));
+    assert_eq!(found["result"]["total"], 1);
+    assert!(found["result"]["items"]["boot"].is_object());
+    let run = json!({"command":"review_run","name":"boot"});
+    let before = send(&mut session, run.clone())["result"].clone();
+    let artifacts = &before["artifacts"];
+    for key in ["view_1","view_2","view_3","contact_sheet"] {
+        let bytes = std::fs::read(artifacts[key]["path"].as_str().unwrap()).unwrap();
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    }
+    let report = |run: &Value| -> Value {
+        let path = run["artifacts"]["report"]["path"].as_str().unwrap();
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    };
+    let first_report = report(&before);
+    assert_eq!(first_report["views"]["contact_sheet"]["tiles"][1]["name"], "Front quarter");
+    let sheet = std::fs::read(artifacts["contact_sheet"]["path"].as_str().unwrap()).unwrap();
+    let invalid = json!({"command":"review_update","name":"boot","views":[views[0],views[0]]});
+    assert_eq!(session.execute(invalid)["ok"], false);
+    drop(session);
+    let mut session = Session::open_workspace(root.clone()).unwrap();
+    send(&mut session, json!({"command":"object_move","object":1,"value":[0.5,0,0]}));
+    let after = send(&mut session, run)["result"].clone();
+    assert_eq!(after["preset_version"], 1);
+    assert_ne!(before["revision"], after["revision"]);
+    let after_report = report(&after);
+    for key in ["view_1","view_2","view_3"] {
+        assert!(first_report["views"][key]["camera"].is_object());
+        assert_eq!(first_report["views"][key]["camera"], after_report["views"][key]["camera"]);
+    }
+    let new_sheet = std::fs::read(after["artifacts"]["contact_sheet"]["path"].as_str().unwrap()).unwrap();
+    assert_ne!(sheet, new_sheet);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn saved_reviews_freeze_camera_emit_evidence_and_survive_reopening() {
     let root = std::env::temp_dir().join(format!("mesh-review-{}", std::process::id()));
     common::write_cube_project(&root);
     let mut session = Session::open_workspace(root.clone()).unwrap();
-    send(&mut session, json!({"command":"workflow_status"}));
+
     let capture = send(
         &mut session,
         json!({"command":"capture","width":200,"height":200,"yaw":0,"pitch":0,"zoom":60}),
@@ -28,12 +73,12 @@ fn saved_reviews_freeze_camera_emit_evidence_and_survive_reopening() {
     .unwrap();
     let registered = send(
         &mut session,
-        json!({"command":"workflow_resource","kind":"reference","path":"reference.png","description":"Synthetic camera calibration","view":{"width":200,"height":200,"yaw":0,"pitch":0,"zoom":60}}),
+        json!({"command":"resource_add","kind":"reference","path":"reference.png","description":"Synthetic camera calibration","view":{"width":200,"height":200,"yaw":0,"pitch":0,"zoom":60}}),
     );
     let reference = registered["result"]["id"].clone();
     send(
         &mut session,
-        json!({"command":"review_define","name":"cab-side","reference":reference,"view":{"width":200,"height":200,"yaw":0,"pitch":0,"zoom":60},"dimensions":[{"name":"panel","object":1}],"tessellation":true}),
+        json!({"command":"review_define","name":"cab-side","reference":reference,"view":{"width":200,"height":200,"yaw":0,"pitch":0,"zoom":60},"dimensions":[{"name":"panel","object":1}],"sections":[{"name":"midsection","object":1,"origin":[0,0,0],"normal":[0,-1,0],"width_axis":[1,0,0]}],"tessellation":true,"standard_views":true}),
     );
     let project_before = std::fs::read(root.join("project.json")).unwrap();
     let first = send(
@@ -44,6 +89,12 @@ fn saved_reviews_freeze_camera_emit_evidence_and_survive_reopening() {
         first["result"]["dimensions"][0]["size_xyz"],
         json!([2.0, 2.0, 2.0])
     );
+    let report_path = first["result"]["artifacts"]["report"]["path"].as_str().unwrap();
+    let report: Value = serde_json::from_slice(&std::fs::read(report_path).unwrap()).unwrap();
+    assert_eq!(report["sections"][0]["name"], "midsection");
+    assert_eq!(report["sections"][0]["depth"], 2.0);
+    assert_eq!(report["sections"][0]["revision"], report["revision"]);
+    assert!(first["result"]["artifacts"]["rear"]["path"].is_string());
     let mut images = vec![];
     for part in ["neutral", "wireframe", "silhouette_overlay", "tessellation"] {
         let path = first["result"]["artifacts"][part]["path"].as_str().unwrap();
@@ -52,22 +103,9 @@ fn saved_reviews_freeze_camera_emit_evidence_and_survive_reopening() {
     }
     let evidence = send(
         &mut session,
-        json!({"command":"workflow_resource","kind":"capture","session":first["trace"]["session"],"event":first["trace"]["event"],"capture":"neutral","description":"Inspected saved review neutral view"}),
+        json!({"command":"resource_add","kind":"capture","session":first["trace"]["session"],"event":first["trace"]["event"],"capture":"neutral","description":"Inspected saved review neutral view"}),
     );
     assert!(evidence["result"]["id"].is_string());
-    let evidence_id = evidence["result"]["id"].clone();
-    for requirement in ["intent", "reference", "views"] {
-        send(&mut session, json!({"command":"workflow_waive","requirement":requirement,"reason":"Isolate the saved review variant test."}));
-    }
-    send(&mut session, json!({"command":"workflow_stage","stage":"primary"}));
-    send(&mut session, json!({"command":"workflow_assess","requirement":"primary_forms","outcome":"needs_revision","assessment":"Check a shallower panel variant.","evidence":[evidence_id]}));
-    let status = send(&mut session, json!({"command":"workflow_status"}));
-    let baseline = &status["result"]["next_action"]["baseline_reviews"][0];
-    assert_eq!(baseline["evidence"], evidence_id);
-    assert_eq!(baseline["source"]["event"], first["trace"]["event"]);
-    let repeat = baseline["command"].clone();
-    assert_eq!(repeat, json!({"command":"review_run","name":"cab-side","preset_version":1}));
-    assert_eq!(status["result"]["next_action"]["recheck_command"], repeat);
     assert_eq!(
         std::fs::read(root.join("project.json")).unwrap(),
         project_before
@@ -110,52 +148,11 @@ fn saved_reviews_freeze_camera_emit_evidence_and_survive_reopening() {
         updated["result"]["fixed_view"],
         first["result"]["fixed_view"]
     );
-    assert_eq!(session.execute(repeat)["ok"], false);
-    let status = send(&mut session, json!({"command":"workflow_status"}));
-    let baseline = &status["result"]["next_action"]["baseline_reviews"][0];
-    assert_eq!(baseline["current_preset_version"], 2);
-    assert_eq!(baseline["command"], Value::Null);
-    assert_eq!(status["result"]["next_action"]["recheck_command"], Value::Null);
-    send(&mut session, json!({"command":"workflow_assess","requirement":"primary_forms","outcome":"accepted","assessment":"Accept the panel dimensions.","follow_up":"Finish the seam in detail.","evidence":[evidence_id]}));
-    let detail = send(&mut session, json!({"command":"workflow_stage","stage":"detail"}));
-    assert_eq!(detail["result"]["follow_ups"][0]["note"], "Finish the seam in detail.");
-
-    let evidence = send(
-        &mut session,
-        json!({"command":"workflow_resource","kind":"capture","session":updated["trace"]["session"],"event":updated["trace"]["event"],"capture":"neutral","description":"Current review at the updated camera"}),
-    );
-    send(&mut session, json!({"command":"workflow_assess","requirement":"primary_forms","outcome":"accepted","assessment":"Reviewed the panel with the current preset.","evidence":[evidence["result"]["id"]]}));
-    let preview = send(&mut session, json!({"command":"transaction","commit":false,"commands":[{"command":"object_move","object":1,"value":[1,0,0]}]}));
-    assert!(preview.get("turn_handoff").is_none());
-    let edited = send(&mut session, json!({"command":"transaction","commit":true,"preview_id":preview["result"]["preview_id"],"revision":preview["result"]["revision"]}));
-    let handoff = &edited["turn_handoff"];
-    let review = &handoff["invalidated_review"];
-    assert_eq!(review["requirement"], "primary_forms");
-    assert_eq!(review["evidence"], evidence["result"]["id"]);
-    let recheck = json!({"command":"review_run","name":"cab-side","preset_version":2,"revision":handoff["revision"]});
-    assert_eq!(review["command"], recheck);
-    send(&mut session, recheck);
-    let next_edit = send(&mut session, json!({"command":"object_move","object":1,"value":[1,0,0]}));
-    assert!(next_edit["turn_handoff"].get("invalidated_review").is_none());
-
+    assert_eq!(session.execute(json!({"command":"review_run","name":"cab-side","preset_version":1}))["ok"], false);
     let obstacle = send(&mut session, json!({"command":"object_create_box","name":"Obstacle","min":[8,0,0],"max":[9,1,1]}));
     let obstacle_id = &obstacle["result"]["operation"]["object"];
     send(&mut session, json!({"command":"review_define","name":"clearance","view":{"width":200,"height":200,"yaw":0,"pitch":0,"zoom":60},"clearances":[{"name":"panel gap","a":{"object":1},"b":{"object":obstacle_id},"minimum":0.25}]}));
-    let unrelated = send(&mut session, json!({"command":"object_create_box","name":"Unrelated","min":[12,0,0],"max":[13,1,1]}));
-    assert!(unrelated["turn_handoff"].get("affected_clearance").is_none());
-
-    let commands = json!([{"command":"object_move","object":obstacle_id,"value":[-1,0,0]}]);
-    let preview = send(&mut session, json!({"command":"transaction","commit":false,"commands":commands}));
-    assert!(preview.get("turn_handoff").is_none());
-    let committed = send(&mut session, json!({"command":"transaction","commit":true,"preview_id":preview["result"]["preview_id"],"revision":preview["result"]["revision"]}));
-    let cue = &committed["turn_handoff"]["affected_clearance"];
-    assert_eq!(cue["pose"], "current");
-    assert_eq!(cue["minimum"], 0.25);
-    let command = json!({"command":"measure_clearance","a":{"object":1},"b":{"object":obstacle_id},"revision":committed["turn_handoff"]["revision"]});
-    assert_eq!(cue["command"], command);
-    let result = send(&mut session, command.clone());
-    assert!(result["result"]["distance"].as_f64().unwrap() > 0.25);
-    send(&mut session, json!({"command":"object_move","object":obstacle_id,"value":[-1,0,0]}));
-    assert_eq!(session.execute(command)["error"], "stale document revision");
+    let review = send(&mut session, json!({"command":"review_run","name":"clearance"}));
+    assert_eq!(review["result"]["clearances"][0]["passes"], true);
     std::fs::remove_dir_all(root).unwrap();
 }

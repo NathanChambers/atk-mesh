@@ -256,8 +256,6 @@ impl RadialTaper {
 }
 
 pub(super) fn inspect_loop(mesh: &Mesh, request: &Value) -> Result<Value, String> {
-    let [start, next]: [u64; 2] = serde_json::from_value(request["edge"].clone())
-        .map_err(|_| "edge must contain two vertex IDs")?;
     let mut neighbors = BTreeMap::<u64, BTreeSet<u64>>::new();
     let mut edge_faces = BTreeMap::<(u64, u64), BTreeSet<u64>>::new();
     for (id, face) in &mesh.faces {
@@ -272,6 +270,34 @@ pub(super) fn inspect_loop(mesh: &Mesh, request: &Value) -> Result<Value, String
                 .insert(*id);
         }
     }
+    if let Some(vertices) = request.get("path") {
+        if request.get("edge").is_some() {
+            return Err("provide either edge or path".into());
+        }
+        let path: Vec<u64> = serde_json::from_value(vertices.clone())
+            .map_err(|_| "path must contain ordered vertex IDs")?;
+        let closed = request.get("closed").map_or(Ok(true), |value| {
+            value.as_bool().ok_or("closed must be a boolean")
+        })?;
+        let unique: BTreeSet<_> = path.iter().collect();
+        let minimum = if closed { 3 } else { 2 };
+        if path.len() < minimum || unique.len() != path.len() {
+            return Err(format!("path requires at least {minimum} distinct vertices without repeats"));
+        }
+        let connected = |a: u64, b: u64| edge_faces.contains_key(&(a.min(b), a.max(b)));
+        if path.windows(2).any(|pair| !connected(pair[0], pair[1]))
+            || (closed && !connected(path[0], path[path.len() - 1]))
+        {
+            return Err("every consecutive path pair must share a mesh edge".into());
+        }
+        return Ok(loop_result(mesh, &path, closed));
+    }
+
+    if request.get("closed").is_some() {
+        return Err("closed is only supported with an explicit path".into());
+    }
+    let [start, next]: [u64; 2] = serde_json::from_value(request["edge"].clone())
+        .map_err(|_| "edge must contain two vertex IDs")?;
     if !edge_faces.contains_key(&(start.min(next), start.max(next))) {
         return Err("unknown edge".into());
     }
@@ -302,7 +328,16 @@ pub(super) fn inspect_loop(mesh: &Mesh, request: &Value) -> Result<Value, String
         }
         ordered.push(candidate);
     }
-    Ok(json!({"vertices":ordered,"closed":true,"count":ordered.len()}))
+    Ok(loop_result(mesh, &ordered, true))
+}
+
+fn loop_result(mesh: &Mesh, path: &[u64], closed: bool) -> Value {
+    let positions: Vec<_> = path.iter().map(|id| mesh.vertices[id]).collect();
+    let mut edges: Vec<_> = path.windows(2).map(|pair| [pair[0], pair[1]]).collect();
+    if closed {
+        edges.push([path[path.len() - 1], path[0]]);
+    }
+    json!({"vertices":path,"positions":positions,"edges":edges,"closed":closed,"count":path.len()})
 }
 
 fn sample_profile(request: &Value) -> Result<Vec<[f64; 2]>, String> {

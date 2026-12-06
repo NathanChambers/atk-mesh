@@ -128,7 +128,7 @@ fn pixel(output: &mut [u8], width: usize, x: i64, y: i64, color: [u8; 3]) {
     output[offset..offset + 3].copy_from_slice(&color);
 }
 
-fn line(output: &mut [u8], width: usize, first: [f64; 2], second: [f64; 2], color: [u8; 3]) {
+pub(crate) fn line(output: &mut [u8], width: usize, first: [f64; 2], second: [f64; 2], color: [u8; 3]) {
     let bounds = [width as f64 - 1.0, (output.len() / 3 / width) as f64 - 1.0];
     let delta = [second[0] - first[0], second[1] - first[1]];
     if delta.iter().any(|value| !value.is_finite()) {
@@ -231,6 +231,42 @@ fn annotate(output: &mut [u8], width: usize, alignment: &Value) {
     }
 }
 
+pub(crate) fn overlay_cage(
+    mesh: &crate::Mesh,
+    source: u64,
+    camera: &crate::projection::Camera,
+    result: &mut Value,
+) -> Result<(), String> {
+    let cage = mesh.objects.get(&source).ok_or("unknown cage object")?;
+    let encoded = result["png_base64"].as_str().ok_or("missing capture")?;
+    let bytes = crate::base64::decode(encoded)?;
+    let (width, height, mut pixels) = decode(&bytes)?;
+    let projected: std::collections::BTreeMap<_, _> = cage.vertices.iter()
+        .filter_map(|id| camera.project(mesh.vertices[id]).ok().map(|[x, y, _]| (*id, [x, y])))
+        .collect();
+    for face in mesh.faces.values().filter(|face| cage.vertices.contains(&face[0])) {
+        for (a, b) in face.iter().zip(face.iter().cycle().skip(1)) {
+            if let (Some(first), Some(second)) = (projected.get(a), projected.get(b)) {
+                line(&mut pixels, width, *first, *second, [0, 100, 150]);
+            }
+        }
+    }
+    result["png_base64"] = json!(crate::base64::encode(&encode(width, height, &pixels)?));
+    Ok(())
+}
+
+pub(crate) fn encode(width: usize, height: usize, pixels: &[u8]) -> Result<Vec<u8>, String> {
+    let mut png = vec![];
+    {
+        let mut encoder = png::Encoder::new(&mut png, width as u32, height as u32);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
+        writer.write_image_data(pixels).map_err(|error| error.to_string())?;
+    }
+    Ok(png)
+}
+
 pub(crate) fn compose(
     reference: &[u8],
     capture: &Value,
@@ -242,7 +278,13 @@ pub(crate) fn compose(
     let bytes = crate::base64::decode(encoded)?;
     let (width, height, rendered) = decode(&bytes)?;
     let frame = Frame::new([source_width, source_height], request, width, height)?;
-    let background = frame.background(&source, source_width);
+    let mut background = frame.background(&source, source_width);
+    let opacity = request.get("reference_opacity").map_or(Some(1.0), Value::as_f64)
+        .filter(|value| (0.0..=1.0).contains(value))
+        .ok_or("reference_opacity must be between 0 and 1")?;
+    for channel in &mut background {
+        *channel = (235.0 + (f64::from(*channel) - 235.0) * opacity).round() as u8;
+    }
     let overlay = match request
         .get("layout")
         .and_then(Value::as_str)
@@ -287,17 +329,8 @@ pub(crate) fn compose(
                 .copy_from_slice(&rendered[source..source + width * 3]);
         }
     }
-    let mut png = vec![];
-    {
-        let mut encoder = png::Encoder::new(&mut png, output_width as u32, height as u32);
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-        writer
-            .write_image_data(&output)
-            .map_err(|e| e.to_string())?;
-    }
+    let png = encode(output_width, height, &output)?;
     Ok(
-        json!({"png_base64":crate::base64::encode(&png),"camera":capture["camera"],"visibility":capture["visibility"],"revision":capture["revision"],"reference":request["reference"],"crop":frame.crop,"layout":if overlay {"overlay"} else {"side_by_side"},"legend":{"reference_landmarks":"magenta","projected_mesh":"cyan","landmark_residual":"yellow"},"alignment":alignment,"width":output_width,"height":height}),
+        json!({"png_base64":crate::base64::encode(&png),"camera":capture["camera"],"visibility":capture["visibility"],"revision":capture["revision"],"reference":request["reference"],"crop":frame.crop,"layout":if overlay {"overlay"} else {"side_by_side"},"legend":{"reference_landmarks":"magenta","projected_mesh":"cyan","landmark_residual":"yellow"},"alignment":alignment,"subdivision":capture["subdivision"],"animation":capture["animation"],"width":output_width,"height":height}),
     )
 }

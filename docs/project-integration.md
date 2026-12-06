@@ -7,7 +7,7 @@ Install the tools using the [README](../README.md#install). Keep the tool source
 | Component | Location | Responsibility |
 | --- | --- | --- |
 | Rust model library | [`src/lib.rs`](../src/lib.rs) and feature modules under `src/` | Owns mesh geometry, UVs, textures, rigs, clips, and model history. Validates edits and computes queries, sampled poses, captures, and exports. |
-| Editor session | [`src/session.rs`](../src/session.rs) and [`src/workflow.rs`](../src/workflow.rs) | Runs commands against one model, owns workflow checks, saves native projects, and records command replies, snapshots, and artifacts. |
+| Editor session | [`src/session.rs`](../src/session.rs) and [`src/workflow.rs`](../src/workflow.rs) | Runs commands against one model, stores resources and inspection presets, saves native projects, and records command replies, snapshots, and artifacts. |
 | Server | [`src/server.rs`](../src/server.rs) and [`src/workspace_host.rs`](../src/workspace_host.rs) | Runs in editor mode for one locked workspace or in project viewer mode for a project root. Editor mode accepts JSON commands. Project viewer mode serves the web assets and saved model state. |
 | CLI | [`src/cli.rs`](../src/cli.rs) | Reads JSON from arguments, files, or stdin, sends it to the selected server, and returns structured replies and exit status. Copies requested artifacts to local output paths. |
 | Browser viewer | [`web/`](../web/) | Reads saved state. Owns the viewport camera, projection, display modes, visibility filters, and animation controls. Stores view preferences in the browser and renders the model with WebGL. |
@@ -61,24 +61,13 @@ Add this section to the consuming project's `AGENTS.md`, adjusting the directory
 - Send commands to that editor via `atk-mesh-cli --port PORT`. Use `atk-mesh-cli --port PORT --batch --input FILE` for a prepared JSON array. The batch uses one CLI invocation and one HTTP request. Split the sequence where a later command needs a returned ID, revision, or review result.
 - Discover the tool with `help`, then read `help` with `topic:"workflow"`.
   Read `topic:"command-api"` for commands; continue topic pages using `next_offset`.
-- Begin with `workflow_status`, then `query_mesh` to identify current objects and IDs.
-- Preserve existing geometry and IDs; use native commands for localized edits.
-- Read reference images and captures before recording workflow assessments.
-- Register references with `workflow_resource`; use `reference_landmarks`,
-  `fit_reference` and `project_reference` when matching image landmarks.
-- Declare `workflow_stage` transitions through primary, detail and complete.
-  Follow `requirements_missing` instructions. Waive only genuinely inapplicable
-  requirements with a specific reason; never waive solely to unblock an export.
-- Capture and inspect distinct views to verify forms, thickness and clearances.
-- Use trace session/event IDs when registering capture evidence. Refresh checks
-  invalidated by edits. Keep resources and sessions with the model workspace.
-- Keep each session focused on geometry, texturing, or integration. Save the native
-  project and review views for modeling and texturing. Export and verify the
-  import in an integration session when the user requests it.
+- Read current object IDs with `query_mesh`. Use `query_resources` to find reference links and images and `query_reviews` for inspection setups.
+- Register references and work-in-progress captures with `resource_add`. Use `reference_landmarks`, `fit_reference`, and `project_reference` to match a local reference image.
+- Use `review_define` and `review_run` to repeat the same views, dimensions or clearance measurements before and after an edit.
 - Check the CLI exit status and JSON `ok` value; inspect structured failure details.
 ```
 
-The command reference is in the tool's [README](../README.md#modeling-requirements). Codex can inspect objects and their vertices:
+See the [command reference](command-reference.md) for supported operations. Codex can inspect objects and their vertices:
 
 ```powershell
 '{"command":"query_mesh","kind":"objects"}' | atk-mesh-cli --port 7879
@@ -103,7 +92,7 @@ Use `atk-mesh-cli --port 7879 --batch --input commands/recipe.json` for a JSON a
 
 The server uses `--port`, then `MESH_PORT`, then an available port assigned by the OS. A server port of `0` also requests an available port. Pass the printed port to `atk-mesh-cli --port PORT`. The CLI retains port 7878 as a fallback for fixed-port workflows. `atk-mesh --help` and `atk-mesh-cli --help` describe their options; `--version` reports the installed version.
 
-Successful commands exit with status 0 and print a JSON response on stdout. Failed server commands exit with status 1 and still print their JSON response, including workflow requirements and trace information, even when an output file was requested. Input, connection and local output failures exit with status 1 and write diagnostics to stderr; these failures may have no JSON response. A failed server command does not write the requested output file. An output copy failure can occur after the server has successfully executed and recorded a command, so inspect the result before retrying an edit.
+Successful commands exit with status 0 and print a JSON response on stdout. Failed server commands exit with status 1 and still print their JSON response, including error and trace information, even when an output file was requested. Input, connection and local output failures exit with status 1 and write diagnostics to stderr; these failures may have no JSON response. A failed server command does not write the requested output file. An output copy failure can occur after the server has successfully executed and recorded a command, so inspect the result before retrying an edit.
 
 Artifact extensions select the output: `.png` saves capture pixels; other capture paths save SVG; `.fbx` requests FBX export; `export` with `format:"obj"` saves OBJ. `save` writes the native mesh and appearance data. Other commands write result JSON. Existing output files are overwritten on success. Responses are compact by default; use paged `query_mesh` / `query_record` reads or `response:"full"` for exact detailed results.
 
@@ -115,7 +104,7 @@ import subprocess
 
 process = subprocess.run(
     ["atk-mesh-cli", "--port", "7879"],
-    input=json.dumps({"command": "workflow_status"}),
+    input=json.dumps({"command": "query_resources"}),
     text=True,
     capture_output=True,
 )
@@ -126,7 +115,7 @@ response = json.loads(process.stdout)
 
 ## Keep and back up your work
 
-Keep `.mesh/model/project.json`, `workflow.json`, reference/evidence files and `sessions/` together. Geometry and workflow decisions persist across server restarts; in-memory undo/redo does not. Copy the whole model workspace to preserve replay and evidence. A standalone `save` output contains native mesh and appearance data, without workflow decisions or replay.
+Copy the whole model workspace to preserve geometry, resources, inspection presets and session recordings across restarts. A standalone `save` output contains the native model and appearance data. Undo history lasts for the editing session.
 
 Choose whether to version the workspace in your project or back it up separately. Recordings and captures can grow substantially; there is no automatic retention limit. Keep exported FBX/OBJ files in your normal asset pipeline. Import accepts static GLB and FBX geometry from files inside the workspace. FBX import converts units to meters. For supported features and limits, see the [command reference](command-reference.md).
 
@@ -138,7 +127,7 @@ If the shell runner cannot launch a new process but an existing editor and Node 
 const response = await fetch("http://127.0.0.1:7879/command", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({command: "workflow_status"}),
+    body: JSON.stringify({command: "query_resources"}),
 });
 const reply = await response.json();
 if (!response.ok || reply.ok !== true) {
@@ -147,9 +136,9 @@ if (!response.ok || reply.ok !== true) {
 console.log(reply);
 ```
 
-This is an alternative transport to the same server; workflow gates, recordings and artifact paths still apply. Direct HTTP callers receive artifact paths and must copy files themselves when needed. A cold-start run on one Windows host observed new shell/child-process launches failing with Access denied / EPERM after server launch; that observation does not establish a atk-mesh defect or its cause. No fix or general diagnosis is claimed here.
+This is an alternative transport to the same server; recordings and artifact paths still apply. Direct HTTP callers receive artifact paths and must copy files themselves when needed. A cold-start run on one Windows host observed new shell/child-process launches failing with Access denied / EPERM after server launch; that observation does not establish a atk-mesh defect or its cause. No fix or general diagnosis is claimed here.
 
-Each editor handles requests sequentially for its own mesh. The project viewer reads saved revisions independently. Workflow checkpoints require visual review. See the README for topology, rendering, import and export limitations.
+Each editor handles requests sequentially for its own mesh. The project viewer reads saved revisions independently. See the README for topology, rendering, import and export limitations.
 
 For tool development, run `cargo test --locked` and `npm test` in the tool checkout. The Rust CLI integration tests start an isolated server and temporary workspace. Legacy Python smoke scripts can replace the active model, so run them only against a disposable workspace on a separate port.
 

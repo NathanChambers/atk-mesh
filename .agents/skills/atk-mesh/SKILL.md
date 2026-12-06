@@ -18,19 +18,23 @@ Use `atk-mesh-cli --port EDITOR_PORT` when choosing or switching editors during 
 - When configuring a stdio MCP host, use `atk-mesh-cli --mcp --port EDITOR_PORT` as its launch command. For an HTTP MCP host, use `http://127.0.0.1:EDITOR_PORT/mcp`. Both target the running editor on that port.
 - Pass the editor port explicitly for command requests. When the user wants a browser view, use the read-only project viewer started with `atk-mesh --project ROOT --port VIEWER_PORT` on a different port.
 
+## Use Form Guides
+
+- Use `form_guide_set` when a world-space profile, cross-section or part boundary helps shape the asset. Choose the modeling sequence and level of finish from the brief and intended viewing distance.
+- Use `capture` with `form_guides:true` to compare geometry against the guides from the views that define the shape. Guides stay fixed as you edit the mesh.
+
 ## Discover and use commands
 
 - For unfamiliar work, send `{"command":"help"}`, then read the relevant topics via `{"command":"help","topic":"workflow"}` or `{"command":"help","topic":"command-api"}`. Follow `next_offset` to read additional pages.
-- Check `workflow_status` before modeling changes and use `query_mesh` to find current object IDs and revision. Use the returned IDs and revision guards for edits that depend on the inspected state.
-- Pass JSON via stdin or `--input FILE`. For example, PowerShell accepts `'{"command":"workflow_status"}' | atk-mesh-cli --port 7879`.
+- Use `query_resources` and `query_reviews` to find saved references, work-in-progress images and inspection setups. Use `query_mesh` to find current object IDs and revision. Use the returned IDs and revision guards for edits that depend on the inspected state.
+- Pass JSON via stdin or `--input FILE`. For example, PowerShell accepts `'{"command":"query_resources"}' | atk-mesh-cli --port 7879`.
 - Batch commands with known inputs. Use MCP `batch` with a `commands` array or CLI `--batch --input FILE` with a prepared JSON array. Split batches where later commands depend on returned IDs, revisions, or review evidence. Earlier edits in a failed batch remain applied.
 - Check both the exit status and JSON reply. If a request times out, look up its `cli_request_id` in the workspace session recordings before retrying. If persistence fails, check `recording_error` and `persistence` to see whether the edit changed the model in memory and reached `project.json`.
 
 ## Review and deliver
 
 - Use captures and measurements to verify the requested changes. Save a PNG with `atk-mesh-cli --port EDITOR_PORT --input CAPTURE_JSON --output PREVIEW.png` and open it when visual evidence matters.
-- Follow the workspace's review requirements when advancing stages or exporting. Use actual capture traces to register evidence and waive only requirements that genuinely do not apply.
-- At turn end, use the latest `turn_handoff` receipt to report changes, verified evidence, and remaining uncertainty. If it flags an `invalidated_review` relevant to the requested work, rerun the supplied command and inspect its evidence before reporting.
+- Use `review_define` and `review_run` when a part needs repeatable inspection. A preset with named cameras in `views` returns individual images and a labeled contact sheet. Keep useful captures and runs with `resource_add`.
 - Report the workspace and any requested artifact paths. Include a viewer link when a project viewer is running.
 
 ## Report CLI friction

@@ -1,6 +1,34 @@
 import { buildMeshData, cameraMatrix, measureMesh, orthographic, perspective } from './geometry.js';
 import { boneDisplayPoints } from './animation.js';
 
+function formGuideSamples(guide) {
+    const points = guide.points;
+    const len = points.length;
+    if (guide.interpolation !== 'spline' || len < 3) { return points; }
+
+    const samples = [];
+    const count = guide.closed ? len : len - 1;
+    for (let index = 0; index < count; index++) {
+        const a = points[guide.closed ? (index + len - 1) % len : Math.max(index - 1, 0)];
+        const b = points[index];
+        const c = points[(index + 1) % len];
+        const d = points[guide.closed ? (index + 2) % len : Math.min(index + 2, len - 1)];
+        for (let step = 0; step < 8; step++) {
+            const t = step / 8;
+            samples.push(b.map((start, axis) => {
+                const end = c[axis];
+                const startTangent = (end - a[axis]) * 0.5;
+                const endTangent = (d[axis] - start) * 0.5;
+                return ((2 * start - 2 * end + startTangent + endTangent) * t ** 3)
+                    + ((3 * end - 3 * start - 2 * startTangent - endTangent) * t ** 2)
+                    + startTangent * t + start;
+            }));
+        }
+    }
+    if (!guide.closed) { samples.push(points[len - 1]); }
+    return samples;
+}
+
 const vertexSource = `#version 300 es
 in vec3 position;
 in vec3 normal;
@@ -69,6 +97,10 @@ void main() {
     if (mode == 4) {
         if (length(gl_PointCoord - vec2(0.5)) > 0.5) { discard; }
         color = vec4(1.0, 0.76, 0.35, 1.0);
+        return;
+    }
+    if (mode == 6) {
+        color = vec4(0.20, 0.92, 0.77, 1.0);
         return;
     }
     if (mode == 5) {
@@ -214,6 +246,8 @@ export class ModelViewer {
         this.rigHierarchyCount = 0;
         this.rigJointCount = 0;
         this.showMesh = true;
+        this.formGuideGeometry = null;
+        this.showFormGuides = true;
         this.target = [0, 0, 0];
         this.distance = 3.5;
         this.yaw = Math.PI / 4;
@@ -254,6 +288,7 @@ export class ModelViewer {
         this.deleteGeometry(this.edges);
         this.deleteGeometry(this.ground);
         this.deleteGeometry(this.rigGeometry);
+        this.deleteGeometry(this.formGuideGeometry);
         this.gl.deleteProgram(this.program);
         for (const texture of this.textures.values()) { this.deleteTexture(texture); }
         this.gl.deleteTexture(this.fallbackTexture);
@@ -359,6 +394,7 @@ export class ModelViewer {
         this.deleteGeometry(this.edges);
         this.surfaces = surfaces;
         this.edges = edges;
+        this.setFormGuides(mesh.form_guides || {});
         this.groups = data.groups;
         this.depthPoints = Object.entries(mesh.vertices).map(([id, point]) => ({ id, object: data.owners.get(id), point: point.map((value, axis) => (value - this.origin[axis]) / this.scale) }));
         this.dirty = true;
@@ -620,6 +656,7 @@ export class ModelViewer {
             this.edges = null;
             this.ground = null;
             this.rigGeometry = null;
+            this.formGuideGeometry = null;
             this.contextLost = false;
             this.textures.clear();
             this.fallbackTexture = this.createTexture(1, 1, new Uint8Array([255, 255, 255, 255]));
@@ -761,7 +798,30 @@ export class ModelViewer {
                 gl.drawArrays(gl.POINTS, this.rigLineCount + this.rigHierarchyCount, this.rigJointCount);
             }
         }
+        if (this.showFormGuides && this.formGuideGeometry !== null) {
+            gl.disable(gl.DEPTH_TEST);
+            gl.uniform1i(this.locations.mode, 6);
+            gl.bindVertexArray(this.formGuideGeometry.vertexArray);
+            gl.drawArrays(gl.LINES, 0, this.formGuideGeometry.count);
+        }
         gl.bindVertexArray(null);
+    }
+
+    setFormGuides(guides) {
+        const positions = [];
+        for (const guide of Object.values(guides)) {
+            const samples = formGuideSamples(guide);
+            const count = guide.closed ? samples.length : samples.length - 1;
+            for (let i = 0; i < count; i++) {
+                const a = samples[i];
+                const b = samples[(i + 1) % samples.length];
+                for (const point of [a, b]) {
+                    positions.push(...point.map((value, axis) => (value - this.origin[axis]) / this.scale));
+                }
+            }
+        }
+        this.deleteGeometry(this.formGuideGeometry);
+        this.formGuideGeometry = positions.length > 0 ? this.createGeometry(new Float32Array(positions)) : null;
     }
 
     drawVisible(mode, edges) {

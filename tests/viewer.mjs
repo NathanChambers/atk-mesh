@@ -284,14 +284,13 @@ test('visibility filters surface and wireframe draws without GPU uploads or mesh
     }
 });
 
-test('object inspector searches names, IDs and stages, hides matches, isolates and restores objects', () => {
+test('object inspector searches names and IDs, hides matches, isolates and restores objects', () => {
     const environment = browserEnvironment();
     let viewer;
     let inspector;
     try {
         viewer = new ModelViewer(environment.document.getElementById('viewport'));
         const source = objectMesh();
-        source.objects[9].stage = 'production_ready';
         viewer.setMesh(source);
         inspector = new ObjectInspector(viewer);
         inspector.setMesh(source);
@@ -301,12 +300,10 @@ test('object inspector searches names, IDs and stages, hides matches, isolates a
         environment.document.getElementById('objects-hide-filtered').dispatchEvent(new Event('click'));
         assert.equal(viewer.isObjectVisible(2), false);
         assert.equal(viewer.isObjectVisible(9), true);
-        search.value = 'production ready';
+        search.value = '9';
         search.dispatchEvent(new Event('input'));
         assert.equal(inspector.rows.get('9').matches, true);
         assert.equal(inspector.rows.get('2').matches, false);
-        search.value = '9';
-        search.dispatchEvent(new Event('input'));
         environment.document.getElementById('objects-isolate-filtered').dispatchEvent(new Event('click'));
         assert.equal(inspector.rows.get('9').appearances[0].checkbox.checked, true);
         assert.equal(inspector.rows.get('2').matches, false);

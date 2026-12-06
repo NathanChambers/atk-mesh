@@ -1,6 +1,4 @@
-mod common;
-
-use atk_mesh::{Document, session::Session};
+use atk_mesh::Document;
 use serde_json::{Value, json};
 
 fn prism(profile: &[[f64; 2]], capped: bool) -> Document {
@@ -83,32 +81,25 @@ fn overlapping_folds_are_classified_in_their_shell_context() {
 }
 
 #[test]
-fn workflow_constraints_report_camera_threshold_and_pivot_failures() {
-    let path = std::env::temp_dir().join(format!("mesh-source-metrics-{}", std::process::id()));
-    common::write_cube_project(&path);
-    let mut session = Session::open_workspace(path.clone()).unwrap();
-    let sheet = json!({"camera":{"width":100,"height":100,"zoom":120,"yaw":22,"pitch":20},"threshold_pixels":100,"max_faces":0,"max_edges":0});
-    let intent = session.execute(json!({"command":"workflow_assess","requirement":"intent",
-        "assessment":"Check measured placement and projected detail","evidence":[],
-        "constraints":{"pivot":[0,0,1],"thin_features":sheet,"max_corners":24}}));
-    assert_eq!(intent["ok"], true, "{intent}");
-    let stage = session.execute(json!({"command":"workflow_stage","stage":"complete"}));
-    assert_eq!(stage["error"], "requirements_missing", "{stage}");
-    let issues = stage["result"]["requirements"].as_array().unwrap();
-    let thin = issues
-        .iter()
-        .find(|issue| issue["requirement"] == "thin_features")
-        .unwrap();
-    assert_eq!(thin["check"]["measured"]["face_count"], 6);
-    assert_eq!(thin["check"]["measured"]["edge_count"], 12);
-    assert!(issues.iter().any(|issue| issue["requirement"] == "pivot"));
-    assert!(
-        !issues
-            .iter()
-            .any(|issue| issue["requirement"] == "max_corners")
-    );
-    drop(session);
-    std::fs::remove_dir_all(path).unwrap();
+fn inspect_reports_requested_constraints_without_changing_the_mesh() {
+    let mut document = Document::default();
+    let revision = document.revision();
+    let camera_check = json!({"camera":{"width":100,"height":100,"zoom":120,"yaw":22,"pitch":20},"threshold_pixels":100,"max_faces":0,"max_edges":0});
+    let report = document.execute(json!({"command":"inspect","object":1,"constraints":{
+        "pivot":[0,0,1],"thin_features":camera_check,"max_corners":24
+    }})).unwrap();
+    let checks = report["constraint_results"].as_array().unwrap();
+    let check = |name: &str| checks.iter().find(|item| item["metric"] == name).unwrap();
+    assert_eq!(check("thin_features")["measured"]["face_count"], 6);
+    assert_eq!(check("thin_features")["measured"]["edge_count"], 12);
+    assert_eq!(check("thin_features")["passed"], false);
+    assert_eq!(check("pivot")["passed"], false);
+    assert_eq!(check("max_corners")["passed"], true);
+    assert_eq!(check("max_corners")["object"], 1);
+    for object in [json!(42), json!(null), json!("1")] {
+        assert!(document.execute(json!({"command":"inspect","object":object,"constraints":{"pivot":[0,0,1]}})).is_err());
+    }
+    assert_eq!(document.revision(), revision);
 }
 
 #[test]

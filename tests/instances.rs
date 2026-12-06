@@ -532,7 +532,7 @@ fn workspace_records_instance_commands_and_restores_links() {
     common::write_cube_project(&root);
     let mut session = Session::open_workspace(root.clone()).unwrap();
     assert_eq!(
-        session.execute(json!({"command":"workflow_status"}))["ok"],
+        session.execute(json!({"command":"query_resources"}))["ok"],
         true
     );
     let input = json!({"command":"object_instance","object":1,"name":"Linked","value":[4,0,0]});

@@ -1,7 +1,6 @@
-use crate::{Document, camera_fit, comparison, objects, projection::Camera};
+use crate::{camera_fit, projection::Camera};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::Path;
 
@@ -9,7 +8,10 @@ mod depth;
 mod volume;
 
 pub fn is_local(name: &str) -> bool {
-    matches!(name, "reference_guides" | "visual_hull" | "depth_mesh" | "fit_depth" | "reconstruct_volume")
+    matches!(
+        name,
+        "reference_guides" | "depth_mesh" | "fit_depth" | "reconstruct_volume"
+    )
 }
 
 pub(crate) fn tools() -> [Value; 3] {
@@ -72,12 +74,6 @@ struct Anchor {
     pixel: [f64; 2],
 }
 
-struct Mask {
-    camera: Camera,
-    foreground: Vec<bool>,
-    weight: f64,
-}
-
 pub fn run(request: &Value, output: Option<&str>) -> Result<Option<Value>, String> {
     let Some(command) = request["command"].as_str().filter(|name| is_local(name)) else {
         return Ok(None);
@@ -100,12 +96,7 @@ pub fn run(request: &Value, output: Option<&str>) -> Result<Option<Value>, Strin
                 depth::run(command, request, extension(output, "obj"))?
             }
         }
-        _ => {
-            if !extension(output, "obj") && !extension(output, "json") {
-                return Err("visual_hull requires an .obj or .json output".into());
-            }
-            hull(request, extension(output, "obj"))?
-        }
+        _ => unreachable!("validated local reconstruction command"),
     };
     std::fs::write(output, artifact).map_err(|error| format!("{}: {error}", output.display()))?;
     result["path"] = json!(output);
@@ -252,14 +243,6 @@ fn guides(request: &Value, svg_output: bool) -> Result<(String, Value), String> 
     Ok((artifact, result))
 }
 
-fn view_list(request: &Value, minimum: usize) -> Result<&[Value], String> {
-    request["views"]
-        .as_array()
-        .filter(|views| (minimum..=32).contains(&views.len()))
-        .map(Vec::as_slice)
-        .ok_or_else(|| format!("provide {minimum}..32 views"))
-}
-
 fn read_png(path: &Path) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let mut bytes = Vec::new();
@@ -271,183 +254,4 @@ fn read_png(path: &Path) -> Result<Vec<u8>, String> {
         return Err(format!("{} exceeds 32 MiB", path.display()));
     }
     Ok(bytes)
-}
-
-fn hull(request: &Value, obj_output: bool) -> Result<(String, Value), String> {
-    let views = view_list(request, 2)?;
-    let coverage = reference_coverage(views)?;
-    let bounds: [[f64; 3]; 2] = serde_json::from_value(request["bounds"].clone())
-        .map_err(|_| "bounds must be [[min_x,min_y,min_z],[max_x,max_y,max_z]]")?;
-    let span: [f64; 3] = std::array::from_fn(|axis| bounds[1][axis] - bounds[0][axis]);
-    if span.iter().any(|value| !value.is_finite() || *value <= 0.0) {
-        return Err("bounds must have positive finite spans".into());
-    }
-    let resolution = match request.get("resolution") {
-        Some(value) => value
-            .as_u64()
-            .filter(|value| (4..=96).contains(value))
-            .ok_or("resolution must be 4..96")? as usize,
-        None => 40,
-    };
-    let agreement = match request.get("agreement") {
-        Some(value) => value
-            .as_f64()
-            .filter(|value| *value > 0.0 && *value <= 1.0)
-            .ok_or("agreement must be greater than 0 and at most 1")?,
-        None => 1.0,
-    };
-    let mut masks = Vec::new();
-    for view in views {
-        let camera = parse_camera(&view["camera"])?;
-        let path = view["mask"]
-            .as_str()
-            .ok_or("each view requires a mask PNG path")?;
-        let weight = match view.get("weight") {
-            Some(value) => value
-                .as_f64()
-                .filter(|value| *value > 0.0 && *value <= 1.0)
-                .ok_or("view weight must be greater than 0 and at most 1")?,
-            None => 1.0,
-        };
-        let bytes = read_png(Path::new(path))?;
-        let (width, height, colors) = comparison::decode(&bytes)?;
-        if [width, height] != [camera.width, camera.height] {
-            return Err(format!("{path}: mask dimensions must match its camera"));
-        }
-        let white = match view.get("foreground").and_then(Value::as_str) {
-            Some("white") => true,
-            Some("black") => false,
-            None if view.get("foreground").is_none() => true,
-            _ => return Err("foreground must be white or black".into()),
-        };
-        let foreground = colors
-            .chunks_exact(3)
-            .map(|rgb| (rgb[0] >= 128) == white)
-            .collect::<Vec<_>>();
-        if !foreground.contains(&true) || !foreground.contains(&false) {
-            return Err(format!(
-                "{path}: mask must contain both foreground and background"
-            ));
-        }
-        masks.push(Mask {
-            camera,
-            foreground,
-            weight,
-        });
-    }
-
-    let index = |[x, y, z]: [usize; 3]| (z * resolution + y) * resolution + x;
-    let step = span.map(|length| length / resolution as f64);
-    let maximum_weight: f64 = masks.iter().map(|mask| mask.weight).sum();
-    let mut occupied = vec![false; resolution.pow(3)];
-    for z in 0..resolution {
-        for y in 0..resolution {
-            for x in 0..resolution {
-                let cell = [x, y, z];
-                let point = std::array::from_fn(|axis| {
-                    bounds[0][axis] + (cell[axis] as f64 + 0.5) * step[axis]
-                });
-                let supported: f64 = masks
-                    .iter()
-                    .filter(|mask| {
-                        let Ok([x, y, _]) = mask.camera.project(point) else {
-                            return false;
-                        };
-                        inside(&mask.camera, [x, y])
-                            && mask.foreground[y as usize * mask.camera.width + x as usize]
-                    })
-                    .map(|mask| mask.weight)
-                    .sum();
-                occupied[index(cell)] = supported >= agreement * maximum_weight;
-            }
-        }
-    }
-    let voxels = occupied.iter().filter(|cell| **cell).count();
-    if voxels == 0 {
-        return Err(
-            "the silhouettes have no shared volume inside bounds at this resolution and agreement"
-                .into(),
-        );
-    }
-
-    let mut vertices = HashMap::new();
-    let mut document = Document::empty();
-    for z in 0..resolution {
-        for y in 0..resolution {
-            for x in 0..resolution {
-                let cell = [x, y, z];
-                if !occupied[index(cell)] {
-                    continue;
-                }
-                for axis in 0..3 {
-                    for positive in [false, true] {
-                        let mut neighbor = cell;
-                        neighbor[axis] = if positive {
-                            cell[axis] + 1
-                        } else {
-                            cell[axis].wrapping_sub(1)
-                        };
-                        if neighbor[axis] < resolution && occupied[index(neighbor)] {
-                            continue;
-                        }
-                        let corners = if positive {
-                            [[0, 0], [1, 0], [1, 1], [0, 1]]
-                        } else {
-                            [[0, 0], [0, 1], [1, 1], [1, 0]]
-                        };
-                        let mut face = Vec::with_capacity(4);
-                        for [u, v] in corners {
-                            let mut corner = cell;
-                            corner[axis] += usize::from(positive);
-                            corner[(axis + 1) % 3] += u;
-                            corner[(axis + 2) % 3] += v;
-                            let id = match vertices.entry(corner) {
-                                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
-                                std::collections::hash_map::Entry::Vacant(entry) => {
-                                    let point = std::array::from_fn(|axis| {
-                                        bounds[0][axis] + corner[axis] as f64 * step[axis]
-                                    });
-                                    *entry.insert(document.mesh.add_vertex(point)?)
-                                }
-                            };
-                            face.push(id);
-                        }
-                        document.mesh.add_face(face)?;
-                    }
-                }
-            }
-        }
-    }
-    objects::initialize(&mut document.mesh);
-    let faces = document.mesh.faces.len();
-    let artifact = if obj_output {
-        let visibility = crate::render::CaptureVisibility::parse(&json!({}), &document.mesh)?;
-        document.export_obj(&visibility, None)?
-    } else {
-        document.execute(json!({"command":"save"}))?.to_string()
-    };
-    let volume_basis = if agreement == 1.0 {
-        "The grid retains cells whose centers project inside every supplied silhouette. With accurate masks and cameras, this approximates the largest volume consistent with those silhouettes."
-    } else {
-        "The grid retains cells whose centers meet the weighted silhouette agreement threshold. It may retain cells outside individual silhouettes and omit parts of the intended object."
-    };
-    let result = json!({
-        "voxels": voxels,
-        "vertices": vertices.len(),
-        "faces": faces,
-        "resolution": resolution,
-        "reference_coverage": coverage,
-        "guidance": {
-            "stage": "volume_estimate",
-            "user_summary": "This first pass estimates the object's outer volume from silhouettes. Use it to check overall proportions before building the main forms and details.",
-            "volume_basis": volume_basis,
-            "limitations": "Silhouettes leave depth, feature correspondence, and interior details ambiguous. Expect stepped edges, possible duplicate or stretched parts, and missing recesses.",
-            "next_steps": [
-                "Use the hull to check width, height, and depth. Match landmarks and structural edges across the references before rebuilding the major forms as separate parts.",
-                "Use reference_guides for features inside the outline. Estimate their depth from a second view or a known surface, then model them separately.",
-                "Check the refined blockout from an oblique angle as well as the input views. Report which proportions have been checked and which features still need work."
-            ]
-        }
-    });
-    Ok((artifact, result))
 }

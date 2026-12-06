@@ -230,13 +230,6 @@ fn list(directory: &Path, request: &Value) -> Result<Value, String> {
     )
 }
 
-pub(crate) fn for_workspace(workspace: &Path) -> Result<Vec<Value>,String> {
-    let directory = feedback_directory()?;
-    let (reports,_) = read_reports(&directory,None,usize::MAX,None).map_err(|e|e.to_string())?;
-    let workspace=json!(workspace);
-    Ok(reports.into_iter().filter(|report|report["workspace"]==workspace).map(|report|json!({"id":report["id"],"summary":report["summary"]})).collect())
-}
-
 fn read_reports(
     directory: &Path,
     kind: Option<&str>,

@@ -322,15 +322,6 @@ fn binary_stl_export_works_with_compact_and_full_replies() {
     let (server, port) = start_server_at(false, None, false);
     let create = invoke(port, &[], r#"{"command":"object_create_box","name":"Part","min":[2,0,-0.25],"max":[3,0.5,0.75],"origin":[2,0,0]}"#);
     assert_eq!(reply(&create)["ok"], true);
-    for requirement in ["intent", "reference", "primary_forms", "views", "export_validation"] {
-        let request = serde_json::json!({
-            "command":"workflow_waive",
-            "requirement":requirement,
-            "reason":"Procedural box fixture for testing the STL file layout."
-        });
-        let waived = reply(&invoke(port, &[], &request.to_string()));
-        assert_eq!(waived["ok"], true, "{waived}");
-    }
 
     let path = server.workspace.join("part.stl");
     let output_path = path.to_str().unwrap();
@@ -399,8 +390,7 @@ fn camera_only_review_and_preview_commit_work_through_cli() {
     assert_eq!(committed["ok"], true, "{committed}");
     let base = preview["result"]["revision"].as_u64().unwrap();
     assert_eq!(committed["result"]["revision"], base + 1);
-    assert_eq!(committed["turn_handoff"]["revision"], base + 1);
-    assert_eq!(committed["turn_handoff"]["workflow_status_command"]["command"], "workflow_status");
+    assert!(committed.get("turn_handoff").is_none());
     assert!(committed["result"].get("defects_after").is_none());
     assert_eq!(send(request)["ok"], false);
     let state = send(serde_json::json!({"command":"query_mesh","kind":"objects"}));
@@ -562,7 +552,7 @@ fn installed_binaries_support_project_workspaces_and_structured_failures() {
     assert!(discovered.status.success());
     assert_eq!(
         reply(&discovered)["result"]["tasks"]["model_geometry"][0],
-        "workflow"
+        "reference-preparation"
     );
     let catalog = invoke(port, &[], r#"{"command":"help","all":true}"#);
     assert!(catalog.status.success());
@@ -576,10 +566,10 @@ fn installed_binaries_support_project_workspaces_and_structured_failures() {
         reply(&guidance)["result"]["text"]
             .as_str()
             .unwrap()
-            .contains("workflow_status")
+            .contains("query_resources")
     );
 
-    let status = invoke(port, &[], r#"{"command":"workflow_status"}"#);
+    let status = invoke(port, &[], r#"{"command":"query_resources"}"#);
     assert!(status.status.success());
     assert_eq!(reply(&status)["ok"], true);
 
@@ -711,11 +701,11 @@ fn installed_binaries_support_project_workspaces_and_structured_failures() {
     let failed = invoke(
         port,
         &["--output", destination.to_str().unwrap()],
-        r#"{"command":"export"}"#,
+        r#"{"command":"export","format":"unknown"}"#,
     );
     assert!(!failed.status.success());
     assert_eq!(reply(&failed)["ok"], false);
-    assert_eq!(reply(&failed)["error"], "requirements_missing");
+    assert!(reply(&failed)["error"].is_string());
     let unchanged: Value = serde_json::from_slice(&std::fs::read(destination).unwrap()).unwrap();
     assert_eq!(unchanged, project);
 

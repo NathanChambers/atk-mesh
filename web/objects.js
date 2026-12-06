@@ -1,12 +1,6 @@
 import { facePalette } from './geometry.js';
 
 const element = id => document.getElementById(id);
-const stageLabels = {
-    blockout: 'Blockout',
-    refined: 'Refined',
-    detailed: 'Detailed',
-    production_ready: 'Production ready',
-};
 
 export class ObjectInspector {
     constructor(viewer) {
@@ -14,6 +8,7 @@ export class ObjectInspector {
         this.rows = new Map();
         this.collectionRows = [];
         this.expandedCollections = new Set();
+        this.selectedObjects = new Set();
         this.events = new AbortController();
         const options = { signal: this.events.signal };
         element('objects-open').addEventListener('click', () => this.setOpen(element('objects-panel').hidden), options);
@@ -30,7 +25,7 @@ export class ObjectInspector {
             const ids = [...this.rows].filter(([, row]) => row.matches === true).map(([id]) => id);
             if (ids.length === 0) { return; }
             viewer.isolateObjects(ids);
-            this.updateVisibility();
+            this.selectObjects(ids);
         }, options);
     }
 
@@ -41,6 +36,7 @@ export class ObjectInspector {
 
     resetExpansion() {
         this.expandedCollections.clear();
+        this.selectedObjects.clear();
     }
 
     setMesh(mesh) {
@@ -51,9 +47,9 @@ export class ObjectInspector {
         const objects = Object.entries(mesh.objects || {}).sort(([a], [b]) => Number(a) - Number(b));
         const objectPalette = facePalette(objects.length);
         for (const [index, [id, object]] of objects.entries()) {
-            const stage = stageLabels[object.stage ?? 'blockout'] ?? stageLabels.blockout;
-            this.rows.set(id, { object, stage, color: objectPalette[index], search: `${id} ${object.name} ${stage}`.toLowerCase(), appearances: [], matches: false });
+            this.rows.set(id, { object, color: objectPalette[index], search: `${id} ${object.name}`.toLowerCase(), appearances: [], matches: false });
         }
+        this.selectedObjects = new Set([...this.selectedObjects].filter(id => this.rows.has(id)));
         const collections = Object.entries(mesh.collections || {}).sort(([a], [b]) => Number(a) - Number(b));
         const collectionPalette = facePalette(collections.length);
         const assigned = new Set();
@@ -89,33 +85,41 @@ export class ObjectInspector {
         swatch.className = 'object-swatch';
         swatch.setAttribute('style', `background:rgb(${record.color.join(',')})`);
         swatch.setAttribute('aria-hidden', 'true');
-        const name = document.createElement('span');
-        name.className = 'object-name';
+        const name = document.createElement('button');
+        name.type = 'button';
+        name.className = 'object-name object-select';
+        name.addEventListener('click', event => {
+            const selected = new Set(event.ctrlKey || event.metaKey ? this.selectedObjects : []);
+            if (this.selectedObjects.has(id) && (this.selectedObjects.size === 1 || event.ctrlKey || event.metaKey)) selected.delete(id);
+            else selected.add(id);
+            this.selectObjects([...selected]);
+        });
         name.textContent = object.name;
         name.title = object.name;
         const detail = document.createElement('small');
         const isMaster = [...this.rows.values()].some(row => String(row.object.instance?.master) === id);
         const relationship = object.instance ? ` · instance of #${object.instance.master}` : isMaster ? ' · master' : '';
-        detail.textContent = `${record.stage} · #${id} · ${object.vertices.length.toLocaleString()} vertices${relationship}`;
+        detail.textContent = `#${id} · ${object.vertices.length.toLocaleString()} vertices${relationship}`;
         const origin = `Origin: [${object.origin.join(', ')}]`;
-        detail.title = object.stage_note ? `${object.stage_note}\n${origin}` : origin;
+        detail.title = object.stage_note ? `Previous stage note: ${object.stage_note}\n${origin}` : origin;
         const text = document.createElement('span');
         text.className = 'object-description';
         text.replaceChildren(name, detail);
-        const label = document.createElement('label');
+        const label = document.createElement('div');
+        label.className = 'object-label';
         label.replaceChildren(checkbox, swatch, text);
         const solo = document.createElement('button');
         solo.type = 'button';
         solo.textContent = 'Solo';
         solo.title = `Show only ${object.name}`;
-        solo.addEventListener('click', () => { this.viewer.isolateObjects([id]); this.updateVisibility(); });
+        solo.addEventListener('click', () => { this.viewer.isolateObjects([id]); this.selectObjects([id]); });
         const frame = document.createElement('button');
         frame.type = 'button';
         frame.textContent = 'Frame';
         frame.title = `Frame ${object.name}`;
-        frame.addEventListener('click', () => { this.viewer.setObjectVisible(id, true); this.viewer.frame(id); this.updateVisibility(); });
+        frame.addEventListener('click', () => { this.viewer.setObjectVisible(id, true); this.viewer.frame(id); this.selectObjects([id]); });
         row.replaceChildren(label, solo, frame);
-        const appearance = { id, element: row, checkbox };
+        const appearance = { id, element: row, checkbox, name };
         record.appearances.push(appearance);
         return appearance;
     }
@@ -149,7 +153,7 @@ export class ObjectInspector {
         solo.type = 'button';
         solo.textContent = 'Solo';
         solo.disabled = members.length === 0;
-        solo.addEventListener('click', () => { this.viewer.isolateObjects(members); this.updateVisibility(); });
+        solo.addEventListener('click', () => { this.viewer.isolateObjects(members); this.selectObjects(members); });
         header.replaceChildren(checkbox, swatch, text, solo);
         const children = document.createElement('div');
         children.className = 'collection-children';
@@ -204,6 +208,11 @@ export class ObjectInspector {
         this.updateVisibility();
     }
 
+    selectObjects(ids) {
+        this.selectedObjects = new Set(ids.filter(id => this.rows.has(id)));
+        this.updateVisibility();
+    }
+
     updateVisibility() {
         for (const row of this.collectionRows) {
             const count = row.members.filter(id => this.viewer.isObjectVisible(id)).length;
@@ -218,6 +227,7 @@ export class ObjectInspector {
             for (const row of record.appearances) {
                 row.checkbox.checked = shown;
                 row.element.className = shown === true ? 'object-row' : 'object-row object-hidden';
+                row.name.setAttribute('aria-pressed', String(this.selectedObjects.has(id)));
             }
             if (shown === true) { visible++; }
             if (record.matches === true) { matches++; }
@@ -233,5 +243,6 @@ export class ObjectInspector {
         this.rows.clear();
         this.collectionRows = [];
         this.expandedCollections.clear();
+        this.selectedObjects.clear();
     }
 }

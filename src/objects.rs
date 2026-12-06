@@ -33,92 +33,7 @@ pub struct MeshObject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_note: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) review: Vec<crate::object_review::Check>,
-}
-
-pub(super) fn normalize_legacy_stages(mesh: &mut Mesh) {
-    for object in mesh.objects.values_mut() {
-        if object.stage == ObjectStage::ProductionReady && !crate::object_review::approved_plan(&object.review) {
-            crate::object_review::reopen(object);
-        }
-    }
-}
-
-pub(super) fn refresh_stages(before: &Mesh, mesh: &mut Mesh) {
-    let mut approved = mesh
-        .objects
-        .iter()
-        .filter(|(_, object)| object.stage == ObjectStage::Refined || crate::object_review::has_results(object))
-        .peekable();
-    if approved.peek().is_none() {
-        return;
-    }
-    let approved_vertices: BTreeMap<_, _> = approved
-        .flat_map(|(id, object)| object.vertices.iter().map(move |vertex| (*vertex, *id)))
-        .collect();
-
-    let before_rig = before.rig.as_ref();
-    let after_rig = mesh.rig.as_ref();
-    let rig_changed = before_rig.map(|rig| (&rig.bones, &rig.clips))
-        != after_rig.map(|rig| (&rig.bones, &rig.clips));
-    let workspace_changed = mesh.objects.values().any(|object| {
-        object.stage == ObjectStage::Refined || crate::object_review::has_workspace_evidence(object)
-    })
-        && (before.rig != mesh.rig
-            || !crate::workflow::same_geometry(&json!(before), &json!(mesh), None));
-    let mut changed = BTreeSet::new();
-    for (vertex, id) in &approved_vertices {
-        let before_weights = before_rig.and_then(|rig| rig.weights.get(vertex));
-        let after_weights = after_rig.and_then(|rig| rig.weights.get(vertex));
-        if before.vertices.get(vertex) != mesh.vertices.get(vertex)
-            || before.vertex_colors.get(vertex) != mesh.vertex_colors.get(vertex)
-            || before_weights != after_weights
-            || (rig_changed && after_weights.is_some())
-        {
-            changed.insert(*id);
-        }
-    }
-    let mut changed_textures = BTreeMap::new();
-    for (face, vertices) in &mesh.faces {
-        let Some(id) = approved_vertices.get(&vertices[0]) else {
-            continue;
-        };
-        if before.faces.get(face) != Some(vertices)
-            || before.flat_faces.contains(face) != mesh.flat_faces.contains(face)
-            || before.uvs.get(face) != mesh.uvs.get(face)
-            || before.face_textures.get(face) != mesh.face_textures.get(face)
-            || mesh.face_textures.get(face).is_some_and(|name| {
-                *changed_textures.entry(name).or_insert_with(|| {
-                    before.textures.get(name) != mesh.textures.get(name)
-                })
-            })
-        {
-            changed.insert(*id);
-        }
-    }
-    for (face, vertices) in &before.faces {
-        if before.faces.get(face) != mesh.faces.get(face)
-            && let Some(id) = approved_vertices.get(&vertices[0])
-        {
-            changed.insert(*id);
-        }
-    }
-    for (id, object) in &mut mesh.objects {
-        if crate::object_review::has_results(object)
-            && before.objects.get(id).is_some_and(|previous| {
-                changed.contains(id)
-                    || object.vertices != previous.vertices
-                    || object.origin != previous.origin
-                    || object.smooth_angle != previous.smooth_angle
-                    || object.instance.as_ref().map(|link| link.master)
-                        != previous.instance.as_ref().map(|link| link.master)
-            })
-        {
-            crate::object_review::reopen(object);
-        } else if workspace_changed {
-            crate::object_review::reopen_workspace_checks(object);
-        }
-    }
+    pub(super) review: Vec<Value>,
 }
 
 pub(super) fn region(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value, String> {
@@ -421,27 +336,6 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
             if object.instance.is_none() {
                 return Err("object_scale requires a linked instance".into());
             }
-        }
-        "object_review_plan" | "object_review_check" => {
-            return crate::object_review::edit(mesh.objects.get_mut(&id).unwrap(), command, request);
-        }
-        "object_set_stage" => {
-            let stage = serde_json::from_value(request["stage"].clone())
-                .map_err(|_| "stage must be blockout, refined, detailed or production_ready")?;
-            let note = request.get("note").map(|value| {
-                let note = value.as_str().map(str::trim).ok_or("note must be a string")?;
-                if note.is_empty() || note.len() > 1024 {
-                    return Err("note must contain 1 to 1024 bytes");
-                }
-                Ok(note.to_owned())
-            }).transpose()?;
-            if stage == ObjectStage::ProductionReady && note.is_none() {
-                return Err("production_ready requires a note describing the intended use and checks".into());
-            }
-            let object = mesh.objects.get_mut(&id).unwrap();
-            object.stage = stage;
-            object.stage_note = note;
-            return Ok(json!({"object":id,"stage":stage,"stage_note":object.stage_note}));
         }
         "object_instance" => return crate::instances::create(mesh, id, request),
         "object_link_instance" => return crate::instances::link_existing(mesh, id, request),

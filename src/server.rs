@@ -2,7 +2,7 @@ mod build_identity;
 #[allow(dead_code)]
 mod mcp;
 
-use atk_mesh::{command_catalog, session::Session};
+use atk_mesh::{command_catalog, session::Session, viewer_context};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
@@ -157,6 +157,11 @@ fn handle(
     let mut length = 0;
     let mut if_none_match = None;
     let mut has_origin = false;
+    let mut origin = "";
+    let mut host_header = "";
+    let mut content_type = "";
+    let mut invalid_capture_headers = false;
+    let mut capture_headers = Vec::<(String, String)>::new();
     let mut header_bytes = line.len();
     loop {
         line.clear();
@@ -172,6 +177,11 @@ fn handle(
             return Err("incomplete headers".into());
         }
         if let Some((name, value)) = line.split_once(':') {
+            if matches!(name.to_ascii_lowercase().as_str(), "host" | "origin" | "content-type" | "content-length" | "transfer-encoding") {
+                let name = name.to_ascii_lowercase();
+                invalid_capture_headers |= name == "transfer-encoding" || capture_headers.iter().any(|(previous, _)| previous == &name);
+                capture_headers.push((name, value.trim().to_owned()));
+            }
             if name.eq_ignore_ascii_case("content-length") {
                 length = value.trim().parse::<usize>()?;
             } else if name.eq_ignore_ascii_case("if-none-match") {
@@ -179,6 +189,14 @@ fn handle(
             } else if name.eq_ignore_ascii_case("origin") {
                 has_origin = true;
             }
+        }
+    }
+    for (name, value) in &capture_headers {
+        match name.as_str() {
+            "host" => host_header = value,
+            "origin" => origin = value,
+            "content-type" => content_type = value,
+            _ => {}
         }
     }
     let mut route: Vec<_> = first_line.split_whitespace().collect();
@@ -195,7 +213,7 @@ fn handle(
         return Ok(());
     }
 
-    if length > 64 * 1024 * 1024 {
+    if length > 64 * 1024 * 1024 || (route.get(1) == Some(&"/api/viewer-context") && length > 128 * 1024) {
         return Err("body too large".into());
     }
     let mut body = vec![0; length];
@@ -232,6 +250,28 @@ fn handle(
             (status, "application/json", output)
         }
         [_, "/mcp", _] => (405, "text/plain", String::new()),
+        ["GET", "/api/viewer-snapshots", _] if stream.peer_addr()?.ip().is_loopback() => {
+            let result = capture_root(host).and_then(|root| {
+                if let Some(id) = query.strip_prefix("id=") {
+                    viewer_context::get(root, Some(id), true, |session| viewer_context::model_revision(root, session))
+                } else {
+                    viewer_context::list(root, true)
+                }
+            });
+            capture_response(result)
+        }
+        ["POST", "/api/viewer-context", _] => {
+            let same_origin = viewer_context::same_origin(stream.peer_addr()?, stream.local_addr()?.port(), host_header, origin);
+            let result = if invalid_capture_headers || !same_origin || content_type != "application/json" {
+                Err("Viewer context requests require a local viewer origin and a JSON body".into())
+            } else {
+                capture_root(host).and_then(|root| {
+                    let request = serde_json::from_slice(&body).map_err(|error| error.to_string())?;
+                    viewer_context::update(root, request, |session| viewer_context::model_revision(root, session))
+                })
+            };
+            capture_response(result)
+        }
         ["GET", "/workspaces", _] => (200, "application/json", host.list().to_string()),
         ["GET", "/workspace-thumbnail", _] if matches!(&host, WorkspaceHost::Viewer { .. }) => {
             let result = parse_workspace_query(query)
@@ -331,6 +371,8 @@ fn viewer_asset(path: &str) -> (u16, &'static str, String) {
         "/renderer.js" => ("text/javascript", include_str!("../web/renderer.js")),
         "/geometry.js" => ("text/javascript", include_str!("../web/geometry.js")),
         "/animation.js" => ("text/javascript", include_str!("../web/animation.js")),
+        "/viewer-captures.js" => ("text/javascript", include_str!("../web/viewer-captures.js")),
+        "/viewer-captures.css" => ("text/css", include_str!("../web/viewer-captures.css")),
         "/objects.js" => ("text/javascript", include_str!("../web/objects.js")),
         "/viewer.css" => ("text/css", include_str!("../web/viewer.css")),
         "/project-browser.js" => ("text/javascript", include_str!("../web/project-browser.js")),
@@ -374,6 +416,12 @@ fn mcp_route(host: &mut WorkspaceHost, query: &str, body: &[u8], updates: &Viewe
         if name == "version" {
             return Ok(json!({"ok":true,"version":env!("CARGO_PKG_VERSION")}));
         }
+        if let WorkspaceHost::Viewer { root, .. } = host {
+            let command = mcp::native_command(name, arguments)?;
+            if let Some(result) = viewer_context::run(root, &command, |session| viewer_context::model_revision(root, session)) {
+                return result.map(|result| json!({"ok":true,"result":result}));
+            }
+        }
         let workspace = parse_workspace_query(query)?;
         let session = host.editor(workspace.as_deref())?;
         let previous_revision = session.revision();
@@ -404,9 +452,14 @@ fn workspace_route(
     let workspace = parse_workspace_query(query)?;
     let workspace = workspace.as_deref();
     if matches!(path, "/command" | "/command/debug") {
+        let request = serde_json::from_slice::<Value>(body).map_err(|error| error.to_string())?;
+        if let WorkspaceHost::Viewer { root, .. } = host {
+            if let Some(result) = viewer_context::run(root, &request, |session| viewer_context::model_revision(root, session)) {
+                return Ok((200, json!({"ok":true,"result":result?})));
+            }
+        }
         let session = host.editor(workspace)?;
         let snapshots = path == "/command/debug";
-        let request = serde_json::from_slice::<Value>(body).map_err(|error| error.to_string())?;
         let previous_revision = session.revision();
         let output = match request {
             Value::Array(commands) => execute_batch(session, commands, snapshots),
@@ -497,4 +550,19 @@ fn execute_batch(session: &mut Session, commands: Vec<Value>, snapshots: bool) -
         }
     }
     json!({"ok":true,"replies":replies})
+}
+
+fn capture_root(host: &WorkspaceHost) -> Result<&Path, String> {
+    match host {
+        WorkspaceHost::Viewer { root, .. } => Ok(root),
+        _ => Err("Viewer captures require the project viewer".into()),
+    }
+}
+
+fn capture_response(result: Result<Value, String>) -> (u16, &'static str, String) {
+    let (status, body) = match result {
+        Ok(result) => (200, json!({"ok":true,"result":result})),
+        Err(error) => (400, json!({"ok":false,"error":error})),
+    };
+    (status, "application/json", body.to_string())
 }

@@ -37,13 +37,13 @@ fn pose_captures_render_samples_without_mutating_geometry_or_selection_views() {
 
     let artifact = session.execute(json!({"command":"capture","clip":"Turn","time":0.5,"width":180,"height":160}));
     assert!(artifact["result"]["artifacts"]["png"]["path"].is_string());
-    let register = json!({"command":"workflow_resource","kind":"capture",
+    let register = json!({"command":"resource_add","kind":"capture",
         "session":artifact["trace"]["session"],"event":artifact["trace"]["event"],"description":"Turn pose"});
     let registered = session.execute(register.clone());
     assert_eq!(registered["ok"], true, "{registered}");
     clip["looping"] = json!(false);
     assert_eq!(session.execute(json!({"command":"animation_set","name":"Turn","clip":clip}))["ok"], true);
-    assert_eq!(session.execute(register)["error"], "capture animation is stale; capture again");
+    assert_eq!(session.execute(register)["ok"], true);
     assert_eq!(capture(&mut session, 2.5)["result"]["animation"]["sampled_time"], 2.0);
 }
 
@@ -159,15 +159,6 @@ fn replies_default_to_bounded_and_full_queries_remain_available() {
         .unwrap();
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(saved["mesh"], session.state()["mesh"]);
-    for requirement in [
-        "intent",
-        "reference",
-        "primary_forms",
-        "views",
-        "export_validation",
-    ] {
-        session.execute(json!({"command":"workflow_waive","requirement":requirement,"reason":"Transport regression fixture; visual acceptance is outside this test."}));
-    }
     let exported = session.execute(json!({"command":"export","format":"fbx"}));
     assert!(exported["result"].get("fbx_base64").is_none());
     let path = exported["result"]["artifacts"]["fbx"]["path"]

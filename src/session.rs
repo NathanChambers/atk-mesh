@@ -6,7 +6,8 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 mod export_verify;
-mod review_report;
+mod resources;
+mod inspection_views;
 
 pub struct Session {
     debug_session: bool,
@@ -90,7 +91,6 @@ impl Session {
             workspace,
             workflow,
         };
-        session.workflow.save(session.workflow_directory())?;
         if session.debug_session {
             session.initialize_recording()?;
             session.write("index.json", &session.index())?;
@@ -110,131 +110,6 @@ impl Session {
 
     fn workflow_directory(&self) -> &std::path::Path {
         self.workspace.as_deref().unwrap_or(&self.root)
-    }
-
-    pub fn normalize_saved_stages(mesh: &mut Value) {
-        let Some(objects) = mesh["objects"].as_object_mut() else {
-            return;
-        };
-        for object in objects.values_mut().filter(|object| object["stage"] == "production_ready") {
-            let approved = serde_json::from_value(object["review"].clone())
-                .is_ok_and(|checks: Vec<crate::object_review::Check>| crate::object_review::approved_plan(&checks));
-            if !approved {
-                object["stage"] = json!("detailed");
-                object.as_object_mut().unwrap().remove("stage_note");
-            }
-        }
-    }
-
-    fn execute_object_review(&mut self, request: &Value) -> Result<Value, String> {
-        let id = request["object"].as_u64().ok_or("object is required")?;
-        let object = self.document.mesh.objects.get(&id).ok_or("unknown object")?;
-        let refined = request["command"] == "object_set_stage" && request["stage"] == "refined";
-        if refined {
-            let missing = self.workflow.gate("refined", &self.state["mesh"], self.workflow_directory());
-            let checks = crate::object_review::refined_blockers(&object.review);
-            if missing.is_some() || !checks.is_empty() {
-                let mut result = missing.unwrap_or_else(|| json!({"status":"requirements_missing","stage":"refined","requirements":[]}));
-                result["object"] = json!(id);
-                result["object_checks"] = json!(checks);
-                result["review_command"] = json!({"command":"query_object_review","object":id});
-                return Ok(result);
-            }
-        }
-        let workspace_evidence = crate::object_review::verify(object, request, |resource| {
-            self.workflow.object_review_evidence(resource, id, &self.state["mesh"], self.workflow_directory())
-        })?;
-        let mut request = request.clone();
-        request["workspace_evidence"] = json!(workspace_evidence);
-        self.document.execute_edit(request, true)
-    }
-
-    fn execute_workflow(&mut self, request: &Value) -> Result<Value, String> {
-        let mut request = request.clone();
-        if request["command"] == "workflow_resource" {
-            request.as_object_mut().unwrap().remove("evidence_rig");
-        }
-        let review_report = request["kind"] == "evidence" && request["capture"] == "report";
-        if request["command"] == "workflow_resource" && (request["kind"] == "capture" || review_report) {
-            let session = request["session"]
-                .as_str()
-                .ok_or("capture requires trace session and event")?
-                .to_string();
-            let event = request["event"]
-                .as_u64()
-                .ok_or("capture requires event ID")?;
-            let record = self.read(&format!("/sessions/{session}/events/{event}"))?;
-            let valid_capture = record["output"]["ok"] == true
-                && matches!(
-                    record["input"]["command"].as_str(),
-                    Some("capture" | "compare_reference" | "review_run" | "export_verify")
-                );
-            if !valid_capture || (record["input"]["command"]=="export_verify" && !review_report) {
-                return Err("source event is not a successful capture or comparison".into());
-            }
-            let snapshot = record["summary"]["snapshot"]
-                .as_u64()
-                .ok_or("missing snapshot")?;
-            let state = self.read(&format!("/sessions/{session}/states/{snapshot}"))?;
-            request["evidence_rig"] = json!(crate::workflow::review_rig_fingerprint(
-                &state["mesh"], request["object"].as_u64(),
-            ));
-            if !crate::workflow::same_geometry(
-                &state["mesh"],
-                &self.state["mesh"],
-                request["object"].as_u64(),
-            ) {
-                return Err("capture geometry is stale; capture again".into());
-            }
-            if review_report {
-                let review = &record["full_output"]["result"];
-                let receipt = review.get("export_verification").unwrap_or(review);
-                if !matches!(record["input"]["command"].as_str(), Some("review_run" | "export_verify")) || receipt["status"] == "failed" {
-                    return Err("report evidence requires a successful review or verification".into());
-                }
-                request["path"] = record["output"]["result"]["artifacts"]["report"]["path"].clone();
-            } else if record["input"]["command"] == "review_run" {
-                let part = request["capture"]
-                    .as_str()
-                    .filter(|part| matches!(*part, "neutral" | "wireframe" | "silhouette_overlay" | "tessellation" | "front" | "side" | "top" | "three_quarter" | "intended"))
-                    .ok_or(
-                        "review capture requires capture: neutral, wireframe, silhouette_overlay or tessellation",
-                    )?;
-                let path = record["output"]["result"]["artifacts"][part]["path"].clone();
-                let camera = record["full_output"]["result"]["views"][part]["camera"].clone();
-                request["path"] = path;
-                request["camera"] = camera;
-            } else {
-                request["path"] = record["output"]["result"]["artifacts"]["png"]["path"].clone();
-                request["camera"] = record["full_output"]["result"]["camera"].clone();
-            }
-            request["source"] =
-                json!({"session":session,"event":event,"command":record["input"]["command"]});
-            let animation = &record["full_output"]["result"]["animation"];
-            if animation.is_object() {
-                let clip = animation["clip"].as_str().ok_or("capture clip is missing")?;
-                let captured = crate::workflow::animation_fingerprint(&state["mesh"], clip);
-                let current = crate::workflow::animation_fingerprint(&self.state["mesh"], clip);
-                if captured != current {
-                    return Err("capture animation is stale; capture again".into());
-                }
-                request["source"]["animation"] = animation.clone();
-                request["source"]["animation_fingerprint"] = json!(captured);
-            }
-            if record["input"]["command"] == "review_run" {
-                let review = &record["full_output"]["result"];
-                request["source"]["review"] = json!({"name":review["name"],"preset_version":review["preset_version"],"capture":request["capture"]});
-            }
-        }
-        let mut workflow = self.workflow.clone();
-        let result = workflow.execute(&request, &self.state["mesh"], self.workflow_directory())?;
-        let read_only = request["command"] == "workflow_status"
-            || (request["command"] == "workflow_part_plan" && request.get("plan").is_none());
-        if !read_only && result["status"] != "requirements_missing" {
-            workflow.save(self.workflow_directory())?;
-            self.workflow = workflow;
-        }
-        Ok(result)
     }
 
     fn reference_context(&self, request: &Value) -> Result<crate::alignment::Context, String> {
@@ -295,11 +170,17 @@ impl Session {
                 "fov",
                 "near",
                 "lens_shift",
+                "reference_opacity",
             ] {
                 if let Some(value) = request.get(key) {
                     view[key] = value.clone();
                 }
             }
+        }
+        if view.get("reference_opacity").is_some_and(|opacity| {
+            !opacity.as_f64().is_some_and(|value| (0.0..=1.0).contains(&value))
+        }) {
+            return Err("reference_opacity must be between 0 and 1".into());
         }
         let camera = crate::projection::Camera::parse(&view)?;
         let size = crate::comparison::dimensions(&bytes)?;
@@ -372,6 +253,11 @@ impl Session {
         capture["command"] = json!("capture");
         capture["reference"] = context.resource["id"].clone();
         capture["layout"] = json!(layout);
+        for key in ["reference_opacity", "subdivision", "clip", "time"] {
+            if let Some(value) = request.get(key) {
+                capture[key] = value.clone();
+            }
+        }
         for key in [
             "hide_objects",
             "solo_objects",
@@ -383,6 +269,9 @@ impl Session {
             }
         }
         if layout == "overlay" {
+            if capture["subdivision"]["show_cage"] == true {
+                return Err("show_cage requires side_by_side for reference comparisons".into());
+            }
             capture["mode"] = json!("silhouette");
             capture["clean"] = json!(true);
         }
@@ -393,7 +282,22 @@ impl Session {
     fn review_command(&mut self, request: &Value) -> Result<Value, String> {
         let command = request["command"].as_str().unwrap_or("");
         if command == "query_reviews" {
-            return crate::responses::slice(&json!(self.workflow.review_presets), request);
+            let name = request.get("name").map(|v| v.as_str().ok_or("name must be text")).transpose()?;
+            let object = request.get("object").map(|v| v.as_u64().ok_or("object must be an ID")).transpose()?;
+            let mut matches = serde_json::Map::new();
+            for (key, preset) in &self.workflow.review_presets {
+                if name.is_some_and(|name| name != key) {
+                    continue;
+                }
+                if let Some(id) = object {
+                    let scope = crate::render::CaptureVisibility::object_sets(&preset["visibility"], &self.document.mesh);
+                    if !scope.is_ok_and(|(solo, hidden)| solo.is_some_and(|ids| ids.contains(&id)) && !hidden.contains(&id)) {
+                        continue;
+                    }
+                }
+                matches.insert(key.clone(), preset.clone());
+            }
+            return crate::responses::slice(&Value::Object(matches), request);
         }
         let name = request["name"]
             .as_str()
@@ -424,6 +328,7 @@ impl Session {
                 "wireframe",
                 "defects",
                 "standard_views",
+                "sections",
                 "export",
             ] {
                 if let Some(value) = request.get(key) {
@@ -440,6 +345,19 @@ impl Session {
             }
             if preset.get("defects").is_some_and(|value| !value.is_boolean() && !value.is_object()) {
                 return Err("defects must be a boolean or an inspect_defects options object".into());
+            }
+            if let Some(named_views) = request.get("views") {
+                preset["views"] = inspection_views::freeze(named_views)?;
+                if preset.get("view").is_none() {
+                    preset["view"] = preset["views"][0]["view"].clone();
+                }
+                if previous.is_none() {
+                    for option in ["wireframe", "defects"] {
+                        if preset.get(option).is_none() {
+                            preset[option] = json!(false);
+                        }
+                    }
+                }
             }
             let view = preset["view"]
                 .as_object()
@@ -471,7 +389,7 @@ impl Session {
                     .unwrap_or(0)
                     + 1
             );
-            for key in ["dimensions", "clearances", "protected_volumes"] {
+            for key in ["dimensions", "clearances", "protected_volumes", "sections"] {
                 if preset
                     .get(key)
                     .is_some_and(|v| v.as_array().is_none_or(|v| v.len() > 64))
@@ -553,6 +471,9 @@ impl Session {
             }
         }
         for (label, mode) in [("neutral", "shaded"), ("wireframe", "topology")] {
+            if label == "neutral" && preset.get("views").is_some() {
+                continue;
+            }
             if label == "wireframe" && preset["wireframe"] == false {
                 continue;
             }
@@ -577,7 +498,7 @@ impl Session {
             views.insert("silhouette_overlay".into(), self.compare_reference(&comparison)?);
         }
         if preset["standard_views"] == true {
-            for (label, angles) in [("front",Some((0.,0.))),("side",Some((90.,0.))),("top",Some((0.,90.))),("three_quarter",Some((45.,25.))),("intended",None)] {
+            for (label, angles) in [("front",Some((0.,0.))),("side",Some((90.,0.))),("rear",Some((180.,0.))),("top",Some((0.,90.))),("three_quarter",Some((45.,25.))),("intended",None)] {
                 let mut capture = base.clone();
                 capture["command"] = json!("capture");
                 capture["mode"] = json!("material");
@@ -588,6 +509,9 @@ impl Session {
                 }
                 views.insert(label.into(),self.document.execute(capture)?);
             }
+        }
+        if let Some(cameras) = preset.get("views") {
+            inspection_views::capture(&mut self.document, cameras, &preset["visibility"], &mut views)?;
         }
         let mut dimensions = vec![];
         if let Some(values) = preset["dimensions"].as_array() {
@@ -634,13 +558,27 @@ impl Session {
             let default = json!({"limit":256});
             crate::diagnostics::inspect(&self.document.mesh, options.unwrap_or(&default), self.document.revision())?
         };
-        let mut report = json!({"name":name,"preset_version":preset["version"],"revision":self.document.revision(),"fixed_view":preset["view"],"reference":preset["reference"],"views":views,"dimensions":dimensions,"clearances":clearances,"protected_volumes":volumes,"defects":defects,"assessment":"Repeatable evidence only; read images and reports before assessing workflow requirements."});
+        let mut sections = Vec::new();
+        if let Some(values) = preset["sections"].as_array() {
+            for query in values {
+                let mut section = crate::sections::inspect(
+                    &self.document.mesh,
+                    query,
+                    self.document.revision(),
+                )?;
+                section["name"] = query["name"].clone();
+                sections.push(section);
+            }
+        }
+        let mut report = json!({"name":name,"preset_version":preset["version"],"revision":self.document.revision(),"fixed_view":preset["view"],"reference":preset["reference"],"views":views,"dimensions":dimensions,"clearances":clearances,"protected_volumes":volumes,"defects":defects});
+        if preset.get("sections").is_some() {
+            report["sections"] = json!(sections);
+        }
         report["source_metrics"] = crate::source_metrics::inspect(&self.document.mesh, &json!({}))?;
-        report["constraint_results"] = json!(self.workflow.constraint_results(&self.document.mesh, &report["source_metrics"])?);
         if let Some(options) = preset.get("export") {
             let (receipt, payload) = self.verify_export(&json!({"export":options}), &preset["version"])?;
             report["export_verification"] = receipt;
-            if report["export_verification"]["status"]=="passed" && self.workflow.gate("export",&self.state["mesh"],self.workflow_directory()).is_none() {
+            if report["export_verification"]["status"]=="passed" {
                 for (key,value) in payload.as_object().unwrap() {
                     if key=="obj" || key.ends_with("_base64") { report[key]=value.clone(); }
                 }
@@ -985,10 +923,6 @@ impl Session {
                 serde_json::to_vec_pretty(result).map_err(|e| e.to_string())?,
             )?;
         }
-        if command == "workflow_report" && let Some(markdown) = result["markdown"].as_str() {
-            write("markdown","md",markdown.as_bytes().to_vec())?;
-            result.as_object_mut().unwrap().remove("markdown");
-        }
         if command == "save" {
             write(
                 "project",
@@ -1061,8 +995,6 @@ impl Session {
             Err("response must be compact or full".into())
         } else if request["command"] == crate::help::COMMAND {
             crate::help::execute(&request)
-        } else if request["command"] == "workflow_report" {
-            self.workflow_markdown()
         } else if request["command"] == "export_verify" {
             if request.get("path").is_none() {Err("export_verify requires a workspace file path".into())}
             else {self.verify_export(&request,&Value::Null).map(|(receipt,_)|receipt)}
@@ -1076,10 +1008,6 @@ impl Session {
             self.import_mesh(&request, "FBX")
         } else if request["command"] == "query_record" {
             self.query_record(&request)
-        } else if request["command"] == "object_review_check"
-            || (request["command"] == "object_set_stage" && matches!(request["stage"].as_str(), Some("refined" | "production_ready")))
-        {
-            self.execute_object_review(&request)
         } else if request["command"] == "compare_reference" {
             self.compare_reference(&request)
         } else if matches!(
@@ -1098,24 +1026,13 @@ impl Session {
             )
         ) {
             self.reference_command(&request)
-        } else if request["command"]
-            .as_str()
-            .is_some_and(|command| command.starts_with("workflow_"))
-        {
-            self.execute_workflow(&request)
-        } else if request["command"] == "export" {
-            match self.workflow.gate("export", &self.state["mesh"], self.workflow_directory()) {
-                Some(missing) => Ok(missing),
-                None => self.document.execute(request.clone()),
-            }
+        } else if matches!(request["command"].as_str(), Some("resource_add" | "query_resources")) {
+            self.execute_resources(&request)
         } else {
             self.document.execute(request.clone())
         };
         let duration = started.elapsed().as_secs_f64() * 1000.0;
         let state_changed = before_revision.as_u64() != Some(self.document.revision());
-        let mut mesh_edited = false;
-        let mut invalidated_review = None;
-        let mut affected_clearance = None;
         let changed = if state_changed {
             // Ordinary edits already computed the full inspection. Transaction and workflow
             // replies can have different shapes and still need a fresh snapshot.
@@ -1131,17 +1048,6 @@ impl Session {
                 None => self.document.execute(json!({"command":"inspect"})).expect("inspect is read-only"),
             };
             let changed = self.state["mesh"] != state["mesh"];
-            if changed {
-                let previous = self.state["mesh"].as_object().expect("inspect returns a mesh");
-                let current = state["mesh"].as_object().expect("inspect returns a mesh");
-                let previous_fields = previous.iter().filter(|(key, _)| *key != "selection");
-                let current_fields = current.iter().filter(|(key, _)| *key != "selection");
-                mesh_edited = previous_fields.ne(current_fields);
-                if mesh_edited {
-                    invalidated_review = self.workflow.invalidated_saved_review(&self.state["mesh"], &state["mesh"], self.workflow_directory());
-                    affected_clearance = self.workflow.affected_clearance(&self.state["mesh"], &state["mesh"]);
-                }
-            }
             self.state = state;
             changed
         } else {
@@ -1149,35 +1055,10 @@ impl Session {
         };
         self.command_id += 1;
         let id = self.command_id;
-        let mut full = match result {
-            Ok(value) if value["status"] == "requirements_missing" => {
-                json!({"ok":false,"error":"requirements_missing","result":value})
-            }
-            Ok(mut value) => {
-                if request["command"] == "inspect" {
-                    value["workflow"] = json!({"command":"workflow_status","policy":"Default requirements apply to every workspace; satisfy or explicitly waive before detail/complete checkpoints and export."});
-                }
-                let mut reply = json!({"ok":true});
-                reply["result"] = value;
-                reply
-            }
+        let full = match result {
+            Ok(value) => json!({"ok":true,"result":value}),
             Err(error) => json!({"ok":false,"error":error}),
         };
-        if mesh_edited && full["ok"] == true {
-            full["turn_handoff"] = json!({
-                "revision": self.state["revision"],
-                "workflow_status_command": {"command":"workflow_status"},
-                "prompt": "Use the latest receipt at turn end. Summarize changes, verified evidence and remaining uncertainty."
-            });
-            if let Some(mut review) = invalidated_review {
-                review["command"]["revision"] = self.state["revision"].clone();
-                full["turn_handoff"]["invalidated_review"] = review;
-            }
-            if let Some(mut clearance) = affected_clearance {
-                clearance["command"]["revision"] = self.state["revision"].clone();
-                full["turn_handoff"]["affected_clearance"] = clearance;
-            }
-        }
         let mut output = full.clone();
         if request["response"] != "full" && output["ok"] == true {
             let command = request["command"].as_str().unwrap_or("");
@@ -1203,7 +1084,7 @@ impl Session {
                 || command == "query_reviews"
                 || command == "query_instance"
                 || command == "query_record"
-                || command.starts_with("workflow_");
+                || matches!(command, "resource_add" | "query_resources");
             if !paged_query {
                 let result = output["result"].take();
                 output["result"] = responses::compact(result);
@@ -1212,8 +1093,7 @@ impl Session {
                 }
             }
         }
-        let evidence = full["ok"] == true && (full["turn_handoff"].get("invalidated_review").is_some()
-            || matches!(request["command"].as_str(), Some("capture" | "compare_reference" | "review_run" | "export_verify" | "export")));
+        let evidence = full["ok"] == true && matches!(request["command"].as_str(), Some("capture" | "compare_reference" | "review_run" | "export_verify" | "export"));
         let mut project_saved = self.workspace.as_ref().filter(|_| state_changed).map(|_| false);
         let persistence = (|| -> std::io::Result<()> {
             if state_changed && let Some(workspace) = &self.workspace {
@@ -1233,10 +1113,7 @@ impl Session {
 
             let trace = json!({"session":self.id,"event":id,"record":format!("/sessions/{}/events/{id}",self.id)});
             output["trace"] = trace;
-            let mut summary = json!({"id":id,"command":request["command"],"ok":full["ok"],"timestamp_ms":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis(),"duration_ms":duration,"request_bytes":request.to_string().len(),"response_bytes":output.to_string().len(),"full_response_bytes":full.to_string().len(),"revision_before":before_revision,"revision_after":self.state["revision"],"changed":changed,"snapshot":self.snapshot});
-            if let Some(invalidated)=output["turn_handoff"].get("invalidated_review") {
-                summary["invalidated_review"]=invalidated.clone();
-            }
+            let summary = json!({"id":id,"command":request["command"],"ok":full["ok"],"timestamp_ms":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis(),"duration_ms":duration,"request_bytes":request.to_string().len(),"response_bytes":output.to_string().len(),"full_response_bytes":full.to_string().len(),"revision_before":before_revision,"revision_after":self.state["revision"],"changed":changed,"snapshot":self.snapshot});
             let event = RecordedEvent {
                 summary: &summary,
                 input: &request,
@@ -1252,7 +1129,6 @@ impl Session {
             Ok(())
         })();
         if let Err(error) = persistence {
-            output.as_object_mut().expect("reply is an object").remove("turn_handoff");
             output.as_object_mut().unwrap().remove("trace");
             output["recording_error"] = json!(error.to_string());
             output["persistence"] = json!({

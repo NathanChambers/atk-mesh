@@ -311,7 +311,7 @@ pub(super) fn query_mesh(mesh: &Mesh, request: &Value, revision: u64) -> Result<
                             let link = instance.instance.as_ref()?;
                             (link.master == *id).then(|| json!({"id":instance_id,"name":instance.name}))
                         }).collect();
-                        json!({"id":id,"name":object.name,"origin":object.origin,"vertex_count":object.vertices.len(),"stage":object.stage,"stage_note":object.stage_note,"smooth_angle":object.smooth_angle,"master_object":object.instance.as_ref().map(|link| link.master),"instance_count":instances.len(),"instances":instances,"primary_collection":mesh.primary_collections.get(id),"collections":mesh.collections.iter().filter(|(_,c)| c.objects.contains(id)).map(|(id,_)| *id).collect::<Vec<_>>()})
+                        json!({"id":id,"name":object.name,"origin":object.origin,"vertex_count":object.vertices.len(),"smooth_angle":object.smooth_angle,"master_object":object.instance.as_ref().map(|link| link.master),"instance_count":instances.len(),"instances":instances,"primary_collection":mesh.primary_collections.get(id),"collections":mesh.collections.iter().filter(|(_,c)| c.objects.contains(id)).map(|(id,_)| *id).collect::<Vec<_>>()})
                     },
                 );
             }

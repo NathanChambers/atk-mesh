@@ -184,7 +184,7 @@ fn session_reopens_cleanup_and_deleted_highest_ids_are_not_reused() {
     common::write_cube_project(&root);
     let mut session = Session::open_workspace(root.clone()).unwrap();
     for request in [
-        json!({"command":"workflow_status"}),
+        json!({"command":"query_resources"}),
         json!({"command":"object_create_box","name":"Other","min":[2,0,0],"max":[3,1,1]}),
         json!({"command":"object_join","target":1,"objects":[2]}),
         json!({"command":"delete_faces","remove_orphan_vertices":true,"object":1,"faces":[12]}),

@@ -7,6 +7,7 @@
     <title>Mesh workspace</title>
     <link rel="stylesheet" href="/viewer.css">
     <link rel="stylesheet" href="/project-browser.css">
+    <link rel="stylesheet" href="/viewer-captures.css">
 </head>
 <body>
     <main id="viewer">
@@ -26,6 +27,7 @@
                 <button type="button" data-viewer-mode="animation" aria-pressed="false">Animation</button>
             </nav>
             <div class="header-actions control-group" role="group" aria-label="Render and settings">
+                <button id="snapshots-open" type="button">Snapshots</button>
                 <button class="icon-control" type="button" data-render-mode="topology" aria-pressed="false" aria-label="Wireframe" title="Wireframe">
                     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Zm-8 4.5 8 4.5 8-4.5M12 12v9"/></svg>
                 </button>
@@ -61,6 +63,7 @@
                     </summary>
                     <div class="toolbar-popover" role="group" aria-label="Viewer settings">
                         <button id="grid" type="button" aria-pressed="false">Grid</button>
+                        <button id="form-guides" type="button" aria-pressed="true" hidden>Form guides</button>
                         <button id="turntable" type="button" aria-pressed="false">Auto rotate</button>
                         <button id="objects-open" type="button" aria-expanded="false" aria-controls="objects-panel" disabled>Objects</button>
                     </div>

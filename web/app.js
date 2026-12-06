@@ -1,3 +1,4 @@
+import { viewerCaptures } from './viewer-captures.js';
 import { ModelViewer } from './renderer.js';
 import { ObjectInspector } from './objects.js';
 import { createAnimationSampler } from './animation.js';
@@ -20,6 +21,9 @@ let graphicsError = null;
 let inspector = null;
 let workspace = null;
 let savedViewerSnapshot = null;
+let captures = null;
+let modelRevision = null;
+let regionCache = null;
 let workspaceMode = null;
 let directProjects = false;
 const projectBrowser = new ProjectBrowser(selectWorkspace, fuzzySearchScore);
@@ -133,6 +137,7 @@ function viewerSnapshot() {
         viewerMode,
         renderModes,
         hiddenObjects: [...viewer.hiddenObjects].sort(),
+        selectedObjects: [...inspector.selectedObjects].sort(),
         objectsOpen: element('objects-panel').hidden === false,
         expandedCollections: [...inspector.expandedCollections].sort(),
         rigDisplay,
@@ -163,6 +168,10 @@ function restoreWorkspaceView() {
     } catch {
         return;
     }
+    applyViewerView(state);
+}
+
+function applyViewerView(state) {
     if (state === null || typeof state !== 'object') { return; }
 
     viewer.restoreCamera(state.camera);
@@ -185,6 +194,7 @@ function restoreWorkspaceView() {
         rigDisplay[name] = enabled;
         element(`animation-${name}`).setAttribute('aria-pressed', String(enabled));
     }
+    viewer.showAllObjects();
     if (Array.isArray(state.hiddenObjects)) {
         for (const id of state.hiddenObjects) {
             if (typeof id === 'string') { viewer.setObjectVisible(id, false); }
@@ -196,9 +206,10 @@ function restoreWorkspaceView() {
     } else {
         inspector.updateVisibility();
     }
-    if (state.objectsOpen === true) { inspector.setOpen(true); }
-    if (state.viewerMode === 'animation') { selectViewerMode('animation'); }
-    else { selectRenderMode(renderModes[viewerMode]); }
+    inspector.selectObjects(Array.isArray(state.selectedObjects) ? state.selectedObjects : []);
+    inspector.setOpen(state.objectsOpen === true);
+    selectViewerMode(state.viewerMode === 'animation' ? 'animation' : 'mesh');
+    selectRenderMode(renderModes[viewerMode]);
     if (typeof state.clip?.name === 'string' && Number.isFinite(state.clip.time)) {
         selectAnimation(state.clip.name, { time: Math.max(0, state.clip.time), playing: false });
     }
@@ -379,14 +390,16 @@ function setConnection(connected) {
 }
 
 function showState(state, fileKey = null) {
-    const nextGeometryKey = fileKey ?? JSON.stringify([state.mesh.vertices, state.mesh.faces, state.mesh.objects, state.mesh.flat_faces, state.mesh.collections, state.mesh.primary_collections, state.mesh.uvs, state.mesh.textures, state.mesh.face_textures, state.mesh.vertex_colors, state.mesh.rig]);
+    const nextGeometryKey = fileKey ?? JSON.stringify([state.mesh.vertices, state.mesh.faces, state.mesh.objects, state.mesh.flat_faces, state.mesh.collections, state.mesh.primary_collections, state.mesh.uvs, state.mesh.textures, state.mesh.face_textures, state.mesh.vertex_colors, state.mesh.rig, state.mesh.form_guides]);
     if (nextGeometryKey !== geometryKey) {
         viewer.setMesh(state.mesh);
         inspector.setMesh(state.mesh);
         syncAnimationControls(state.mesh);
         geometryKey = nextGeometryKey;
     }
+    element('form-guides').hidden = Object.keys(state.mesh.form_guides || {}).length === 0;
     const revision = state.revision;
+    modelRevision = revision;
     element('revision').textContent = revision === null ? '' : `rev ${revision}`;
     const vertexCount = Object.keys(state.mesh.vertices).length;
     const faceCount = Object.keys(state.mesh.faces).length;
@@ -418,7 +431,7 @@ async function discoverWorkspaces(options) {
     element('workspace-path').textContent = workspaceTarget ?? 'No workspace selected';
     element('workspace-path').title = workspaceTarget ?? '';
     projectBrowser.setWorkspaces(paths);
-    if (firstDiscovery && workspaceTarget === null) {
+    if (firstDiscovery && workspaceTarget === null && !new URLSearchParams(window.location.search).has('view_snapshots')) {
         openWorkspacePicker();
     }
 }
@@ -542,11 +555,6 @@ async function refresh() {
         const data = directProjects && response.ok
             ? { result: await response.json(), workspace: workspaceTarget }
             : await checkedJson(response);
-        if (directProjects && Object.values(data.result?.mesh?.objects || {}).some(object => object.stage === 'production_ready')) {
-            // Older projects need the editor's review validation before displaying approval.
-            const reviewed = await readJson('/state' + query, options);
-            data.result = reviewed.result;
-        }
         if (stopped === true) { return; }
 
         element('objects-open').disabled = false;
@@ -573,6 +581,7 @@ async function refresh() {
             savedViewerSnapshot = viewerSnapshot();
         }
         savedStateTag = response.headers?.get('ETag') ?? null;
+        captures?.afterLoad();
         if (graphicsError !== null) { element('notice').textContent = graphicsError; }
         setConnection(true);
         element('notice').hidden = graphicsError === null;
@@ -614,6 +623,7 @@ function initialize() {
         return;
     }
     inspector = new ObjectInspector(viewer);
+    captures = viewerCaptures({ tool: 'atk-mesh', capture: captureContext, restore: restoreCapture });
     const updateCameraGizmo = setupCameraGizmo();
     viewer.onAnimationFrame = seconds => {
         updateCameraGizmo();
@@ -668,6 +678,11 @@ function initialize() {
         focusTarget.focus();
     });
     element('objects-close').addEventListener('click', () => settingsButton.focus());
+    element('form-guides').addEventListener('click', () => {
+        viewer.showFormGuides = viewer.showFormGuides === false;
+        viewer.dirty = true;
+        element('form-guides').setAttribute('aria-pressed', String(viewer.showFormGuides));
+    });
     for (const name of ['grid', 'turntable']) {
         element(name).addEventListener('click', () => {
             viewer[name] = viewer[name] === false;
@@ -734,6 +749,58 @@ function initialize() {
     });
     window.addEventListener('pageshow', event => { if (event.persisted === true) { window.location.reload(); } });
     refresh();
+}
+
+function selectedRegion(ids) {
+    const key = JSON.stringify([savedStateTag, ids]);
+    if (regionCache?.key === key) return regionCache.region;
+    const selected = new Set(ids);
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    if (selected.size > 0) {
+        for (const [id, point] of Object.entries(viewer.mesh?.vertices ?? {})) {
+            if (!selected.has(viewer.vertexOwners.get(id))) continue;
+            for (let axis = 0; axis < 3; axis++) {
+                min[axis] = Math.min(min[axis], point[axis]);
+                max[axis] = Math.max(max[axis], point[axis]);
+            }
+        }
+    }
+    const region = min.every(Number.isFinite) ? { min, max, space: 'model' } : null;
+    regionCache = { key, region };
+    return region;
+}
+
+function captureContext() {
+    if (workspaceMode !== 'viewer' || workspaceTarget === null || savedStateTag === null) return null;
+    const state = JSON.parse(viewerSnapshot());
+    return {
+        session: workspaceTarget,
+        revision: savedStateTag,
+        model_revision: modelRevision,
+        mode: viewerMode,
+        selected_objects: state.selectedObjects,
+        hidden_objects: state.hiddenObjects,
+        visible_objects: Object.keys(viewer.mesh?.objects ?? {}).filter(id => viewer.isObjectVisible(id)),
+        region: selectedRegion(state.selectedObjects),
+        camera: state.camera,
+        state,
+    };
+}
+
+function restoreCapture(capture) {
+    const { context } = capture;
+    if (context.session !== workspaceTarget) {
+        const url = new URL(location.href);
+        url.searchParams.set('workspace', context.session);
+        url.searchParams.set('view_snapshot', capture.id);
+        location.assign(url);
+        return;
+    }
+
+    const state = capture.stale
+        ? { ...context.state, hiddenObjects: [], selectedObjects: [], expandedCollections: [], clip: null }
+        : context.state;
+    applyViewerView(state);
 }
 
 initialize();
