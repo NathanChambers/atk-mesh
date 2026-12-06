@@ -39,7 +39,11 @@ List discovered meshes with `atk-mesh-cli --port 7878 --list-workspaces`. To edi
 atk-mesh --workspace .mesh/model --port 7879
 ```
 
-Send commands to port 7879 for this mesh. Give each additional editor its own workspace and port so the processes can edit in parallel. Each editor locks its workspace for the duration of the process. Use Ctrl+C to stop an editor. The project viewer can still show its saved mesh.
+Send commands to port 7879 for this mesh. Give each additional editor its own workspace and port so the processes can edit in parallel. Each editor locks its workspace for the duration of the process and exits after 30 idle minutes by default. Use `--idle-timeout SECONDS` to adjust the window or `--keep-open` to start pinned. The project viewer can still show the saved mesh after an editor exits.
+
+Use `editor_lease` through the CLI or MCP to check the idle time remaining, renew it while working, or request `close_when_idle` when finished. A close request lets an active batch finish and save its receipts before releasing the workspace lock. On reopen, use the new editor port to fetch earlier job receipts. [Editor lifecycle commands](command-reference.md#editor-lifecycle)
+
+For the design pattern and migration checks for other editor tools, see [Long-running editor sessions](long-running-editor-sessions.md).
 
 The project viewer prints its browser URL. Each editor prints the address of its JSON API. The former `--headless` flag is accepted for compatibility.
 

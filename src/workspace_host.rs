@@ -224,7 +224,7 @@ fn discover(root: &Path) -> Vec<Value> {
             ) {
                 continue;
             }
-            if is_workspace && matches!(name.as_ref(), "resources" | "sessions") {
+            if is_workspace && matches!(name.as_ref(), "resources" | "sessions" | "batch-jobs") {
                 continue;
             }
             let path = entry.path();

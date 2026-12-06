@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use atk_mesh::{command_catalog, feedback, viewer_context};
 mod recording;
+mod transaction_jobs;
 
 fn main() {
     let mut replied = false;
@@ -50,6 +51,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
             "\nSend a JSON array to run commands in order. Use --batch to require an array. Stops at the first error; earlier commands remain applied. Each reply is one JSON line. --output is unavailable for arrays."
         );
         println!("Use --file FILE as an alias for --input FILE, or --command JSON for inline input.");
+        println!("Transactions return a job receipt by default. Use --wait for a blocking transaction.");
         println!("Use --debug to record requests, replies, and session state. Use --replay FILE [--frame NUMBER] to read a recording.");
         println!("\nLocal reconstruction commands: reference_guides (JSON/SVG), depth_mesh, fit_depth and reconstruct_volume (project JSON/OBJ). Use --input and --output with no editor required.");
         println!("\nMesh sculpting: send JSON help with topic \"local-sculpting\" to an editor for move_vertices, sculpt_stroke, and local connectivity checks.");
@@ -74,6 +76,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut list_workspaces = false;
     let mut positional = Vec::new();
     let mut batch = false;
+    let mut wait = false;
     let mut debug = false;
     let mut mcp_mode = false;
     let mut batch_guidance = true;
@@ -83,6 +86,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
             "--debug" if !debug => debug = true,
             "--mcp" => mcp_mode = true,
             "--no-batch-guidance" => batch_guidance = false,
+            "--wait" => wait = true,
             "--batch" => {
                 if batch {
                     return Err("--batch specified more than once".into());
@@ -150,7 +154,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
 
     if mcp_mode {
         *replied = true;
-        if batch || debug || list_workspaces || explicit_sources > 0 || output.is_some() || !positional.is_empty() {
+        if batch || wait || debug || list_workspaces || explicit_sources > 0 || output.is_some() || !positional.is_empty() {
             return Err("--mcp accepts only connection options".into());
         }
         let port = read_port()?;
@@ -198,6 +202,35 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
         std::io::stdin().read_to_string(&mut input)?;
     }
     let mut request: Value = serde_json::from_str(input.trim_start_matches('\u{feff}'))?;
+    let transaction = !batch && request["command"] == "transaction";
+    if wait && !transaction {
+        return Err("--wait applies to a single transaction".into());
+    }
+    if transaction {
+        if wait {
+            request["wait"] = json!(true);
+        }
+        if let Some(job) = transaction_jobs::submission(&request)? {
+            if debug || project.is_some() || output.is_some() {
+                return Err("background transactions require an editor port and return a job receipt; use --wait with --debug or --output".into());
+            }
+            eprintln!("Transaction job {}", job["id"].as_str().unwrap());
+            let response = submit_transaction(&job, read_port()?, timeout)?;
+            println!("{response}");
+            *replied = true;
+            return if response["ok"] == true { Ok(()) } else { Err("transaction job submission failed".into()) };
+        }
+    }
+    if !batch && let Some(route) = request["command"].as_str().and_then(command_catalog::editor_control_path) {
+        if debug || project.is_some() || output.is_some() {
+            return Err("editor controls require an editor port and return JSON to stdout".into());
+        }
+        let timeout = timeout.or_else(|| (route == "/batch-jobs").then_some(Duration::from_secs(10)));
+        let response = request_json("POST", route, Some(&request), read_port()?, timeout)?;
+        println!("{response}");
+        *replied = true;
+        return if response["ok"] == true { Ok(()) } else { Err("editor control request failed".into()) };
+    }
     if !batch && !request.is_array() {
         if let Some(project) = project.as_deref() {
             let root = Path::new(project);
@@ -323,17 +356,32 @@ fn execute_mcp_tool(name: &str, arguments: &Value, port: u16, timeout: Option<Du
     if name == "list_workspaces" {
         return request_json("GET", "/workspaces", None, port, timeout);
     }
+    if let Some(route) = command_catalog::editor_control_path(name) {
+        let request = mcp::native_command(name, arguments)?;
+        let timeout = timeout.or_else(|| (route == "/batch-jobs").then_some(Duration::from_secs(10)));
+        return request_json("POST", route, Some(&request), port, timeout);
+    }
     let mut request = if name == "batch" {
         json!(mcp::batch_commands(arguments)?)
     } else {
         mcp::native_command(name, arguments)?
     };
+    if name == "transaction" && let Some(job) = transaction_jobs::submission(&request)? {
+        return submit_transaction(&job, port, timeout);
+    }
     if feedback::is_command(&request) || atk_mesh::reconstruction::is_local(name) {
         let output = arguments.get("output_path").and_then(Value::as_str);
         return execute_local(&request, output);
     }
     assign_request_id(&mut request)?;
     request_json("POST", "/command", Some(&request), port, timeout)
+}
+
+fn submit_transaction(job: &Value, port: u16, timeout: Option<Duration>) -> Result<Value, Box<dyn std::error::Error>> {
+    let timeout = timeout.or(Some(Duration::from_secs(10)));
+    request_json("POST", "/batch-jobs", Some(job), port, timeout).map_err(|error| {
+        format!("could not confirm transaction job {}: {error}. Check batch_status before retrying with the same job_id", job["id"]).into()
+    })
 }
 
 fn execute_local(request: &Value, output: Option<&str>) -> Result<Value, Box<dyn std::error::Error>> {

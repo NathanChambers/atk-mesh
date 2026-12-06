@@ -4356,7 +4356,7 @@
       },
       {
         "name": "transaction",
-        "description": "Preview or atomically commit supported editor edits. Supply commands or commit an existing preview using its ID and revision.",
+        "description": "Preview or atomically commit supported editor edits as a background job. Poll batch_status and fetch reply 1. Set wait to true for a blocking reply.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -4385,10 +4385,18 @@
             "guards": {
               "type": "object"
             },
+            "job_id": {
+              "type": "string",
+              "description": "Stable ID for this exact transaction. Reuse it after a lost acknowledgement."
+            },
             "preview": {},
             "preview_id": {},
             "revision": {
               "type": "integer"
+            },
+            "wait": {
+              "type": "boolean",
+              "default": false
             },
             "watch_boundaries": {
               "type": "array",

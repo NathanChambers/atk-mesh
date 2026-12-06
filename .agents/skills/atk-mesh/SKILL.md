@@ -17,6 +17,7 @@ Use `atk-mesh-cli --port EDITOR_PORT` when choosing or switching editors during 
 - When an editor is needed, run `atk-mesh --workspace PATH --port 0` from the consuming project and keep it available for the task. Read the assigned port from the startup output. Use a fresh workspace for a new model. If multiple existing workspaces fit the request, resolve the target before editing.
 - When configuring a stdio MCP host, use `atk-mesh-cli --mcp --port EDITOR_PORT` as its launch command. For an HTTP MCP host, use `http://127.0.0.1:EDITOR_PORT/mcp`. Both target the running editor on that port.
 - Pass the editor port explicitly for command requests. When the user wants a browser view, use the read-only project viewer started with `atk-mesh --project ROOT --port VIEWER_PORT` on a different port.
+- Editors expire after 30 idle minutes by default. Use `editor_lease` with `action:"renew"` before extended work away from the editor. When done with an editor you launched for the task, request `action:"close_when_idle"` unless it needs to remain open. Active batch jobs finish before shutdown.
 
 ## Use Form Guides
 
@@ -29,6 +30,8 @@ Use `atk-mesh-cli --port EDITOR_PORT` when choosing or switching editors during 
 - Use `query_resources` and `query_reviews` to find saved references, work-in-progress images and inspection setups. Use `query_mesh` to find current object IDs and revision. Use the returned IDs and revision guards for edits that depend on the inspected state.
 - Pass JSON via stdin or `--input FILE`. For example, PowerShell accepts `'{"command":"query_resources"}' | atk-mesh-cli --port 7879`.
 - Batch commands with known inputs. Use MCP `batch` with a `commands` array or CLI `--batch --input FILE` with a prepared JSON array. Split batches where later commands depend on returned IDs, revisions, or review evidence. Earlier edits in a failed batch remain applied.
+- For batches that may outlast a tool call, use `batch_submit` with a unique lowercase ID and poll `batch_status` with that ID. Reuse the same ID and identical commands if the submission reply is lost. Fetch individual replies with the one-based `reply` index.
+- Standalone CLI and MCP `transaction` calls return job receipts immediately. Set a unique `job_id` before submitting, then poll `batch_status` and fetch `reply:1` for the transaction result. Use blocking mode only when the caller needs a synchronous reply.
 - Check both the exit status and JSON reply. If a request times out, look up its `cli_request_id` in the workspace session recordings before retrying. If persistence fails, check `recording_error` and `persistence` to see whether the edit changed the model in memory and reached `project.json`.
 
 ## Review and deliver

@@ -127,6 +127,156 @@ fn get_json(port: u16, path: &str) -> (u16, Value) {
     (status, serde_json::from_str(&body).unwrap())
 }
 
+#[test]
+fn batch_job_survives_disconnect_and_repeated_submission() {
+    let (mut server, port) = start_server(false);
+    let body = r#"{"id":"hardware","commands":[{"command":"object_create_box","name":"First edit","min":[3,0,0],"max":[4,1,1]},{"command":"capture","width":1200,"height":1000},{"command":"object_create_box","name":"Last edit","min":[5,0,0],"max":[6,1,1]}]}"#;
+    let mut connection = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(connection, "POST /batch-jobs HTTP/1.0\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    drop(connection);
+
+    let status_request = r#"{"command":"batch_status","id":"hardware"}"#;
+    let acknowledged = reply(&invoke(port, &[], status_request));
+    assert_eq!(acknowledged["result"]["id"], "hardware", "{acknowledged}");
+    let submission = body.replacen('{', r#"{"command":"batch_submit","#, 1);
+    let replay = reply(&invoke(port, &[], &submission));
+    assert_eq!(replay["result"]["id"], "hardware", "{replay}");
+
+    let started = Instant::now();
+    let status = loop {
+        let response = reply(&invoke(port, &[], status_request));
+        let status = &response["result"];
+        if status["state"] == "completed" {
+            break status.clone();
+        }
+        assert!(matches!(status["state"].as_str(), Some("queued" | "running")), "{response}");
+        assert!(started.elapsed() < Duration::from_secs(10), "{response}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status["completed"], 3);
+    let last = reply(&invoke(port, &[], r#"{"command":"batch_status","id":"hardware","reply":3}"#));
+    assert_eq!(last["result"]["reply"]["ok"], true, "{last}");
+    let repeated = reply(&invoke(port, &[], &submission));
+    assert_eq!(repeated["result"]["saved_revision"], status["saved_revision"]);
+    let conflict = submission.replace("Last edit", "Other edit");
+    assert!(!invoke(port, &[], &conflict).status.success());
+
+    let objects = invoke(port, &[], r#"{"command":"query_mesh","kind":"objects","response":"full"}"#);
+    let output = String::from_utf8(objects.stdout).unwrap();
+    assert_eq!(output.matches("First edit").count(), 1, "{output}");
+    assert_eq!(output.matches("Last edit").count(), 1, "{output}");
+
+    server.child.kill().unwrap();
+    server.child.wait().unwrap();
+    let (_reopened, new_port) = start_server_at(false, Some(server.workspace.clone()), false);
+    let reopened = reply(&invoke(new_port, &[], &submission));
+    assert_eq!(reopened["result"], status);
+}
+
+#[test]
+fn transaction_defaults_to_a_reconnectable_job_across_mcp_and_cli() {
+    let (_server, port) = start_server(false);
+    let commands = serde_json::json!([
+        {"command":"object_create_box","name":"Reconnectable edit","min":[3,0,0],"max":[4,1,1]}
+    ]);
+    let rpc = serde_json::json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"transaction","arguments":{"job_id":"cartridge-edit","commit":true,"commands":commands}}
+    }).to_string();
+    let mut connection = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(connection, "POST /mcp HTTP/1.0\r\nContent-Length: {}\r\n\r\n{rpc}", rpc.len()).unwrap();
+    drop(connection);
+
+    let status_request = r#"{"command":"batch_status","id":"cartridge-edit"}"#;
+    let accepted = reply(&invoke(port, &[], status_request));
+    assert_eq!(accepted["result"]["id"], "cartridge-edit", "{accepted}");
+    let retry = serde_json::json!({"command":"transaction","job_id":"cartridge-edit","commit":true,"commands":commands});
+    let retried = reply(&invoke(port, &[], &retry.to_string()));
+    assert_eq!(retried["result"]["id"], "cartridge-edit", "{retried}");
+
+    let started = Instant::now();
+    loop {
+        let response = reply(&invoke(port, &[], status_request));
+        let state = response["result"]["state"].as_str();
+        if state == Some("completed") {
+            break;
+        }
+        assert!(matches!(state, Some("queued" | "running")), "{response}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let receipt = reply(&invoke(port, &[], r#"{"command":"batch_status","id":"cartridge-edit","reply":1}"#));
+    assert_eq!(receipt["result"]["reply"]["ok"], true, "{receipt}");
+    let objects = invoke(port, &[], r#"{"command":"query_mesh","kind":"objects","response":"full"}"#);
+    let output = String::from_utf8(objects.stdout).unwrap();
+    assert_eq!(output.matches("Reconnectable edit").count(), 1, "{output}");
+
+    let preview = r#"{"command":"transaction","commit":false,"commands":[{"command":"object_move","object":1,"value":[2,0,0]}]}"#;
+    let default_job = reply(&invoke(port, &[], preview));
+    let generated_id = default_job["result"]["id"].as_str().expect("CLI generated job id");
+    assert!(generated_id.starts_with("transaction-"));
+}
+
+#[test]
+fn editor_lease_can_be_pinned_renewed_and_expire_despite_polling() {
+    let (mut server, port) = start_server_with_options(false, None, true, &["--idle-timeout", "1", "--keep-open"]);
+    let status_request = r#"{"command":"editor_lease"}"#;
+    let pinned = reply(&invoke(port, &[], status_request));
+    assert_eq!(pinned["result"]["pinned"], true);
+    assert!(pinned["result"]["idle_remaining_ms"].is_null());
+    std::thread::sleep(Duration::from_millis(1100));
+    assert!(server.child.try_wait().unwrap().is_none());
+
+    let unpin = reply(&invoke(port, &[], r#"{"command":"editor_lease","action":"unpin"}"#));
+    assert_eq!(unpin["result"]["pinned"], false);
+    std::thread::sleep(Duration::from_millis(300));
+    let before = reply(&invoke(port, &[], status_request));
+    let renewed = reply(&invoke(port, &[], r#"{"command":"editor_lease","action":"renew"}"#));
+    assert!(renewed["result"]["idle_remaining_ms"].as_u64() > before["result"]["idle_remaining_ms"].as_u64());
+
+    let started = Instant::now();
+    loop {
+        if let Some(exit) = server.child.try_wait().unwrap() {
+            assert!(exit.success());
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(3), "polling prevented expiry");
+        let _ = invoke(port, &[], status_request);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let (_reopened, next_port) = start_server_at(false, Some(server.workspace.clone()), false);
+    assert!(invoke(next_port, &[], status_request).status.success());
+}
+
+#[test]
+fn close_when_idle_drains_the_batch_and_releases_the_workspace() {
+    let (mut server, port) = start_server_with_options(false, None, true, &["--keep-open"]);
+    let submit = r#"{"command":"batch_submit","id":"drain","commands":[{"command":"capture","width":2048,"height":2048},{"command":"object_create_box","name":"Drained edit","min":[3,0,0],"max":[4,1,1]}]}"#;
+    assert!(invoke(port, &[], submit).status.success());
+    let close = reply(&invoke(port, &[], r#"{"command":"editor_lease","action":"close_when_idle"}"#));
+    assert_eq!(close["result"]["closing"], true, "{close}");
+    assert_eq!(close["result"]["job_active"], true, "{close}");
+
+    let started = Instant::now();
+    loop {
+        if let Some(exit) = server.child.try_wait().unwrap() {
+            assert!(exit.success());
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "editor failed to drain the job");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let (_reopened, next_port) = start_server_at(false, Some(server.workspace.clone()), false);
+    let last = reply(&invoke(next_port, &[], r#"{"command":"batch_status","id":"drain","reply":2}"#));
+    assert_eq!(last["result"]["state"], "completed", "{last}");
+    assert_eq!(last["result"]["reply"]["ok"], true);
+    let objects = invoke(next_port, &[], r#"{"command":"query_mesh","kind":"objects","response":"full"}"#);
+    assert!(String::from_utf8(objects.stdout).unwrap().contains("Drained edit"));
+}
+
 fn connect_updates(port: u16, query: &str) -> BufReader<TcpStream> {
     let mut connection = TcpStream::connect(("127.0.0.1", port)).unwrap();
     connection.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -361,7 +511,10 @@ fn binary_stl_export_works_with_compact_and_full_replies() {
 #[test]
 fn camera_only_review_and_preview_commit_work_through_cli() {
     let (_server, port) = start_server(false);
-    let send = |input: Value| reply(&invoke(port, &[], &input.to_string()));
+    let send = |input: Value| {
+        let flags: &[&str] = if input["command"] == "transaction" { &["--wait"] } else { &[] };
+        reply(&invoke(port, flags, &input.to_string()))
+    };
     let preview = send(serde_json::json!({
         "command":"transaction", "commit":false,
         "commands":[{"command":"object_move","object":1,"value":[2,0,0]}],

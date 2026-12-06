@@ -6,6 +6,9 @@ pub fn cli_tools() -> &'static [Value] {
     TOOLS.get_or_init(|| {
         let mut tools = legacy_tools();
         tools.extend([
+            tool("editor_lease", "Read or renew the editor's idle lease, pin or unpin it, or request a clean exit when idle.", json!({"type":"object","properties":{"action":{"type":"string","enum":["status","renew","pin","unpin","close_when_idle"]}}})),
+            tool("batch_submit", "Start an ordered batch on the editor and return immediately. Reuse the same id and commands after a lost reply.", json!({"type":"object","properties":{"id":{"type":"string"},"commands":{"type":"array","minItems":1,"maxItems":1024,"items":{"type":"object"}}},"required":["id","commands"]})),
+            tool("batch_status", "Read progress for a batch job. Use reply to fetch one command result by one-based index.", json!({"type":"object","properties":{"id":{"type":"string"},"reply":{"type":"integer","minimum":1,"maximum":1024}},"required":["id"]})),
             tool("list_viewer_sessions", "List active tabs scoped to the mesh project.", json!({"type":"object"})),
             tool("viewer_context", "Read a tab's current camera, selection and view state. Specify its ID when several tabs are open.", json!({"type":"object","properties":{"id":{"type":"string"}}})),
             tool("list_viewer_snapshots", "List saved mesh viewer snapshots.", json!({"type":"object"})),
@@ -18,6 +21,14 @@ pub fn cli_tools() -> &'static [Value] {
         tools.sort_unstable_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
         tools
     })
+}
+
+pub fn editor_control_path(name: &str) -> Option<&'static str> {
+    match name {
+        "batch_submit" | "batch_status" => Some("/batch-jobs"),
+        "editor_lease" => Some("/editor-lease"),
+        _ => None,
+    }
 }
 
 pub fn editor_tools() -> &'static [Value] {

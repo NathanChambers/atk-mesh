@@ -3,19 +3,24 @@ mod build_identity;
 mod mcp;
 
 use atk_mesh::{command_catalog, session::Session, viewer_context};
+use editor_lease::EditorLease;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use viewer_updates::{ViewerUpdates, WorkspaceUpdates};
 use workspace_host::WorkspaceHost;
 
 mod viewer_updates;
 mod workspace_host;
+mod batch_jobs;
+mod editor_lease;
+mod transaction_jobs;
 
 const MAX_VIEWER_STREAMS: usize = 16;
+const DEFAULT_IDLE_TIMEOUT_SECONDS: u64 = 1800;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
@@ -27,6 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "\nList meshes: atk-mesh-cli --port 7878 --list-workspaces\nStart an editor: atk-mesh --workspace PATH --port 7879\nCommand discovery: echo '{{\"command\":\"help\"}}' | atk-mesh-cli --port 7879\nWorkflow guidance: send {{\"command\":\"help\",\"topic\":\"workflow\"}}."
         );
         println!("Use atk-mesh-cli --debug to record a command timeline. The editor's --debug flag retains full server traces for query_record and timeout recovery.");
+        println!("Editor lifecycle: --idle-timeout SECONDS defaults to 1800; --keep-open starts pinned.");
         return Ok(());
     }
 
@@ -43,12 +49,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut headless = false;
     let mut debug_session = false;
     let mut compress_recordings = false;
+    let mut idle_timeout = None;
+    let mut keep_open = false;
     let mut arguments = arguments.iter();
     while let Some(argument) = arguments.next() {
         let target = match argument.as_str() {
             "--workspace" => &mut workspace,
             "--project" => &mut project,
             "--port" => &mut port,
+            "--idle-timeout" => &mut idle_timeout,
+            "--keep-open" => {
+                keep_open = true;
+                continue;
+            }
             "--lan" => {
                 if lan {
                     return Err("--lan specified more than once".into());
@@ -102,6 +115,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if compress_recordings && workspace.is_none() {
         return Err("--compress-recordings requires a workspace editor".into());
     }
+    if workspace.is_none() && (idle_timeout.is_some() || keep_open) {
+        return Err("--idle-timeout and --keep-open require a workspace editor".into());
+    }
+    let idle_seconds = match idle_timeout {
+        Some(value) => value.parse::<u32>().ok().filter(|value| *value > 0).map(u64::from)
+            .ok_or("--idle-timeout must be a positive integer number of seconds")?,
+        None => DEFAULT_IDLE_TIMEOUT_SECONDS,
+    };
     let port = port.unwrap_or_else(|| std::env::var("MESH_PORT").unwrap_or_else(|_| "0".into()));
     let port: u16 = port
         .parse()
@@ -109,7 +130,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let bind_ip = if lan { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
     let listener = TcpListener::bind((bind_ip, port))?;
-    let mut host = if let Some(workspace) = workspace {
+    let jobs = workspace.as_deref().map(|path| batch_jobs::Jobs::new(Path::new(path)));
+    let host = if let Some(workspace) = workspace {
         WorkspaceHost::open_editor(PathBuf::from(workspace), debug_session || compress_recordings, true)?
     } else {
         let root = project.as_deref().unwrap_or(".");
@@ -128,22 +150,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("Send commands with atk-mesh-cli --port {port}");
     }
     let updates = Arc::new(ViewerUpdates::default());
-    for connection in listener.incoming() {
-        match connection {
-            Ok(mut stream) => {
-                if let Err(error) = handle(&mut stream, &mut host, &updates, lan) {
+    let host = Arc::new(Mutex::new(host));
+    let mut lease = jobs.as_ref().map(|_| EditorLease::new(Duration::from_secs(idle_seconds), keep_open));
+    listener.set_nonblocking(lease.is_some())?;
+    loop {
+        if let (Some(lease), Some(jobs)) = (&mut lease, &jobs)
+            && lease.should_exit(jobs.activity())
+        {
+            return Ok(());
+        }
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                stream.set_nonblocking(false)?;
+                if let Err(error) = handle(&mut stream, &host, jobs.as_ref(), lease.as_mut(), &updates, lan) {
                     eprintln!("Request failed: {error}");
                 }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(10));
             }
             Err(error) => eprintln!("Connection failed: {error}"),
         }
     }
-    Ok(())
 }
 
 fn handle(
     stream: &mut TcpStream,
-    host: &mut WorkspaceHost,
+    shared_host: &Arc<Mutex<WorkspaceHost>>,
+    jobs: Option<&batch_jobs::Jobs>,
+    mut lease: Option<&mut EditorLease>,
     updates: &Arc<ViewerUpdates>,
     lan: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -218,6 +253,64 @@ fn handle(
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body)?;
+
+    if let (Some(jobs), Some(lease)) = (jobs, lease.as_deref_mut())
+        && let [method, path @ ("/batch-jobs" | "/editor-lease"), _] = route.as_slice()
+    {
+        let result = if has_origin || !query.is_empty() {
+            Err("editor controls require a local client and accept no query parameters".into())
+        } else if *path == "/editor-lease" && *method == "POST" {
+            serde_json::from_slice(&body).map_err(|error| error.to_string())
+                .and_then(|request| lease.command(&request, jobs.activity().0))
+        } else if *path == "/editor-lease" {
+            Err("use POST for editor lease commands".into())
+        } else {
+            jobs.route(method, &body, shared_host, updates, lease.closing())
+        };
+        let (status, _, output) = capture_response(result);
+        write!(stream, "HTTP/1.0 {status} Response\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{output}", output.len())?;
+        return Ok(());
+    }
+
+    if let (Some(jobs), Some(lease)) = (jobs, lease.as_deref_mut())
+        && let ["POST", "/mcp", _] = route.as_slice()
+        && !has_origin && query.is_empty()
+        && let Ok(request) = serde_json::from_slice::<Value>(&body)
+        && is_independent_mcp_request(&request)
+    {
+        let response = mcp::dispatch_request(&request, "atk-mesh", command_catalog::editor_tools(), true, &mut |name, arguments| {
+            let command = mcp::native_command(name, arguments)?;
+            let result = if name == "editor_lease" {
+                lease.command(&command, jobs.activity().0)?
+            } else {
+                let command = if name == "transaction" {
+                    transaction_jobs::submission(&command)?.ok_or("expected a background transaction")?
+                } else {
+                    command
+                };
+                jobs.route("POST", command.to_string().as_bytes(), shared_host, updates, lease.closing())?
+            };
+            Ok(json!({"ok":true,"result":result}))
+        });
+        let (status, output) = match response {
+            Some(response) => (200, response.to_string()),
+            None => (202, String::new()),
+        };
+        write!(stream, "HTTP/1.0 {status} Response\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{output}", output.len())?;
+        return Ok(());
+    }
+
+    let closing = lease.as_ref().is_some_and(|lease| lease.closing());
+    let (false, Ok(mut host_guard)) = (closing, shared_host.try_lock()) else {
+        let output = r#"{"ok":false,"error":"editor is busy or closing"}"#;
+        write!(stream, "HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{output}", output.len())?;
+        return Ok(());
+    };
+    let host = &mut *host_guard;
+    let revision_before = match &*host {
+        WorkspaceHost::Editor { session, .. } => Some(session.revision()),
+        _ => None,
+    };
 
     if let ["GET", "/api/events", _] = route.as_slice() {
         match workspace_updates(host, query) {
@@ -356,12 +449,28 @@ fn handle(
         ["GET", path, _] if matches!(&host, WorkspaceHost::Viewer { .. }) => viewer_asset(path),
         _ => (404, "text/plain", "Not found".into()),
     };
+    if let (Some(lease), Some(revision), WorkspaceHost::Editor { session, .. }) = (lease, revision_before, &*host)
+        && session.revision() != revision
+    {
+        lease.renew();
+    }
     write!(
         stream,
         "HTTP/1.0 {status} Response\r\nContent-Type: {content_type}\r\nCache-Control: no-store\r\n{etag_header}Content-Length: {}\r\nConnection: close\r\n\r\n{output}",
         output.len()
     )?;
     Ok(())
+}
+
+fn is_independent_mcp_request(request: &Value) -> bool {
+    if request["method"] != "tools/call" {
+        return true;
+    }
+    let params = &request["params"];
+    let name = params["name"].as_str().unwrap_or_default();
+    let arguments = &params["arguments"];
+    let background_transaction = name == "transaction" && (arguments["wait"] != true || arguments.get("job_id").is_some());
+    background_transaction || command_catalog::editor_control_path(name).is_some()
 }
 
 fn viewer_asset(path: &str) -> (u16, &'static str, String) {
@@ -429,7 +538,11 @@ fn mcp_route(host: &mut WorkspaceHost, query: &str, body: &[u8], updates: &Viewe
         let reply = if name == "batch" {
             execute_batch(session, mcp::batch_commands(arguments)?.to_vec(), snapshots)
         } else {
-            execute_command(session, mcp::native_command(name, arguments)?, snapshots)
+            let mut command = mcp::native_command(name, arguments)?;
+            if name == "transaction" {
+                command.as_object_mut().unwrap().remove("wait");
+            }
+            execute_command(session, command, snapshots)
         };
         if session.revision() != previous_revision {
             updates.publish();
@@ -522,22 +635,8 @@ fn execute_command(session: &mut Session, command: Value, snapshot: bool) -> Val
 }
 
 fn execute_batch(session: &mut Session, commands: Vec<Value>, snapshots: bool) -> Value {
-    if commands.is_empty() || commands.len() > 1024 {
-        return json!({"ok":false,"error":"batch input must be a JSON array of 1..1024 commands","replies":[]});
-    }
-
-    for (index, command) in commands.iter().enumerate() {
-        if !command["command"]
-            .as_str()
-            .is_some_and(|name| !name.is_empty())
-        {
-            return json!({
-                "ok":false,
-                "error":"input must contain JSON objects with nonempty command strings",
-                "failed_command":index + 1,
-                "replies":[]
-            });
-        }
+    if let Err(error) = validate_batch(&commands) {
+        return error;
     }
 
     let mut replies = Vec::with_capacity(commands.len());
@@ -550,6 +649,28 @@ fn execute_batch(session: &mut Session, commands: Vec<Value>, snapshots: bool) -
         }
     }
     json!({"ok":true,"replies":replies})
+}
+
+fn validate_batch(commands: &[Value]) -> Result<(), Value> {
+    if commands.is_empty() || commands.len() > 1024 {
+        return Err(json!({"ok":false,"error":"batch input must be a JSON array of 1..1024 commands","replies":[]}));
+    }
+
+    for (index, command) in commands.iter().enumerate() {
+        if !command["command"]
+            .as_str()
+            .is_some_and(|name| !name.is_empty())
+        {
+            return Err(json!({
+                "ok":false,
+                "error":"input must contain JSON objects with nonempty command strings",
+                "failed_command":index + 1,
+                "replies":[]
+            }));
+        }
+    }
+
+    Ok(())
 }
 
 fn capture_root(host: &WorkspaceHost) -> Result<&Path, String> {

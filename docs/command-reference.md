@@ -160,6 +160,44 @@ The CLI sends the whole array in one request. The server checks that every entry
 
 The CLI prints one JSON line per attempted command after the batch reply arrives. It stops at the first command failure, includes that reply, and exits with status 1. Earlier edits remain applied and keep their normal undo and recording behavior. Use `transaction` for supported edits that must commit together. `--output` is available for single commands. Batch capture and save replies include their normal artifact paths. Commands wait for the server reply by default. Pass `--timeout SECONDS` to set a socket read timeout. If the connection drops or times out before the reply arrives, use the reported `cli_request_id` to find matching inputs in the workspace session event records. A missing event can mean the command is still running. For batches, check which events were recorded before retrying.
 
+For batches that may outlast a tool call, use `batch_submit` and `batch_status` through the CLI or MCP. Direct HTTP clients can POST the same JSON to `/batch-jobs` on the editor port.
+
+```json
+{"command":"batch_submit","id":"hardware-pass-1","commands":[{"command":"inspect"},{"command":"capture","mode":"shaded","width":400,"height":300}]}
+{"command":"batch_status","id":"hardware-pass-1"}
+{"command":"batch_status","id":"hardware-pass-1","reply":2}
+```
+
+Choose an ID of 1–80 lowercase letters, digits or hyphens. Reuse the same ID and identical commands if the acknowledgement was lost. The editor runs one job at a time and returns busy responses for ordinary requests while it runs. Status reports completed command attempts, the current one-based command index, and the last confirmed saved revision. Fetch a reply by its one-based index to retrieve results or artifact paths. A failed job stops at the first unsuccessful command and keeps prior successful edits.
+
+Jobs and replies are saved under `batch-jobs/` inside the workspace. A client disconnect leaves the job running. If the editor exits during a job, status reports it as interrupted after restart. Inspect the saved revision and last receipt before submitting the remaining work under a new ID. The command in progress at interruption may already have reached the saved project.
+
+A standalone `transaction` sent through CLI or MCP uses this job path automatically. Its initial reply is a job receipt. Poll `batch_status` and fetch `reply:1` for the normal transaction result, including any preview ID or artifacts. Supply a stable `job_id` before sending so you can recover a lost acknowledgement by polling or resubmitting the same transaction with that ID. Otherwise a job ID is generated, and the CLI also prints it to stderr before sending.
+
+```json
+{"command":"transaction","job_id":"cartridge-edit","commit":true,"commands":[{"command":"object_move","object":1,"value":[0.2,0,0]}]}
+{"command":"batch_status","id":"cartridge-edit"}
+{"command":"batch_status","id":"cartridge-edit","reply":1}
+```
+
+Use CLI `--wait` or MCP `wait:true` for a standalone transaction that must return its result synchronously. CLI `--debug` and `--output` on a standalone transaction require blocking mode. Commands already inside an ordered batch execute in that batch. Raw HTTP clients using `/command` can submit a one-command job explicitly via `/batch-jobs`.
+
+## Editor lifecycle
+
+Workspace editors exit after 30 idle minutes by default. Set `--idle-timeout SECONDS` on launch to choose another interval or `--keep-open` to start pinned.
+
+```json
+{"command":"editor_lease","action":"status"}
+{"command":"editor_lease","action":"renew"}
+{"command":"editor_lease","action":"pin"}
+{"command":"editor_lease","action":"unpin"}
+{"command":"editor_lease","action":"close_when_idle"}
+```
+
+Use these commands through the CLI or MCP. Direct local HTTP clients can POST the same JSON to `/editor-lease`. Status is the default action and returns whether the editor is pinned or closing, whether a batch is active, and the idle time remaining when a countdown is in effect.
+
+A mesh edit that advances the revision, a completed batch, an explicit renewal, or an unpin starts a fresh idle interval. Viewer polling and status requests leave the countdown alone. The editor stays alive while a batch runs. `close_when_idle` takes priority over a pin and stops accepting new work while an active batch drains. After exit, reopen the workspace to read the saved mesh and job receipts.
+
 ## Reference preparation
 
 Start with the intended use, fixed dimensions, moving parts, and essential visual traits. Separate measured dimensions from proportions inferred from images.
