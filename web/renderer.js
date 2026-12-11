@@ -1,6 +1,16 @@
 import { buildMeshData, cameraMatrix, measureMesh, orthographic, perspective } from './geometry.js';
 import { boneDisplayPoints } from './animation.js';
 
+const attachmentColor = [65, 154, 66];
+const guideColors = {
+    joint: [155, 108, 220],
+    edge_flow: [38, 116, 225],
+    crisp_transition: [220, 64, 34],
+    blended_transition: [220, 146, 30],
+    attachment_footprint: attachmentColor,
+    attachment_axis: attachmentColor,
+};
+
 function formGuideSamples(guide) {
     const points = guide.points;
     const len = points.length;
@@ -39,6 +49,8 @@ in vec3 uvCoordinate;
 in vec3 vertexColor;
 uniform mat4 projection;
 uniform mat4 camera;
+uniform highp int mode;
+uniform vec2 viewportSize;
 out vec3 surfaceNormal;
 out vec3 worldPosition;
 out vec3 surfaceColor;
@@ -55,6 +67,19 @@ void main() {
     surfaceUv = uvCoordinate;
     surfacePaint = vertexColor;
     gl_Position = projection * camera * vec4(position, 1.0);
+    // Arrow wing vertices carry the axis base in normal and the wing side in uvCoordinate.x.
+    if (mode == 6 && uvCoordinate.x != 0.0) {
+        vec4 base = projection * camera * vec4(normal, 1.0);
+        if (base.w > 0.0 && gl_Position.w > 0.0) {
+            vec2 delta = (gl_Position.xy / gl_Position.w - base.xy / base.w) * viewportSize * 0.5;
+            float span = length(delta);
+            if (span > 1.0) {
+                vec2 direction = delta / span;
+                vec2 wing = -direction + uvCoordinate.x * 0.5 * vec2(-direction.y, direction.x);
+                gl_Position.xy += wing * min(6.0, span * 0.4) * 2.0 / viewportSize * gl_Position.w;
+            }
+        }
+    }
     gl_PointSize = 8.0;
 }`;
 
@@ -80,7 +105,7 @@ uniform bool hasRoughness;
 uniform bool hasMetallic;
 uniform bool hasSpecular;
 uniform vec3 eye;
-uniform int mode;
+uniform highp int mode;
 uniform bool showGrid;
 uniform vec3 groundCenter;
 uniform float groundRadius;
@@ -100,7 +125,7 @@ void main() {
         return;
     }
     if (mode == 6) {
-        color = vec4(0.20, 0.92, 0.77, 1.0);
+        color = vec4(surfaceColor, 1.0);
         return;
     }
     if (mode == 5) {
@@ -153,27 +178,48 @@ void main() {
         }
         vec3 viewDirection = normalize(eye - worldPosition);
         if (!gl_FrontFacing) { n = -n; }
+        float pi = 3.141592653589793;
+        float alphaSquared = roughness * roughness * roughness * roughness;
+        float viewFacing = max(dot(n, viewDirection), 0.0001);
+        vec3 f0 = mix(specular, base, metallic);
+        vec3 diffuseColor = base * (1.0 - metallic);
+
         vec3 lights[3] = vec3[3](normalize(vec3(-3.0, 5.0, 4.0)), normalize(vec3(4.0, 2.0, 1.0)), normalize(vec3(1.0, 3.0, -4.0)));
         float weights[3] = float[3](0.8, 0.27, 0.38);
-        float diffuse = 0.0;
-        float highlight = 0.0;
-        float exponent = clamp(2.0 / (roughness * roughness) - 2.0, 2.0, 512.0);
+        vec3 direct = vec3(0.0);
         for (int index = 0; index < 3; index++) {
-            float facing = max(dot(n, lights[index]), 0.0);
-            diffuse += facing * weights[index];
-            if (facing > 0.0) { highlight += pow(max(dot(n, normalize(lights[index] + viewDirection)), 0.0), exponent) * weights[index] * (0.5 + 1.5 * (1.0 - roughness)); }
+            float lightFacing = dot(n, lights[index]);
+            if (lightFacing <= 0.0) { continue; }
+            vec3 halfway = normalize(lights[index] + viewDirection);
+            float halfwayFacing = max(dot(n, halfway), 0.0);
+            float viewHalfway = max(dot(viewDirection, halfway), 0.0);
+            float spread = halfwayFacing * halfwayFacing * (alphaSquared - 1.0) + 1.0;
+            float distribution = alphaSquared / (pi * spread * spread);
+            float visibility = 0.5 / (lightFacing * sqrt(viewFacing * viewFacing * (1.0 - alphaSquared) + alphaSquared) + viewFacing * sqrt(lightFacing * lightFacing * (1.0 - alphaSquared) + alphaSquared));
+            vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - viewHalfway, 5.0);
+            direct += ((1.0 - fresnel) * diffuseColor / pi + distribution * visibility * fresnel) * lightFacing * weights[index] * pi;
         }
-        float ambient = 0.06 + 0.18 * (n.y * 0.5 + 0.5);
-        vec3 f0 = mix(specular, base, metallic);
+
+        vec4 response = roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+        float scaleBias = min(response.x * response.x, exp2(-9.28 * viewFacing)) * response.x + response.y;
+        vec2 environmentBrdf = vec2(-1.04, 1.04) * scaleBias + response.zw;
+        vec3 environmentSpecular = f0 * environmentBrdf.x + environmentBrdf.y;
         vec3 reflected = reflect(-viewDirection, n);
-        float overhead = max(reflected.y, 0.0);
-        float environment = 0.04 + 0.35 * mix(overhead * overhead, 0.35, roughness);
-        vec3 linearColor = base * (1.0 - metallic) * (ambient + diffuse) + f0 * (highlight + environment);
+        float irradiance = mix(0.06, 0.26, n.y * 0.5 + 0.5);
+        float softbox = 0.05 + 0.85 * smoothstep(0.0, 0.7, reflected.y);
+        float radiance = mix(softbox, mix(0.06, 0.26, reflected.y * 0.5 + 0.5), roughness);
+        vec3 linearColor = direct + diffuseColor * irradiance * (1.0 - environmentSpecular) + radiance * environmentSpecular;
         if (texel.a < alphaCutoff) { discard; }
-        float peak = max(linearColor.r, max(linearColor.g, linearColor.b));
-        float shoulder = max(peak - 0.65, 0.0);
-        vec3 mapped = linearColor / (1.0 + shoulder * shoulder / (shoulder + 0.35));
-        color = vec4(pow(mapped, vec3(1.0 / 2.2)), 1.0);
+
+        vec3 mapped = linearColor;
+        float peak = max(mapped.r, max(mapped.g, mapped.b));
+        if (peak >= 0.76) {
+            float compressedPeak = 1.0 - 0.0576 / (peak - 0.52);
+            mapped *= compressedPeak / peak;
+            float desaturation = 1.0 - 1.0 / (0.15 * (peak - compressedPeak) + 1.0);
+            mapped = mix(mapped, vec3(compressedPeak), desaturation);
+        }
+        color = vec4(pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
         return;
     }
     if (surfaceMode == 10) { color = vec4(surfacePaint, 1.0); return; }
@@ -231,7 +277,7 @@ export class ModelViewer {
 
         this.program = this.createProgram();
         this.locations = {};
-        for (const name of ['projection', 'camera', 'eye', 'mode', 'showGrid', 'groundCenter', 'groundRadius', 'surfaceMode', 'towardCamera', 'depthRange', 'textureImage', 'singleSided', 'hasTexture', 'alphaCutoff', 'normalImage', 'roughnessImage', 'metallicImage', 'specularImage', 'hasNormal', 'hasRoughness', 'hasMetallic', 'hasSpecular']) {
+        for (const name of ['projection', 'camera', 'viewportSize', 'eye', 'mode', 'showGrid', 'groundCenter', 'groundRadius', 'surfaceMode', 'towardCamera', 'depthRange', 'textureImage', 'singleSided', 'hasTexture', 'alphaCutoff', 'normalImage', 'roughnessImage', 'metallicImage', 'specularImage', 'hasNormal', 'hasRoughness', 'hasMetallic', 'hasSpecular']) {
             this.locations[name] = this.gl.getUniformLocation(this.program, name);
         }
         this.mesh = null;
@@ -801,6 +847,7 @@ export class ModelViewer {
         if (this.showFormGuides && this.formGuideGeometry !== null) {
             gl.disable(gl.DEPTH_TEST);
             gl.uniform1i(this.locations.mode, 6);
+            gl.uniform2f(this.locations.viewportSize, this.canvas.clientWidth || 1, this.canvas.clientHeight || 1);
             gl.bindVertexArray(this.formGuideGeometry.vertexArray);
             gl.drawArrays(gl.LINES, 0, this.formGuideGeometry.count);
         }
@@ -809,19 +856,46 @@ export class ModelViewer {
 
     setFormGuides(guides) {
         const positions = [];
+        const colors = [];
+        const arrowBases = [];
+        const arrowSides = [];
         for (const guide of Object.values(guides)) {
-            const samples = formGuideSamples(guide);
+            const rgb = guideColors[guide.marking] ?? [0, 130, 122];
+            const color = rgb.map(channel => channel / 255);
+            const samples = formGuideSamples(guide).map(point => point.map((value, axis) => (value - this.origin[axis]) / this.scale));
+            const addVertex = (point, side = 0, tint = color) => {
+                positions.push(...point);
+                colors.push(...tint);
+                arrowBases.push(...samples[0]);
+                arrowSides.push(side, 0, 0);
+            };
+
             const count = guide.closed ? samples.length : samples.length - 1;
             for (let i = 0; i < count; i++) {
-                const a = samples[i];
-                const b = samples[(i + 1) % samples.length];
-                for (const point of [a, b]) {
-                    positions.push(...point.map((value, axis) => (value - this.origin[axis]) / this.scale));
+                addVertex(samples[i]);
+                addVertex(samples[(i + 1) % samples.length]);
+            }
+            for (const [i, frame] of (guide.joints ?? []).entries()) {
+                const pivot = samples[i];
+                const endpoint = (vector, sign) => pivot.map((value, axis) => value + sign * vector[axis] / this.scale);
+                const axisColor = [40 / 255, 168 / 255, 195 / 255];
+                addVertex(endpoint(frame.axis, -1), 0, axisColor);
+                addVertex(endpoint(frame.axis, 1), 0, axisColor);
+                if (frame.pad) {
+                    const padColor = [230 / 255, 155 / 255, 56 / 255];
+                    addVertex(pivot, 0, padColor);
+                    addVertex(endpoint(frame.pad, 1), 0, padColor);
+                }
+            }
+            if (guide.marking === 'attachment_axis' && samples.length === 2) {
+                for (const side of [-1, 1]) {
+                    addVertex(samples[1]);
+                    addVertex(samples[1], side);
                 }
             }
         }
         this.deleteGeometry(this.formGuideGeometry);
-        this.formGuideGeometry = positions.length > 0 ? this.createGeometry(new Float32Array(positions)) : null;
+        this.formGuideGeometry = positions.length > 0 ? this.createGeometry(new Float32Array(positions), new Float32Array(arrowBases), new Float32Array(colors), null, null, new Float32Array(arrowSides)) : null;
     }
 
     drawVisible(mode, edges) {

@@ -72,7 +72,9 @@ pub(super) fn execute(request: &Value) -> Result<Value, String> {
         return Ok(json!({
             "tasks":{
                 "get_started":["minimal-example","project-integration"],
-                "model_geometry":["reference-preparation","workflow","editable-solids-and-subdivision","command-api","batch-commands"],
+                "model_geometry":["reference-preparation","workflow","form-guides","joint-guides","semantic-form-guide-markings","editable-solids-and-subdivision","command-api","batch-commands"],
+                "finish_or_revise":["silhouette-and-finish-pass","saved-reference-reviews","reference-alignment"],
+                "model_characters":["layered-character-geometry","boundary-preserving-patch-edits","saved-reference-reviews"],
                 "sculpt_geometry":["local-sculpting","bounded-surface-cleanup"],
                 "inspect_and_review":["workspace-resources","capture-cameras","validation-render-modes","saved-reference-reviews"],
                 "plan_repeated_parts":["linked-mesh-instances"],

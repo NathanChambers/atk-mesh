@@ -21,6 +21,7 @@ pub struct Session {
     command_id: usize,
     workspace: Option<PathBuf>,
     workflow: crate::workflow::Workflow,
+    brief_edit_nudged: bool,
 }
 
 #[derive(Serialize)]
@@ -90,6 +91,7 @@ impl Session {
             command_id: 0,
             workspace,
             workflow,
+            brief_edit_nudged: false,
         };
         if session.debug_session {
             session.initialize_recording()?;
@@ -290,8 +292,14 @@ impl Session {
                     continue;
                 }
                 if let Some(id) = object {
-                    let scope = crate::render::CaptureVisibility::object_sets(&preset["visibility"], &self.document.mesh);
-                    if !scope.is_ok_and(|(solo, hidden)| solo.is_some_and(|ids| ids.contains(&id)) && !hidden.contains(&id)) {
+                    let scoped_to_object = |filters: &Value| {
+                        let scope = crate::render::CaptureVisibility::object_sets(filters, &self.document.mesh);
+                        scope.is_ok_and(|(solo, hidden)| solo.is_some_and(|ids| ids.contains(&id)) && !hidden.contains(&id))
+                    };
+                    let named_scope = preset["views"].as_array().is_some_and(|views| {
+                        views.iter().filter_map(|view| view.get("visibility")).any(scoped_to_object)
+                    });
+                    if !scoped_to_object(&preset["visibility"]) && !named_scope {
                         continue;
                     }
                 }
@@ -324,6 +332,7 @@ impl Session {
                 "clearances",
                 "protected_volumes",
                 "visibility",
+                "landmark_pairs",
                 "tessellation",
                 "wireframe",
                 "defects",
@@ -347,7 +356,7 @@ impl Session {
                 return Err("defects must be a boolean or an inspect_defects options object".into());
             }
             if let Some(named_views) = request.get("views") {
-                preset["views"] = inspection_views::freeze(named_views)?;
+                preset["views"] = inspection_views::freeze(named_views, &self.document.mesh)?;
                 if preset.get("view").is_none() {
                     preset["view"] = preset["views"][0]["view"].clone();
                 }
@@ -358,6 +367,9 @@ impl Session {
                         }
                     }
                 }
+            }
+            if let Some(pairs) = preset.get("landmark_pairs") {
+                crate::landmarks::validate_pairs(pairs)?;
             }
             let view = preset["view"]
                 .as_object()
@@ -481,6 +493,9 @@ impl Session {
             capture["command"] = json!("capture");
             capture["mode"] = json!(mode);
             capture["clean"] = json!(label == "neutral" || !has_reference);
+            if let Some(pairs) = preset.get("landmark_pairs") {
+                capture["landmark_pairs"] = pairs.clone();
+            }
             views.insert(label.into(), self.document.execute(capture)?);
         }
         if preset["tessellation"] == true {
@@ -511,7 +526,7 @@ impl Session {
             }
         }
         if let Some(cameras) = preset.get("views") {
-            inspection_views::capture(&mut self.document, cameras, &preset["visibility"], &mut views)?;
+            inspection_views::capture(&mut self.document, cameras, &preset, &mut views)?;
         }
         let mut dimensions = vec![];
         if let Some(values) = preset["dimensions"].as_array() {
@@ -661,9 +676,17 @@ impl Session {
                 })
                 .transpose()?
                 .unwrap_or(16) as usize;
-            let entries = report["landmarks"].as_array().unwrap();
+            let order = request.get("order").map_or(Some("registered"), Value::as_str);
+            if !matches!(order, Some("registered" | "largest_error")) {
+                return Err("order must be registered or largest_error".into());
+            }
+            let mut entries = report["landmarks"].as_array().unwrap().iter().collect::<Vec<_>>();
+            if order == Some("largest_error") {
+                let error = |entry: &Value| entry["error_pixels"].as_f64().unwrap_or(-1.0);
+                entries.sort_by(|a, b| error(b).total_cmp(&error(a)));
+            }
             let total = entries.len();
-            let mut entries: Vec<_> = entries.iter().skip(offset).take(limit).cloned().collect();
+            let mut entries: Vec<_> = entries.into_iter().skip(offset).take(limit).cloned().collect();
             for entry in &mut entries {
                 let entry = entry.as_object_mut().unwrap();
                 entry.remove("target_canvas");
@@ -831,6 +854,25 @@ impl Session {
             }
             writer.flush()?;
         }
+        Self::replace_recording(&temporary, &destination)
+    }
+
+    #[cfg(windows)]
+    fn replace_recording(temporary: &Path, destination: &Path) -> std::io::Result<()> {
+        // A short-lived handle without delete sharing can block an atomic replacement.
+        for delay_ms in [20, 40, 80, 160] {
+            match fs::rename(temporary, destination) {
+                Err(error) if matches!(error.raw_os_error(), Some(5 | 32 | 33)) => {
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                }
+                result => return result,
+            }
+        }
+        fs::rename(temporary, destination)
+    }
+
+    #[cfg(not(windows))]
+    fn replace_recording(temporary: &Path, destination: &Path) -> std::io::Result<()> {
         fs::rename(temporary, destination)
     }
 
@@ -985,6 +1027,45 @@ impl Session {
         self.document.execute(edit)
     }
 
+    fn visual_brief(&mut self, request: &Value) -> Result<Value, String> {
+        use crate::workflow::visual_brief;
+        let action = request.get("action").map_or(Some("status"), Value::as_str)
+            .ok_or("visual_brief action must be text")?;
+        let revision = self.document.revision();
+        if action == "status" {
+            return Ok(self.workflow.visual_brief.status(revision));
+        }
+        let id = visual_brief::id(request)?;
+        let mut workflow = self.workflow.clone();
+        match action {
+            "set" => {
+                let requirement = serde_json::from_value(request["requirement"].clone())
+                    .map_err(|e| format!("invalid visual requirement: {e}"))?;
+                workflow.visual_brief.set(id.into(), requirement)?;
+            }
+            "remove" => workflow.visual_brief.remove(id)?,
+            "review" => {
+                let mut observation: visual_brief::Observation = serde_json::from_value(request["observation"].clone())
+                    .map_err(|e| format!("invalid visual observation: {e}"))?;
+                let evidence = &observation.evidence;
+                let record = self.read(&format!("/sessions/{}/events/{}", evidence.session, evidence.event))?;
+                let summary = &record["summary"];
+                if summary["ok"] != true || !matches!(summary["command"].as_str(), Some("capture" | "compare_reference" | "review_run")) {
+                    return Err("visual evidence must be a successful capture, comparison or review run".into());
+                }
+                if summary["revision_after"].as_u64() != Some(revision) {
+                    return Err("visual evidence is stale; capture the current mesh again".into());
+                }
+                observation.revision = revision;
+                workflow.visual_brief.review(id, observation)?;
+            }
+            _ => return Err("unknown visual_brief action; use status, set, review or remove".into()),
+        }
+        workflow.save(self.workflow_directory())?;
+        self.workflow = workflow;
+        Ok(self.workflow.visual_brief.status(revision))
+    }
+
     pub fn execute(&mut self, request: Value) -> Value {
         let started = Instant::now();
         let before_revision = self.state["revision"].clone();
@@ -995,6 +1076,8 @@ impl Session {
             Err("response must be compact or full".into())
         } else if request["command"] == crate::help::COMMAND {
             crate::help::execute(&request)
+        } else if request["command"] == "visual_brief" {
+            self.visual_brief(&request)
         } else if request["command"] == "export_verify" {
             if request.get("path").is_none() {Err("export_verify requires a workspace file path".into())}
             else {self.verify_export(&request,&Value::Null).map(|(receipt,_)|receipt)}
@@ -1060,6 +1143,12 @@ impl Session {
             Err(error) => json!({"ok":false,"error":error}),
         };
         let mut output = full.clone();
+        let checkpoint = matches!(request["command"].as_str(), Some("inspect" | "review_run" | "export" | "export_verify"));
+        let initial_edit = changed && !self.brief_edit_nudged;
+        if initial_edit {
+            self.brief_edit_nudged = true;
+        }
+
         if request["response"] != "full" && output["ok"] == true {
             let command = request["command"].as_str().unwrap_or("");
             let result = &mut output["result"];
@@ -1082,6 +1171,7 @@ impl Session {
                 || command == "query_boundaries"
                 || command == "inspect_defects"
                 || command == "query_reviews"
+                || command == "visual_brief"
                 || command == "query_instance"
                 || command == "query_record"
                 || matches!(command, "resource_add" | "query_resources");
@@ -1091,6 +1181,11 @@ impl Session {
                 if command=="review_run" && let Some(receipt)=full["result"].get("export_verification") {
                     output["result"]["export_verification"]=json!({"status":receipt["status"],"artifact_hash":receipt["artifact_hash"],"bytes":receipt["bytes"],"format":receipt["format"]});
                 }
+            }
+        }
+        if full["ok"] == true && (checkpoint || initial_edit) {
+            if let Some(advice) = self.workflow.visual_brief.advice(self.document.revision()) {
+                output["result"]["brief_advice"] = advice;
             }
         }
         let evidence = full["ok"] == true && matches!(request["command"].as_str(), Some("capture" | "compare_reference" | "review_run" | "export_verify" | "export"));

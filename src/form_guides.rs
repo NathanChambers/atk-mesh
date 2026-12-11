@@ -5,10 +5,75 @@ use std::collections::BTreeSet;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct FormGuide {
+    #[serde(default, deserialize_with = "load_marking", skip_serializing_if = "Option::is_none")]
+    marking: Option<Marking>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    joints: Vec<JointFrame>,
     points: Vec<[f64; 3]>,
-    closed: bool,
+    pub(super) closed: bool,
     #[serde(default, skip_serializing_if = "Interpolation::is_polyline")]
     interpolation: Interpolation,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JointFrame {
+    axis: [f64; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pad: Option<[f64; 3]>,
+}
+
+fn direction(v: [f64; 3]) -> Option<[f64; 3]> {
+    let length = geometry::length(v);
+    if !length.is_finite() || length <= 1e-12 {
+        return None;
+    }
+    Some(geometry::mul(v, 1.0 / length))
+}
+
+impl JointFrame {
+    fn valid(&self) -> bool {
+        let Some(axis) = direction(self.axis) else { return false; };
+        self.pad.is_none_or(|pad| direction(pad).is_some_and(|pad| geometry::length(geometry::cross(axis, pad)) > 1e-6))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bend {
+    joint: usize,
+    degrees: f64,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Marking {
+    Joint,
+    EdgeFlow,
+    CrispTransition,
+    BlendedTransition,
+    AttachmentFootprint,
+    AttachmentAxis,
+}
+
+fn load_marking<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Marking>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value == "correspondence" {
+        return Ok(None);
+    }
+    serde_json::from_value(value).map_err(serde::de::Error::custom)
+}
+
+impl Marking {
+    fn color(self) -> [u8; 3] {
+        match self {
+            Self::Joint => [155, 108, 220],
+            Self::EdgeFlow => [38, 116, 225],
+            Self::CrispTransition => [220, 64, 34],
+            Self::BlendedTransition => [220, 146, 30],
+            Self::AttachmentFootprint | Self::AttachmentAxis => [65, 154, 66],
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -26,7 +91,27 @@ impl Interpolation {
 }
 
 impl FormGuide {
-    fn samples(&self) -> Vec<[f64; 3]> {
+    fn bend(&mut self, bend: Bend) -> Result<(), String> {
+        let frame = self.joints.get(bend.joint).ok_or("unknown joint index")?;
+        let axis = direction(frame.axis).ok_or("invalid joint axis")?;
+        let pivot = self.points[bend.joint];
+        let (sin, cos) = bend.degrees.to_radians().sin_cos();
+        let rotate = |v| {
+            let along = geometry::mul(axis, geometry::dot(axis, v) * (1.0 - cos));
+            let across = geometry::mul(geometry::cross(axis, v), sin);
+            geometry::add(geometry::add(geometry::mul(v, cos), across), along)
+        };
+        for point in &mut self.points[bend.joint + 1..] {
+            *point = geometry::add(pivot, rotate(geometry::sub(*point, pivot)));
+        }
+        for frame in &mut self.joints[bend.joint..] {
+            frame.axis = rotate(frame.axis);
+            frame.pad = frame.pad.map(rotate);
+        }
+        Ok(())
+    }
+
+    pub(super) fn samples(&self) -> Vec<[f64; 3]> {
         if self.interpolation.is_polyline() || self.points.len() == 2 {
             return self.points.clone();
         }
@@ -73,7 +158,14 @@ fn valid_name(name: &str) -> bool {
 
 fn valid_guide(guide: &FormGuide) -> bool {
     let minimum = if guide.closed { 3 } else { 2 };
-    (minimum..=256).contains(&guide.points.len())
+    let valid_shape = match guide.marking {
+        Some(Marking::Joint) => !guide.closed && guide.interpolation.is_polyline() && guide.joints.len() + 1 == guide.points.len() && guide.joints.iter().all(JointFrame::valid),
+        _ if !guide.joints.is_empty() => false,
+        Some(Marking::AttachmentFootprint) => guide.closed,
+        Some(Marking::AttachmentAxis) => !guide.closed && guide.points.len() == 2,
+        _ => true,
+    };
+    valid_shape && (minimum..=256).contains(&guide.points.len())
         && guide.points.iter().flatten().all(|point| point.is_finite())
         && guide.points.windows(2).all(|pair| pair[0] != pair[1])
         && (!guide.closed || guide.points.first() != guide.points.last())
@@ -126,18 +218,41 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
             .clone(),
         _ => return Err("provide either points or trace".into()),
     };
-    let guide = FormGuide {
+    let marking = match request.get("marking") {
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| "unknown guide marking")?,
+        None => previous.and_then(|guide| guide.marking),
+    };
+    let joints = match request.get("joints") {
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| "joints must contain axis vectors and optional pad vectors")?,
+        None if matches!(marking, Some(Marking::Joint)) => previous.map(|guide| guide.joints.clone()).unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let mut guide = FormGuide {
+        joints,
+        marking,
         points,
         closed,
         interpolation,
     };
+    if matches!(guide.marking, Some(Marking::Joint)) && !valid_guide(&guide) {
+        return Err("joint guides need an open polyline and one valid frame per segment; axis and optional pad must be nonzero and nonparallel".into());
+    }
     if !valid_guide(&guide) {
-        return Err("guide requires 2..256 finite points (at least three for a closed guide), without repeated adjacent points or closing endpoint".into());
+        return Err("guide requires 2..256 finite points (at least three for a closed guide), without repeated adjacent points or closing endpoint. Attachment footprints must be closed and axes must have exactly two endpoints".into());
+    }
+    if let Some(value) = request.get("bend") {
+        let bend: Bend = serde_json::from_value(value.clone()).map_err(|_| "bend requires a zero-based joint index and degrees")?;
+        guide.bend(bend)?;
+        if !valid_guide(&guide) {
+            return Err("bend produced invalid guide geometry".into());
+        }
     }
     if mesh.form_guides.len() >= 64 && !mesh.form_guides.contains_key(name) {
         return Err("form guide budget exceeded (64)".into());
     }
-    let result = json!({"name":name,"points":guide.points,"closed":guide.closed,"interpolation":guide.interpolation});
+    let mut result = serde_json::to_value(&guide).unwrap();
+    result["name"] = json!(name);
+    result["interpolation"] = json!(interpolation);
     mesh.form_guides.insert(name.to_owned(), guide);
     Ok(result)
 }
@@ -177,6 +292,13 @@ pub(super) fn query(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value
     Ok(
         json!({"revision":revision,"guides":guides.into_iter().map(|(name, guide)| {
         let mut item = json!({"name":name,"points":guide.points,"closed":guide.closed,"interpolation":guide.interpolation});
+        if let Some(marking) = guide.marking {
+            item["marking"] = json!(marking);
+        }
+        if !guide.joints.is_empty() {
+            item["joints"] = json!(guide.joints);
+            item["segment_lengths"] = json!(guide.points.windows(2).map(|p| geometry::length(geometry::sub(p[1], p[0]))).collect::<Vec<_>>());
+        }
         if include_samples {
             item["samples"] = json!(guide.samples());
         }
@@ -208,6 +330,18 @@ fn select<'a>(
         .collect())
 }
 
+pub(super) fn capture_guides<'a>(mesh: &'a Mesh, value: &Value) -> Result<Vec<(&'a str, &'a FormGuide)>, String> {
+    let names = match value {
+        Value::Bool(false) => return Ok(Vec::new()),
+        Value::Bool(true) => None,
+        _ => Some(
+            serde_json::from_value(value.clone())
+                .map_err(|_| "form_guides must be a boolean or a list of names")?,
+        ),
+    };
+    select(mesh, names.as_ref())
+}
+
 pub(super) fn overlay(
     mesh: &Mesh,
     request: &Value,
@@ -217,15 +351,7 @@ pub(super) fn overlay(
     let Some(value) = request.get("form_guides") else {
         return Ok(());
     };
-    let names = match value {
-        Value::Bool(false) => return Ok(()),
-        Value::Bool(true) => None,
-        _ => Some(
-            serde_json::from_value(value.clone())
-                .map_err(|_| "form_guides must be a boolean or a list of names")?,
-        ),
-    };
-    let guides = select(mesh, names.as_ref())?;
+    let guides = capture_guides(mesh, value)?;
     if guides.is_empty() {
         return Ok(());
     }
@@ -243,20 +369,46 @@ pub(super) fn overlay(
         } else {
             projected.len() - 1
         };
+        let color = guide.marking.map_or([0, 130, 122], Marking::color);
         for index in 0..segment_count {
             let (Some([ax, ay, _]), Some([bx, by, _])) =
                 (projected[index], projected[(index + 1) % projected.len()])
             else {
                 continue;
             };
-            comparison::line(&mut pixels, width, [ax, ay], [bx, by], [0, 130, 122]);
+            comparison::line(&mut pixels, width, [ax, ay], [bx, by], color);
             comparison::line(
                 &mut pixels,
                 width,
                 [ax, ay + 1.0],
                 [bx, by + 1.0],
-                [0, 130, 122],
+                color,
             );
+        }
+        if matches!(guide.marking, Some(Marking::AttachmentAxis)) {
+            if let [Some([x, y, _]), Some([tip_x, tip_y, _])] = projected.as_slice() {
+                let dx = tip_x - x;
+                let dy = tip_y - y;
+                let length = dx.hypot(dy);
+                if length > 1.0 {
+                    let scale = 6.0_f64.min(length * 0.4) / length;
+                    for side in [-0.5, 0.5] {
+                        let wing = [tip_x - scale * (dx + side * dy), tip_y - scale * (dy - side * dx)];
+                        comparison::line(&mut pixels, width, wing, [*tip_x, *tip_y], color);
+                    }
+                }
+            }
+        }
+        for (pivot, frame) in guide.points.iter().zip(&guide.joints) {
+            let mut stroke = |a, b, color| {
+                if let (Ok([x, y, _]), Ok([u, v, _])) = (camera.project(a), camera.project(b)) {
+                    comparison::line(&mut pixels, width, [x, y], [u, v], color);
+                }
+            };
+            stroke(geometry::sub(*pivot, frame.axis), geometry::add(*pivot, frame.axis), [40, 168, 195]);
+            if let Some(pad) = frame.pad {
+                stroke(*pivot, geometry::add(*pivot, pad), [230, 155, 56]);
+            }
         }
         rendered.push(json!({"name":name,"closed":guide.closed,"projected":projected}));
     }

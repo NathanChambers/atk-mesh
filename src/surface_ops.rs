@@ -301,13 +301,45 @@ fn dissolve(mesh: &mut Mesh, object: u64, command: &str, request: &Value) -> Res
     }
     let region = crate::regions::planar_region(mesh, &faces, request)?;
     let keep = *faces.first().unwrap();
+    let old_vertices = crate::construction::vertices(mesh, &faces);
+    let mapping = dissolved_uvs(mesh, &faces, keep);
+    let needs_remap = mapping.is_err();
+    for id in &faces {
+        if *id != keep {
+            mesh.faces.remove(id);
+        }
+    }
+    mesh.faces.insert(keep, region.boundary.clone());
+    if needs_remap {
+        mesh.uvs.remove(&keep);
+        mesh.face_textures.remove(&keep);
+        mesh.projection_regions.remove(&keep);
+    } else if let Ok(Some(mut uv)) = mapping {
+        uv.retain(|id, _| region.boundary.contains(id));
+        mesh.uvs.insert(keep, uv);
+    }
+    let used: BTreeSet<_> = mesh.faces.values().flatten().copied().collect();
+    let removed: BTreeSet<_> = old_vertices.difference(&used).copied().collect();
+    mesh.vertices.retain(|id, _| !removed.contains(id));
+    mesh.selection.retain(|id| !removed.contains(id));
+    for component in mesh.components.values_mut() {
+        if !component.faces.is_disjoint(&faces) {
+            component.faces.insert(keep);
+        }
+    }
+    mesh.flat_faces.retain(|id| mesh.faces.contains_key(id));
+    crate::uv::reconcile(mesh);
+    Ok(
+        json!({"object":object,"needs_uv_remap":needs_remap,"retained_face":keep,"removed_faces":faces.iter().filter(|id|**id!=keep).collect::<Vec<_>>(),"removed_vertices":removed,"boundary":region.boundary,"positions_changed":0}),
+    )
+}
+
+fn dissolved_uvs(mesh: &Mesh, faces: &BTreeSet<u64>, keep: u64) -> Result<Option<BTreeMap<u64, [f64; 2]>>, String> {
     let texture = mesh.face_textures.get(&keep).cloned();
-    let flat = mesh.flat_faces.contains(&keep);
     let has_uv = mesh.uvs.contains_key(&keep);
     let mut uv = BTreeMap::new();
-    for face in &faces {
+    for face in faces {
         if mesh.face_textures.get(face) != texture.as_ref()
-            || mesh.flat_faces.contains(face) != flat
             || mesh.uvs.contains_key(face) != has_uv
         {
             return Err("dissolve would merge different texture, UV or shading assignments".into());
@@ -323,7 +355,7 @@ fn dissolve(mesh: &mut Mesh, object: u64, command: &str, request: &Value) -> Res
             }
         }
     }
-    let old_vertices = crate::construction::vertices(mesh, &faces);
+    let old_vertices = crate::construction::vertices(mesh, faces);
     if has_uv {
         if old_vertices.iter().any(|id| !uv.contains_key(id)) {
             return Err(
@@ -367,28 +399,5 @@ fn dissolve(mesh: &mut Mesh, object: u64, command: &str, request: &Value) -> Res
             }
         }
     }
-    for id in &faces {
-        if *id != keep {
-            mesh.faces.remove(id);
-        }
-    }
-    mesh.faces.insert(keep, region.boundary.clone());
-    if has_uv {
-        uv.retain(|id, _| region.boundary.contains(id));
-        mesh.uvs.insert(keep, uv);
-    }
-    let used: BTreeSet<_> = mesh.faces.values().flatten().copied().collect();
-    let removed: BTreeSet<_> = old_vertices.difference(&used).copied().collect();
-    mesh.vertices.retain(|id, _| !removed.contains(id));
-    mesh.selection.retain(|id| !removed.contains(id));
-    for component in mesh.components.values_mut() {
-        if !component.faces.is_disjoint(&faces) {
-            component.faces.insert(keep);
-        }
-    }
-    mesh.flat_faces.retain(|id| mesh.faces.contains_key(id));
-    crate::uv::reconcile(mesh);
-    Ok(
-        json!({"object":object,"retained_face":keep,"removed_faces":faces.iter().filter(|id|**id!=keep).collect::<Vec<_>>(),"removed_vertices":removed,"boundary":region.boundary,"positions_changed":0}),
-    )
+    Ok(has_uv.then_some(uv))
 }

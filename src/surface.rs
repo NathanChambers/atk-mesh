@@ -115,6 +115,7 @@ pub(super) fn move_vertices(mesh: &mut Mesh, request: &Value) -> Result<Value, S
         .as_array()
         .filter(|offsets| (1..=16_384).contains(&offsets.len()))
         .ok_or("offsets must contain 1..16384 vertex offsets")?;
+    let validate_faces = validate_face_option(request, false)?;
 
     let mut positions = BTreeMap::new();
     let mut maximum = 0.0_f64;
@@ -151,8 +152,54 @@ pub(super) fn move_vertices(mesh: &mut Mesh, request: &Value) -> Result<Value, S
         }
     }
 
-    mesh.vertices.extend(positions);
+    if validate_faces {
+        let changed: BTreeSet<_> = positions.iter().filter(|(id, point)| mesh.vertices[id] != **point)
+            .map(|(id, _)| *id).collect();
+        mesh.vertices.extend(positions);
+        let mut invalid = Vec::new();
+        for (&face_id, face) in &mesh.faces {
+            if !face.iter().any(|id| changed.contains(id)) {
+                continue;
+            }
+            if let Err(error) = crate::diagnostics::triangle_indices(mesh, face_id, face) {
+                invalid.push(error);
+                if invalid.len() == 8 {
+                    break;
+                }
+            }
+        }
+        if !invalid.is_empty() {
+            return Err(format!("affected faces failed validation: {}", invalid.join(" | ")));
+        }
+    } else {
+        mesh.vertices.extend(positions);
+    }
     Ok(json!({"object":id,"moved_vertices":moved,"max_displacement":maximum}))
+}
+
+fn validate_face_option(request: &Value, default: bool) -> Result<bool, String> {
+    request.get("validate_faces").map_or(Ok(default), |value| value.as_bool().ok_or_else(|| "validate_faces must be a boolean".to_owned()))
+}
+
+fn view_delta(mesh: &Mesh, request: &Value, seeds: &BTreeSet<u64>) -> Result<Option<Point>, String> {
+    let Some(value) = request.get("delta_pixels") else {
+        if request.get("camera").is_some() || request.get("anchor").is_some() {
+            return Err("camera and anchor require delta_pixels".into());
+        }
+        return Ok(None);
+    };
+    if !request["camera"].is_object() {
+        return Err("delta_pixels requires a camera object".into());
+    }
+    let camera = crate::projection::Camera::parse(&request["camera"])?;
+    let pixels = crate::projection::pair(value)?;
+    let anchor = if let Some(position) = request.get("anchor") {
+        crate::vector(position)?
+    } else {
+        let count = seeds.len() as f64;
+        std::array::from_fn(|axis| seeds.iter().map(|vertex| mesh.vertices[vertex][axis] / count).sum())
+    };
+    camera.displacement(pixels, anchor).map(Some)
 }
 
 /// Shapes an authored polygon region without changing vertex IDs or skin weights.
@@ -181,6 +228,8 @@ pub(super) fn shape_region(mesh: &mut Mesh, request: &Value) -> Result<Value, St
     let radius = number(request, "radius", 0.0, 0.0, f64::MAX)?;
     let strength = number(request, "strength", 1.0, 0.0, 1.0)?;
     let translation = request.get("delta").map(crate::vector).transpose()?;
+    let pixels = view_delta(mesh, request, &seeds)?;
+    let validate_faces = validate_face_option(request, pixels.is_some())?;
     let radial = request.get("radial_scale").map(|scale| {
         let scale = scale.as_f64().filter(|value| value.is_finite() && *value > 0.0)
             .ok_or("radial_scale must be finite and positive")?;
@@ -194,9 +243,9 @@ pub(super) fn shape_region(mesh: &mut Mesh, request: &Value) -> Result<Value, St
     }).transpose()?;
     let relax = number(request, "relax", 0.0, 0.0, 1.0)?;
     let slide = number(request, "slide", 0.0, 0.0, 1.0)?;
-    let operations = [translation.is_some(), radial.is_some(), relax > 0.0, slide > 0.0];
+    let operations = [translation.is_some(), pixels.is_some(), radial.is_some(), relax > 0.0, slide > 0.0];
     if operations.into_iter().filter(|enabled| *enabled).count() != 1 {
-        return Err("provide one of delta, radial_scale, positive relax, or positive slide".into());
+        return Err("provide one of delta, delta_pixels, radial_scale, positive relax, or positive slide".into());
     }
 
     let mut neighbors = BTreeMap::<u64, BTreeSet<u64>>::new();
@@ -249,7 +298,7 @@ pub(super) fn shape_region(mesh: &mut Mesh, request: &Value) -> Result<Value, St
             continue;
         }
         let point = mesh.vertices[&vertex];
-        let delta = if let Some(delta) = translation {
+        let delta = if let Some(delta) = translation.or(pixels) {
             delta
         } else if let Some((scale, center, axis)) = radial {
             let relative = subtract(point, center);
@@ -295,7 +344,7 @@ pub(super) fn shape_region(mesh: &mut Mesh, request: &Value) -> Result<Value, St
         return Ok(json!({"object":id,"moved_vertices":0,"max_displacement":0.0}));
     }
     let offsets: Vec<_> = offsets.into_iter().map(|(vertex, delta)| json!({"vertex":vertex,"delta":delta})).collect();
-    move_vertices(mesh, &json!({"object":id,"offsets":offsets}))
+    move_vertices(mesh, &json!({"object":id,"offsets":offsets,"validate_faces":validate_faces}))
 }
 
 pub(super) fn sculpt_stroke(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {

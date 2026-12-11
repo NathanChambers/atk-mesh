@@ -1,3 +1,6 @@
+#[path = "patch_context.rs"]
+mod patch_context;
+
 use crate::{Mesh, View, base64, visible};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,6 +11,7 @@ enum Mode {
     Topology,
     Tessellation,
     Normals,
+    ReflectionStripes,
     Depth,
     Silhouette,
     FaceIds,
@@ -51,6 +55,7 @@ impl Options {
             "topology" => Mode::Topology,
             "tessellation" => Mode::Tessellation,
             "normals" => Mode::Normals,
+            "reflection_stripes" => Mode::ReflectionStripes,
             "depth" => Mode::Depth,
             "silhouette" => Mode::Silhouette,
             "face_ids" => Mode::FaceIds,
@@ -61,7 +66,7 @@ impl Options {
             "textured" => Mode::Textured,
             "material" => Mode::Material,
             "vertex_colors" => Mode::VertexColors,
-            _ => return Err("unknown render mode: use shaded, topology, tessellation, normals, depth, silhouette, face_ids, object_ids, collection_ids, orientation, uv_checker, textured, material or vertex_colors".into()),
+            _ => return Err("unknown render mode: use shaded, topology, tessellation, normals, reflection_stripes, depth, silhouette, face_ids, object_ids, collection_ids, orientation, uv_checker, textured, material or vertex_colors".into()),
         };
         if request.get("mode").is_some_and(|value| !value.is_string()) {
             return Err("mode must be a string".into());
@@ -105,6 +110,7 @@ impl Options {
             Mode::Topology => "topology",
             Mode::Tessellation => "tessellation",
             Mode::Normals => "normals",
+            Mode::ReflectionStripes => "reflection_stripes",
             Mode::Depth => "depth",
             Mode::Silhouette => "silhouette",
             Mode::FaceIds => "face_ids",
@@ -214,12 +220,12 @@ impl CaptureVisibility {
 }
 
 pub(super) fn capture(mesh: &Mesh, view: &View, options: &Options) -> Result<Value, String> {
-    capture_image(mesh, view, options, None, None)
+    capture_image(mesh, view, options, None, None, None, None)
 }
 
 pub(crate) fn capture_depths(mesh: &Mesh, view: &View, options: &Options) -> Result<Vec<f64>, String> {
     let mut depths = Vec::new();
-    capture_image(mesh, view, options, Some(&mut depths), None)?;
+    capture_image(mesh, view, options, Some(&mut depths), None, None, None)?;
     Ok(depths)
 }
 
@@ -236,7 +242,7 @@ pub(super) fn thumbnail(mesh: &Mesh) -> Result<Vec<u8>, String> {
         let options = Options::parse(&request)?;
         let view = View::project(mesh, &request, 0)?;
         let mut png = Vec::new();
-        capture_image(mesh, &view, &options, None, Some(&mut png))?;
+        capture_image(mesh, &view, &options, None, Some(&mut png), None, None)?;
         if !png.is_empty() {
             return Ok(png);
         }
@@ -275,7 +281,44 @@ fn fit_thumbnail_camera(mesh: &Mesh, camera: &crate::projection::Camera, request
     Ok(())
 }
 
-fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mut Vec<f64>>, thumbnail: Option<&mut Vec<u8>>) -> Result<Value, String> {
+pub(super) fn inspect_patch_view(mesh: &Mesh, view: &View, request: &Value) -> Result<Value, String> {
+    let rect = patch_context::Rect::parse(&request["rect"], view.camera.width, view.camera.height)?;
+    let mode = match request.get("patch_base").map(Value::as_str) {
+        None | Some(Some("clay")) => "clay",
+        Some(Some("vertex_colors")) => "vertex_colors",
+        Some(Some("material")) => "material",
+        _ => return Err("patch_base must be clay, vertex_colors or material".into()),
+    };
+    let plane = request.get("plane").map(|value| patch_context::PlaneCheck::parse(mesh, value)).transpose()?;
+    let options = Options::parse(&json!({"width":view.camera.width,"height":view.camera.height,"mode":if mode == "clay" { "shaded" } else { mode }}))?;
+    let mut result = capture_image(mesh, view, &options, None, None, Some((rect, plane.as_ref())), None)?;
+    if request.get("patch_base").is_some() {
+        result["patch_base"] = json!(mode);
+    }
+    Ok(result)
+}
+
+pub(super) fn opening_preview(mesh: &Mesh, view: &View, plan: &crate::opening_feature::Plan) -> Result<Value, String> {
+    let request = json!({"width":view.camera.width,"height":view.camera.height,"mode":"shaded","clean":true});
+    let options = Options::parse(&request)?;
+    capture_image(mesh, view, &options, None, None, None, Some(ImageOverlay::Opening(plan)))
+}
+
+enum ImageOverlay<'a> {
+    Opening(&'a crate::opening_feature::Plan),
+    Lasso(&'a crate::image_lasso::Lasso),
+}
+
+pub(super) fn lasso_preview(mesh: &Mesh, view: &View, request: &Value) -> Result<Value, String> {
+    let options = Options::parse(&json!({"width": view.camera.width, "height": view.camera.height, "mode": "shaded", "clean": true}))?;
+    let lasso = crate::image_lasso::Lasso::parse(mesh, request, options.width, options.height)?;
+    let mut result = capture_image(mesh, view, &options, None, None, None, Some(ImageOverlay::Lasso(&lasso)))?;
+    result["camera"] = view.camera.metadata();
+    result["visibility"] = view.visibility.metadata();
+    Ok(result)
+}
+
+fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mut Vec<f64>>, thumbnail: Option<&mut Vec<u8>>, context: Option<(patch_context::Rect, Option<&patch_context::PlaneCheck>)>, overlay: Option<ImageOverlay<'_>>) -> Result<Value, String> {
     let width = options.width;
     let height = options.height;
     let background = match options.mode {
@@ -462,11 +505,8 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
             } else {
                 None
             };
-            let triangles = view.camera.clip_triangle([
-                mesh.vertices[&face[i0]],
-                mesh.vertices[&face[i1]],
-                mesh.vertices[&face[i2]],
-            ]);
+            let original = [mesh.vertices[&face[i0]], mesh.vertices[&face[i1]], mesh.vertices[&face[i2]]];
+            let triangles = view.camera.clip_triangle(original);
             let normals = [
                 corner_normals[id][i0],
                 corner_normals[id][i1],
@@ -573,6 +613,17 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                     let smooth = crate::normals::unit(std::array::from_fn(|axis| {
                         (0..3).map(|i| normals[i][axis] * original_weights[i]).sum()
                     }));
+                    if options.mode == Mode::ReflectionStripes {
+                        let point = std::array::from_fn(|axis| {
+                            original.iter().zip(original_weights).map(|(vertex, weight)| vertex[axis] * weight).sum()
+                        });
+                        let toward = normalize(view.camera.toward(point));
+                        let alignment = dot(smooth, toward);
+                        let reflected = std::array::from_fn(|axis| 2.0 * alignment * smooth[axis] - toward[axis]);
+                        let stripe = (dot(reflected, view.camera.right) * 7.0 * std::f64::consts::PI).sin();
+                        let gray = (124.0 + 104.0 * (stripe * 3.0).clamp(-1.0, 1.0)) as u8;
+                        return Some([gray; 3]);
+                    }
                     let normal = if options.mode == Mode::Orientation {
                         triangle_normal
                     } else {
@@ -589,6 +640,9 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                 });
             }
         }
+    }
+    if let Some((rect, plane)) = context {
+        return patch_context::render(&canvas, mesh, view, rect, plane);
     }
     if let Some(depths) = depths {
         *depths = canvas.depths;
@@ -675,12 +729,60 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
             }
         }
     }
+    if let Some(ImageOverlay::Opening(plan)) = overlay {
+        let hold = [0, 102, 211];
+        let blend = [240, 145, 0];
+        let moving = [180, 30, 105];
+        for (index, pixel) in canvas.pixels.chunks_exact_mut(3).enumerate() {
+            let face = canvas.face_ids[index];
+            if plan.affected_faces.contains(&face) {
+                for channel in 0..3 {
+                    pixel[channel] = (pixel[channel] as f64 * 0.70 + blend[channel] as f64 * 0.30) as u8;
+                }
+            }
+        }
+        for (i, rail) in plan.rails.iter().enumerate() {
+            let color = [hold,blend,moving,blend][i];
+            for edge in rail.windows(2) {
+                if let Some([a,b]) = view.camera.raster_segment(mesh.vertices[&edge[0]], mesh.vertices[&edge[1]])? {
+                    let incident = mesh.faces.iter().filter_map(|(id, vs)| (vs.contains(&edge[0]) && vs.contains(&edge[1])).then_some(*id)).collect::<Vec<_>>();
+                    canvas.colored_edge(a, b, &incident, color);
+                }
+            }
+        }
+        for (id, color) in plan.weights.iter().map(|(id,w)| (id, if *w == 1.0 {moving} else {blend})).chain(plan.held.iter().map(|id| (id,hold))) {
+            if let Some(&point) = view.points.get(id) {
+                if (-1..=1).any(|y| (-1..=1).any(|x| canvas.is_visible([point[0]+x as f64,point[1]+y as f64,point[2]+1e-4], None))) {
+                    canvas.marker(point, color);
+                }
+            }
+        }
+    }
+    let mut lasso_data = None;
+    if let Some(ImageOverlay::Lasso(lasso)) = overlay {
+        let (selected, data) = lasso.measure(mesh, width, &canvas.face_ids);
+        for (index, pixel) in canvas.pixels.chunks_exact_mut(3).enumerate() {
+            if selected.contains(&canvas.face_ids[index]) {
+                for (channel, marker) in pixel.iter_mut().zip([15,165,210]) {
+                    *channel = (*channel as f64 * 0.5 + marker as f64 * 0.5) as u8;
+                }
+            }
+        }
+        let path = lasso.polygon();
+        for (a,b) in path.iter().zip(path.iter().cycle().skip(1)) {
+            canvas.colored_edge([a[0],a[1],f64::MAX], [b[0],b[1],f64::MAX], &[], [210,36,113]);
+        }
+        lasso_data = Some(data);
+    }
     let png = encode_png(width, height, png::ColorType::Rgb, &canvas.pixels)?;
     let encoded = base64::encode(&png);
     let svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\"><image width=\"{width}\" height=\"{height}\" href=\"data:image/png;base64,{encoded}\"/></svg>"
     );
     let mut result = json!({"svg":svg, "png_base64":encoded, "mode":options.name(), "clean":options.clean, "background_rgb":background, "depth_range":range, "depth_encoding":"linear camera-space z: far=32, near=255; background=0; larger z is nearer", "normal_space":"world", "normal_encoding":"RGB = round(255 * (normal + 1) / 2); no lighting or gamma", "face_id_colors":palette, "object_id_colors":object_palette, "collection_id_colors":if options.mode == Mode::CollectionIds {json!(collection_palette.as_ref().unwrap().legend)} else {json!({})}, "unassigned_collection_rgb":[128,128,128], "projection":if view.camera.perspective() {"perspective"} else {"orthographic"}});
+    if let Some(data) = lasso_data {
+        result["lasso"] = data;
+    }
     result["thin_features"] = thin_features(mesh, view, options);
     if options.mode == Mode::Orientation {
         let visible = canvas.occupied.iter().filter(|occupied| **occupied).count();
@@ -865,7 +967,7 @@ fn shade(
             [value; 3]
         }
         Mode::Silhouette => [0, 0, 0],
-        Mode::UvChecker | Mode::Textured | Mode::VertexColors | Mode::Material => [255, 0, 255],
+        Mode::UvChecker | Mode::Textured | Mode::VertexColors | Mode::Material | Mode::ReflectionStripes => [255, 0, 255],
         Mode::FaceIds | Mode::ObjectIds | Mode::CollectionIds => face_color,
         Mode::Orientation => {
             if front {
@@ -952,6 +1054,10 @@ impl Canvas {
     }
 
     fn edge(&mut self, a: [f64; 3], b: [f64; 3], incident_faces: &[u64]) {
+        self.colored_edge(a, b, incident_faces, [45; 3]);
+    }
+
+    fn colored_edge(&mut self, a: [f64; 3], b: [f64; 3], incident_faces: &[u64], color: [u8;3]) {
         let mut low: f64 = 0.0;
         let mut high: f64 = 1.0;
         for (axis, maximum) in [(0, self.width as f64 - 1.0), (1, self.height as f64 - 1.0)] {
@@ -985,7 +1091,7 @@ impl Canvas {
             }
             let index = y as usize * self.width + x as usize;
             if incident_faces.contains(&self.face_ids[index]) || self.is_visible(point, None) {
-                self.pixel(point[0].floor() as i32, point[1].floor() as i32, [45; 3]);
+                self.pixel(point[0].floor() as i32, point[1].floor() as i32, color);
             }
         }
     }

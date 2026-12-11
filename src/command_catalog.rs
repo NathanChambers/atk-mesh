@@ -6,6 +6,15 @@ pub fn cli_tools() -> &'static [Value] {
     TOOLS.get_or_init(|| {
         let mut tools = legacy_tools();
         tools.extend([
+            tool("inspect_lasso", "Select visible faces by polygon overlap in a saved render and return a highlighted preview and camera.", json!({"type":"object","properties":{
+                "view_id":{"type":"integer"},"polygon":{"type":"array","minItems":3,"maxItems":128,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},"object":{"type":"integer"},"min_coverage":{"type":"number"},"min_pixels":{"type":"integer"}
+            },"required":["view_id","polygon"]})),
+            tool("inspect_opening", "Snap four image points to one open boundary and preview fixed, rotating and blended vertices.", json!({"type":"object","properties":{
+                "view_id":{"type":"integer"},"object":{"type":"integer"},"anchors":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},"corners":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"integer"}},"snap_pixels":{"type":"number"},"blend_radius":{"type":"number"},"pinned":{"type":"array","items":{"type":"integer"}}
+            },"required":["view_id","object","blend_radius"],"oneOf":[{"required":["anchors"]},{"required":["corners"]}]})),
+            tool("rake_opening", "Pivot a resolved opening around its held sill and blend into the surrounding mesh.", json!({"type":"object","properties":{
+                "object":{"type":"integer"},"revision":{"type":"integer"},"corners":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"integer"}},"blend_radius":{"type":"number"},"degrees":{"type":"number"},"pinned":{"type":"array","items":{"type":"integer"}}
+            },"required":["object","revision","corners","blend_radius","degrees"]})),
             tool("editor_lease", "Read or renew the editor's idle lease, pin or unpin it, or request a clean exit when idle.", json!({"type":"object","properties":{"action":{"type":"string","enum":["status","renew","pin","unpin","close_when_idle"]}}})),
             tool("batch_submit", "Start an ordered batch on the editor and return immediately. Reuse the same id and commands after a lost reply.", json!({"type":"object","properties":{"id":{"type":"string"},"commands":{"type":"array","minItems":1,"maxItems":1024,"items":{"type":"object"}}},"required":["id","commands"]})),
             tool("batch_status", "Read progress for a batch job. Use reply to fetch one command result by one-based index.", json!({"type":"object","properties":{"id":{"type":"string"},"reply":{"type":"integer","minimum":1,"maximum":1024}},"required":["id"]})),
@@ -16,6 +25,7 @@ pub fn cli_tools() -> &'static [Value] {
         ]);
         tools.extend(crate::feedback::tools());
         tools.extend(crate::workflow::resource_tools());
+        tools.push(crate::workflow::visual_brief::tool());
         tools.extend(crate::reconstruction::tools());
         tools.push(crate::help::tool());
         tools.sort_unstable_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));

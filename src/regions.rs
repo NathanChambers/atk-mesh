@@ -335,9 +335,6 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
     topology::validate_topology(mesh)?;
     let region = planar_region(mesh, &faces, request)?;
     let uniform_flat = faces.iter().all(|id| mesh.flat_faces.contains(id));
-    if !uniform_flat && faces.iter().any(|id| mesh.flat_faces.contains(id)) {
-        return Err("set a uniform shading mode before rebuilding region topology".into());
-    }
     let mut created_vertices = vec![];
     let mut borders = vec![];
     let mut triangles = vec![];
@@ -443,6 +440,7 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         mesh.faces.remove(id);
         mesh.flat_faces.remove(id);
     }
+    crate::uv::reconcile(mesh);
     topology::validate_topology(mesh)?;
     Ok(
         json!({"source_faces":faces,"faces":resulting_faces,"created_faces":created_faces,"removed_faces":removed_faces,"created_vertices":created_vertices,"boundary_vertices":region.boundary,"edge_flips":flips,"existing_vertices_moved":0}),

@@ -19,12 +19,23 @@ Use `atk-mesh-cli --port EDITOR_PORT` when choosing or switching editors during 
 - Pass the editor port explicitly for command requests. When the user wants a browser view, use the read-only project viewer started with `atk-mesh --project ROOT --port VIEWER_PORT` on a different port.
 - Editors expire after 30 idle minutes by default. Use `editor_lease` with `action:"renew"` before extended work away from the editor. When done with an editor you launched for the task, request `action:"close_when_idle"` unless it needs to remain open. Active batch jobs finish before shutdown.
 
+## Finish or revise a mesh
+
+- Read `help` topic `silhouette-and-finish-pass` for image or description matching, blockout refinement, and silhouette revisions.
+- Treat the current outline as editable unless the user explicitly approved it. List the recognizable shape and detail features, fix the largest visible mismatch first, and rerun the same view after editing. Do not call a blockout finished unless the user asked for a blockout.
+
 ## Use Form Guides
+
+- Before filling a head with cross sections, build and review one eye opening, including the lid thickness and its connection into the brow and cheek. Use `quad_strip` with `sections` to carry shared edge IDs into each new strip. See `help` topic `build-and-revise-an-eyelid-strip` for the command sequence.
 
 - Use `form_guide_set` when a world-space profile, cross-section or part boundary helps shape the asset. Choose the modeling sequence and level of finish from the brief and intended viewing distance.
 - Use `capture` with `form_guides:true` to compare geometry against the guides from the views that define the shape. Guides stay fixed as you edit the mesh.
+- For facial anatomy, establish front and profile silhouettes and fixed landmarks before detailing. Reuse the same `landmark_pairs` in both views of a saved review. Bind the mesh landmarks as the shape develops and check their width and depth before committing to dense features.
+- Use `surface_add` when edge flow needs explicit control. Author each face and reuse existing vertex IDs at joins. Start with the lid, mouth, or other important feature paths when their connections determine the surrounding surface.
 
 ## Discover and use commands
+
+- On a new asset, use visual_brief status and author a few requirements from the brief or reference: the part or join, visible target, basis, and a check that can reveal a mismatch. This is advisory, not a lock, approval or progress score. At visual review, record what the current capture shows with visual_brief review. Reshape the most important mismatch instead of treating a clean export as visual completion.
 
 - For unfamiliar work, send `{"command":"help"}`, then read the relevant topics via `{"command":"help","topic":"workflow"}` or `{"command":"help","topic":"command-api"}`. Follow `next_offset` to read additional pages.
 - Use `query_resources` and `query_reviews` to find saved references, work-in-progress images and inspection setups. Use `query_mesh` to find current object IDs and revision. Use the returned IDs and revision guards for edits that depend on the inspected state.
@@ -38,6 +49,7 @@ Use `atk-mesh-cli --port EDITOR_PORT` when choosing or switching editors during 
 
 - Use captures and measurements to verify the requested changes. Save a PNG with `atk-mesh-cli --port EDITOR_PORT --input CAPTURE_JSON --output PREVIEW.png` and open it when visual evidence matters.
 - Use `review_define` and `review_run` when a part needs repeatable inspection. A preset with named cameras in `views` returns individual images and a labeled contact sheet. Keep useful captures and runs with `resource_add`.
+- For close-up surfaces, pair a material overview with an isolated `reflection_stripes`, `shaded`, or `tessellation` view. Set `mode` and `visibility` on the named review view to repeat that check after an edit.
 - Report the workspace and any requested artifact paths. Include a viewer link when a project viewer is running.
 
 ## Report CLI friction

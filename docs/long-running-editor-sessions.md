@@ -41,3 +41,11 @@ Offer a close-when-idle operation that takes priority over a pin. Once requested
 Standalone CLI and MCP `transaction` calls use the same persisted job path as `batch_submit`. A client can supply `job_id`, poll `batch_status`, and request `reply:1` for the transaction result. CLI `--wait` and MCP `wait:true` request a synchronous reply. The editor defaults to a 30-minute idle timeout and exposes renewal, pinning, and shutdown through `editor_lease`. [Command reference](command-reference.md#editor-lifecycle)
 
 The implementation keeps transport defaults, job storage, and editor shutdown separate. The CLI and MCP adapters submit jobs. The job runner owns execution status and receipts. The server owns the idle lease and retains the existing workspace lock until it exits. [Transaction submission](../src/transaction_jobs.rs) · [Batch jobs](../src/batch_jobs.rs) · [Editor lease](../src/editor_lease.rs) · [CLI integration tests](../tests/cli.rs)
+
+## Sibling tools
+
+ATK-CAD, ATK-Audio, ATK-UI, ATK-Vector, and ATK-Agents expose the same `batch_submit`, `batch_status`, and `editor_lease` commands through their CLI and stdio MCP. Use `batch_submit` for operations that may exceed the client's deadline. Direct commands retain their synchronous reply format.
+
+The sibling CLIs start a detached editor for the selected session. The editor accepts local requests through the session's job directory and runs one job at a time through the tool's native command dispatcher. The dispatcher keeps its existing write locks, batch semantics, and save paths. Job status and receipts use separate files, so clients can poll while a command is running. Report `saved_revision` when the native dispatcher supplies a confirmed persisted revision.
+
+The five independently buildable tool repositories carry identical copies of `src/editor_jobs.rs`. Keep those copies in sync when changing the job protocol, storage, lease, or detached launcher. Mesh continues to expose the contract through its workspace editor.

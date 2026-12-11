@@ -170,12 +170,7 @@ fn instance_guards_and_master_face_deletion_follow_existing_links() {
     document
         .execute(json!({"command":"shade_smooth","object":2,"angle":35}))
         .unwrap();
-    assert!(
-        document
-            .execute(json!({"command":"object_join","target":1,"objects":[2]}))
-            .unwrap_err()
-            .contains("smooth_angle")
-    );
+    document.execute(json!({"command":"object_join","target":1,"objects":[2]})).unwrap();
 }
 
 #[test]

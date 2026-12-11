@@ -2,6 +2,58 @@ use atk_mesh::Document;
 use serde_json::json;
 
 #[test]
+fn quad_strip_sections_extend_an_eyelid_and_a_closed_cuff_without_duplicate_seams() {
+    let mut document = Document::default();
+    let lid = document.execute(json!({
+        "command":"quad_strip","name":"Upper eyelid",
+        "sections":[[[-0.018,0,0.005],[0,0.007,0.012],[0.018,0.001,0.005]],
+                    [[-0.020,0.003,0.004],[0,0.011,0.011],[0.020,0.004,0.004]]]
+    })).unwrap();
+    let lid = &lid["operation"];
+    let seam = &lid["rings"][1];
+    let brow = document.execute(json!({
+        "command":"quad_strip","object":lid["object"],"mode":"append",
+        "sections":[seam,[[-0.023,0.009,0.001],[0,0.018,0.009],[0.023,0.010,0.001]]]
+    })).unwrap();
+    let brow = &brow["operation"];
+    assert_eq!(&brow["rings"][0], seam);
+    assert_eq!(brow["created_vertices"].as_array().unwrap().len(), 3);
+    assert_eq!(brow["created_faces"].as_array().unwrap().len(), 2);
+
+    let before_edit = document.execute(json!({"command":"save"})).unwrap();
+    let corner = lid["rings"][0][2].clone();
+    let move_corner = json!({
+        "command":"move_vertices","object":lid["object"],"validate_faces":true,
+        "offsets":[{"vertex":corner,"delta":[0.0005,0.0005,0]}]
+    });
+    document.execute(json!({"command":"transaction","commit":false,"commands":[move_corner]})).unwrap();
+    assert_eq!(document.execute(json!({"command":"save"})).unwrap(), before_edit);
+    document.execute(move_corner).unwrap();
+    let after_edit = document.execute(json!({"command":"save"})).unwrap();
+    assert_eq!(before_edit["mesh"]["faces"], after_edit["mesh"]["faces"]);
+    assert_ne!(before_edit["mesh"]["vertices"], after_edit["mesh"]["vertices"]);
+
+    let sleeve = document.execute(json!({
+        "command":"quad_strip","name":"Sleeve","closed":true,
+        "sections":[[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],[[0,0,1],[1,0,1],[1,1,1],[0,1,1]]]
+    })).unwrap();
+    let sleeve = &sleeve["operation"];
+    let extension = json!({
+        "command":"quad_strip","object":sleeve["object"],"mode":"append","closed":true,
+        "sections":[sleeve["rings"][1],[[0,0,2],[1,0,2],[1,1,2],[0,1,2]]]
+    });
+    let cuff = document.execute(extension.clone()).unwrap();
+    let cuff = &cuff["operation"];
+    assert_eq!(cuff["rings"][0], sleeve["rings"][1]);
+    assert_eq!(cuff["created_faces"].as_array().unwrap().len(), 4);
+
+    let before = document.execute(json!({"command":"save"})).unwrap();
+    assert!(document.execute(extension).is_err());
+    let after = document.execute(json!({"command":"save"})).unwrap();
+    assert_eq!(before, after);
+}
+
+#[test]
 fn triangle_report_ranks_overlapping_regions_and_measures_selected_faces() {
     let mut document = Document::default();
     for (name, faces) in [("panel", vec![1]), ("housing", vec![1, 2, 3])] {
@@ -200,7 +252,7 @@ fn patch_grid_preserves_a_shared_boundary_and_previews_changes_without_editing()
     assert!(document.execute(invalid).is_err());
     assert_eq!(document.execute(json!({"command":"save"})).unwrap(), original);
 
-    let mut transaction = json!({"command":"transaction","commit":false,"commands":[patch],"guards":{"protected_boundaries":["panel"],"no_new_defects":true},"preview":{"mode":"topology","clean":true,"width":120,"height":100,"yaw":0,"pitch":0}});
+    let mut transaction = json!({"command":"transaction","commit":false,"commands":[patch.clone()],"guards":{"protected_boundaries":["panel"],"no_new_defects":true},"preview":{"mode":"topology","clean":true,"width":120,"height":100,"yaw":0,"pitch":0}});
     let preview = document.execute(transaction.clone()).unwrap();
     assert_eq!(preview["face_layout"]["added_or_rewritten"]["quads"], 4);
     assert_eq!(preview["face_layout"]["removed_or_rewritten"]["ngons"], 1);
@@ -208,6 +260,25 @@ fn patch_grid_preserves_a_shared_boundary_and_previews_changes_without_editing()
     assert_eq!(preview["boundary_changes"][0]["moved_vertices"], json!([]));
     assert!(preview["preview_views"]["after"]["png_base64"].is_string());
     assert_eq!(preview["preview_views"]["before"]["camera"], preview["preview_views"]["after"]["camera"]);
+    assert_eq!(document.execute(json!({"command":"save"})).unwrap(), original);
+
+    let positions: Vec<[f64; 3]> = serde_json::from_value(source["boundary_positions"].clone()).unwrap();
+    let mut center = std::array::from_fn::<_, 3, _>(|axis| {
+        positions.iter().map(|point| point[axis]).sum::<f64>() / positions.len() as f64
+    });
+    center[2] += 0.2;
+    let mut curved = patch;
+    curved["grid_interior"] = json!([center]);
+    assert!(document.execute(curved.clone()).is_err());
+    curved["grid_faces"] = json!("triangles");
+    let mut invalid = curved.clone();
+    invalid["grid_interior"] = json!([]);
+    assert!(document.execute(invalid).is_err());
+    let mut curved_transaction = transaction.clone();
+    curved_transaction["commands"] = json!([curved]);
+    let curved_preview = document.execute(curved_transaction).unwrap();
+    assert_eq!(curved_preview["face_layout"]["added_or_rewritten"]["triangles"], 8);
+    assert_eq!(curved_preview["boundary_changes"][0]["perimeter_unchanged"], true);
     assert_eq!(document.execute(json!({"command":"save"})).unwrap(), original);
 
     transaction["commit"] = json!(true);
@@ -228,6 +299,8 @@ fn patch_grid_preserves_a_shared_boundary_and_previews_changes_without_editing()
 #[test]
 fn explicit_patch_can_change_depth_without_moving_neighbor_faces() {
     let mut document = Document::default();
+    document.execute(json!({"command":"vertex_color_set","vertices":[5,6,7,8],"color":[0.5,1,1]})).unwrap();
+    document.execute(json!({"command":"uv_project","mode":"box"})).unwrap();
     let before = document.execute(json!({"command":"save"})).unwrap();
     let patch = document.execute(json!({"command":"inspect_patch","object":1,"face":2})).unwrap();
     let vertices: Vec<[f64; 3]> = serde_json::from_value(patch["boundary_positions"].clone()).unwrap();
@@ -241,6 +314,15 @@ fn explicit_patch_can_change_depth_without_moving_neighbor_faces() {
     let result = document.execute(request).unwrap();
     assert_eq!(result["operation"]["boundary_vertices_moved"], 0);
     let after = document.execute(json!({"command":"save"})).unwrap();
+    assert_eq!(result["operation"]["needs_uv_remap"], true);
+    assert!(before["mesh"]["uvs"]["2"].is_object());
+    assert!(after["mesh"]["uvs"].get("2").is_none());
+    assert_eq!(after["mesh"]["vertex_colors"], before["mesh"]["vertex_colors"]);
+    for (id, mapping) in before["mesh"]["uvs"].as_object().unwrap() {
+        if id != "2" {
+            assert_eq!(&after["mesh"]["uvs"][id], mapping);
+        }
+    }
     for (id, face) in before["mesh"]["faces"].as_object().unwrap() {
         if id != "2" {
             assert_eq!(&after["mesh"]["faces"][id], face);
@@ -431,6 +513,62 @@ fn transaction_reconstructs_temporarily_empty_object_and_guards_protected_geomet
             .unwrap_err()
             .contains("remove_orphan_vertices")
     );
+}
+
+#[test]
+fn explicit_surface_keeps_warped_quads_and_reuses_the_authored_edge() {
+    let mut document = Document::empty();
+    let initial = document.execute(json!({
+        "command":"surface_add","name":"Lid surface",
+        "points":[[0,0,0],[1,0,0],[1,1,0.1],[0,1,0]],"polygons":[[0,1,2,3]]
+    })).unwrap();
+    let seed = &initial["operation"];
+    assert_eq!(seed["triangle_count"], 2);
+    let points = json!([seed["vertices"][2],seed["vertices"][3],[0,2,0],[1,2,0.1]]);
+    let bad = json!({
+        "command":"surface_add","object":seed["object"],"mode":"append",
+        "points":points,"polygons":[[1,2,3,0]]
+    });
+    let before = document.execute(json!({"command":"save"})).unwrap();
+    assert!(document.execute(bad).unwrap_err().contains("winding"));
+    let after_failure = document.execute(json!({"command":"save"})).unwrap();
+    assert_eq!(after_failure, before);
+
+    let joined = document.execute(json!({
+        "command":"surface_add","object":seed["object"],"mode":"append",
+        "points":points,"polygons":[[0,3,2,1]]
+    })).unwrap();
+    assert_eq!(joined["operation"]["vertices"], json!([3,4,5,6]));
+    let project = document.execute(json!({"command":"save"})).unwrap();
+    assert_eq!(project["mesh"]["faces"]["1"], json!([1,2,3,4]));
+    assert_eq!(project["mesh"]["faces"]["2"], json!([3,6,5,4]));
+    assert_eq!(joined["validation"]["non_manifold_edges"], 0);
+    document.execute(json!({"command":"undo"})).unwrap();
+    assert_eq!(document.execute(json!({"command":"save"})).unwrap(), before);
+}
+
+#[test]
+fn loft_can_follow_warped_contours_with_an_explicit_diagonal() {
+    let contours = json!([[[0,0,0],[1,0,0]],[[0,1,0],[1,1,0.4]]]);
+    let mut document = Document::empty();
+    let request = json!({"command":"loft","name":"Warped contour fixture","closed":false,"contours":contours});
+    let error = document.execute(request.clone()).unwrap_err();
+    assert!(error.contains("planar"), "{error}");
+
+    for (direction, expected) in [
+        ("forward", json!([[1,2,4],[1,4,3]])),
+        ("backward", json!([[1,2,3],[2,4,3]])),
+    ] {
+        let mut document = Document::empty();
+        let mut triangulated = request.clone();
+        triangulated["side_faces"] = json!("triangles");
+        triangulated["side_diagonal"] = json!(direction);
+        let operation = document.execute(triangulated).unwrap();
+        assert_eq!(operation["operation"]["side_diagonal"], direction);
+        let project = document.execute(json!({"command":"save"})).unwrap();
+        assert_eq!(project["mesh"]["faces"]["1"], expected[0]);
+        assert_eq!(project["mesh"]["faces"]["2"], expected[1]);
+    }
 }
 
 #[test]

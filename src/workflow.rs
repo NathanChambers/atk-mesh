@@ -1,4 +1,5 @@
 mod resources;
+pub(crate) mod visual_brief;
 pub(crate) use resources::cache_file;
 pub(crate) use resources::read_workspace_file;
 pub(crate) use resources::resource_tools;
@@ -12,6 +13,8 @@ use std::path::Path;
 pub(crate) struct Workflow {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub review_presets: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "visual_brief::Brief::is_empty")]
+    pub visual_brief: visual_brief::Brief,
     #[serde(default)]
     resources: BTreeMap<String, Value>,
     #[serde(flatten)]

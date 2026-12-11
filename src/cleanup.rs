@@ -34,11 +34,6 @@ pub(super) fn join(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
             return Err("make linked objects and their instances unique before joining".into());
         }
 
-        if object.smooth_angle != destination.smooth_angle {
-            return Err(
-                "joined objects must have matching smooth_angle; use shade_smooth first".into(),
-            );
-        }
     }
 
     mesh.object_id_high_watermark = mesh

@@ -69,7 +69,7 @@ A native workspace can store a bone hierarchy, per-vertex skin weights, and name
 {"command":"animation_set","name":"Close","clip":{"duration":1},"shared_curve":{"keys":[[0,0],[0.7,1.1],[1,1]],"channels":{"left":{"rotation":[0,0,20]},"right":{"rotation":[0,0,-20]},"slider":{"translation":[0.2,0,0]}}}}
 ```
 - `query_rig` lists bones, weighted vertex count and clips. Add `response:"full"` to read all authored data. Changes are undoable and saved with the workspace.
-- `query_animation` pages through clip summaries with duration in seconds, looping, and track count. Add `clip:"Idle"` to list tracks, key counts and first/last key times. Add `bone:"Chest"` to page through that track's exact keys. Use `limit` (1–256), `offset`, and the returned `next_offset`. Pass the returned `revision` on successive pages or edits to reject stale reads and writes.
+- `query_animation` pages through clip summaries with duration in seconds, looping, and track count. Add `clip:"Idle"` to list tracks, key counts and first/last key times. Add `bone:"Chest"` to page through that track's exact keys. Use `limit` (1â€“256), `offset`, and the returned `next_offset`. Pass the returned `revision` on successive pages or edits to reject stale reads and writes.
 - Use `animation_update` with the clip `name` and `duration` or `looping` to edit metadata. Duration changes preserve key times and must contain all existing keys. Use `animation_track_set` with `name`, `bone`, and `keys` to add or replace a single track. Use `animation_track_remove` with `name` and `bone` to remove a track. Each clip needs at least one track.
 - Set track interpolation using `animation_track_set` with `interpolation:"step"`, `"linear"`, or `"cubic"`. Omit `keys` to change only the interpolation. Linear is the default. Cubic applies ease-in and ease-out to each segment, including quaternion rotation, with no authored tangent handles.
 - Use `animation_sample` with `clip` and `time` for world-space posed bounds and bone transforms. Pass `bones` to filter by name. Use `kind:"vertices"` and optional `vertices` IDs to read skinned coordinates. Both queries support paging and return a revision. Rotations are XYZW quaternions.
@@ -100,7 +100,7 @@ When workspace persistence fails, the CLI prints the command reply and exits wit
 
 Send `{"command":"help"}` for a short task index or `{"command":"help","all":true}` for the complete topic list. Open one topic at a time with `{"command":"help","topic":"workflow"}`. Use `workspace-resources` for references and saved captures and `command-api` for the core command reference.
 
-The server embeds this reference, the modeling workflow, and the project guide. Topic responses contain `text`, `total` line count, `offset`, and `next_offset`. Pages default to 32 lines. Set `limit` to 1–256 and request the next page using the returned `next_offset` until it is null. Help is read-only and appears in the command recording. Invalid topic names or pagination values return a structured error.
+The server embeds this reference, the modeling workflow, and the project guide. Topic responses contain `text`, `total` line count, `offset`, and `next_offset`. Pages default to 32 lines. Set `limit` to 1â€“256 and request the next page using the returned `next_offset` until it is null. Help is read-only and appears in the command recording. Invalid topic names or pagination values return a structured error.
 
 For a short inspect/edit/capture/save walkthrough, read `{"command":"help","topic":"minimal-example"}`.
 
@@ -149,7 +149,7 @@ For `fit_depth`, also supply `project` as a saved JSON path and `vertices` as ve
 
 ## Batch commands
 
-Pass a JSON array of 1–1024 command objects through stdin, `--command JSON`, or a UTF-8 file. The CLI detects arrays automatically. Use `--batch` to require array input. Update both the CLI and server to use single-request batching.
+Pass a JSON array of 1â€“1024 command objects through stdin, `--command JSON`, or a UTF-8 file. The CLI detects arrays automatically. Use `--batch` to require array input. Update both the CLI and server to use single-request batching.
 
 ```powershell
 '[{"command":"query_resources"},{"command":"query_mesh","kind":"objects"}]' | atk-mesh-cli --port 7879 --batch
@@ -168,7 +168,7 @@ For batches that may outlast a tool call, use `batch_submit` and `batch_status` 
 {"command":"batch_status","id":"hardware-pass-1","reply":2}
 ```
 
-Choose an ID of 1–80 lowercase letters, digits or hyphens. Reuse the same ID and identical commands if the acknowledgement was lost. The editor runs one job at a time and returns busy responses for ordinary requests while it runs. Status reports completed command attempts, the current one-based command index, and the last confirmed saved revision. Fetch a reply by its one-based index to retrieve results or artifact paths. A failed job stops at the first unsuccessful command and keeps prior successful edits.
+Choose an ID of 1â€“80 lowercase letters, digits or hyphens. Reuse the same ID and identical commands if the acknowledgement was lost. The editor runs one job at a time and returns busy responses for ordinary requests while it runs. Status reports completed command attempts, the current one-based command index, and the last confirmed saved revision. Fetch a reply by its one-based index to retrieve results or artifact paths. A failed job stops at the first unsuccessful command and keeps prior successful edits.
 
 Jobs and replies are saved under `batch-jobs/` inside the workspace. A client disconnect leaves the job running. If the editor exits during a job, status reports it as interrupted after restart. Inspect the saved revision and last receipt before submitting the remaining work under a new ID. The command in progress at interruption may already have reached the saved project.
 
@@ -218,6 +218,8 @@ Use a form guide to trace a desired contour and a section measurement to inspect
 
 ### Form guides
 
+Start a blockout with the silhouettes, sections, and feature boundaries that determine the first faces. Add a marking where the path also communicates flow, a surface turn, or a mounting location. See the `workflow` and `semantic-form-guide-markings` help topics.
+
 Use `form_guide_set` to save a named world-space polyline. A guide may sit on, inside, or outside the mesh and stays fixed when vertices move or are replaced. Pass `closed:true` to join the last point to the first. `query_form_guides` reads the guide points and `form_guide_remove` deletes a guide. Setting a guide with an existing name replaces it. These edits are undoable.
 
 ```json
@@ -225,7 +227,7 @@ Use `form_guide_set` to save a named world-space polyline. A guide may sit on, i
 {"command":"capture","yaw":35,"pitch":0,"form_guides":["lower pec"]}
 ```
 
-To trace in a camera view, replace `points` with `trace:{camera:{...},samples:[[pixel_x,pixel_y,depth],...]}`. Depth is measured along the camera ray. Positive depth goes into the view. For an orthographic camera, the ray starts on the camera's center plane, so points toward the viewer have negative depth. Use `form_guides:true` to include every guide in a PNG capture, or use **Settings → Form guides** to show or hide the overlay while orbiting in the project viewer.
+To trace in a camera view, replace `points` with `trace:{camera:{...},samples:[[pixel_x,pixel_y,depth],...]}`. Depth is measured along the camera ray. Positive depth goes into the view. For an orthographic camera, the ray starts on the camera's center plane, so points toward the viewer have negative depth. Use `form_guides:true` to include every guide in a PNG capture, or use **Settings â†’ Form guides** to show or hide the overlay while orbiting in the project viewer.
 
 Set `interpolation:"spline"` to draw a smooth curve through the control points. Existing guides can switch modes with just the name and interpolation, and `interpolation:"polyline"` restores straight segments. Closed splines wrap smoothly across the seam. Use `query_form_guides` with `samples:true` to return the same sampled 3D curve used for captures, alongside the editable control points.
 
@@ -239,7 +241,9 @@ Use `landmark_set` to save a fixed world coordinate or bind a name to the centro
 
 Both `inspect_section` and `shape_section` accept `landmark:"chest target"` in place of `origin`.
 
-Use `inspect_section` to measure a plane cut through an object. Set the origin at the body landmark you want to check, use the plane normal along the torso or limb axis, and supply a width direction. The tool projects that direction onto the plane and uses `normal × width_axis` as positive depth. Choose the sign of the normal so that positive depth points toward the front of the body.
+For an anatomy review, pass `landmark_pairs:[{"target":"nose tip target","actual":"nose tip mesh"}]` to `capture` or a saved review. The target names a fixed landmark. The actual landmark binds to mesh vertices. You can define the review before binding the mesh landmark. The PNG displays the target as a teal cross and the bound position as an orange marker. The report includes the actual-minus-target world offset and the pixel offset for each camera. The actual marker and offsets are absent when the binding is missing or hidden. Use both front and profile views to check dimensions that one view cannot show.
+
+Use `inspect_section` to measure a plane cut through an object. Set the origin at the body landmark you want to check, use the plane normal along the torso or limb axis, and supply a width direction. The tool projects that direction onto the plane and uses `normal Ã— width_axis` as positive depth. Choose the sign of the normal so that positive depth points toward the front of the body.
 
 ```json
 {"command":"inspect_section","object":1,"origin":[0,1.4,0],"normal":[0,-1,0],"width_axis":[1,0,0],"svg":true}
@@ -296,14 +300,43 @@ For a flat region with one simple boundary and an undesirable triangle layout, p
 
 Use `inspect_patch` with an `object` and a `region`, `face`, or `faces` to get the ordered perimeter IDs and positions. Read the full response when the perimeter is long. A patch must be one connected disk. Its boundary may already be shared with surrounding faces.
 
+To inspect an area before choosing edit faces, use
+`{"command":"inspect_patch","view_id":1,"rect":[245,130,790,495]}` after a current `capture`.
+The rectangle is half-open in the source image's pixels and inherits that view's camera and object visibility.
+It returns a clean shaded crop: amber marks selected visible shared edges of at least 20 degrees; dashed blue shows where separate objects meet in the image, not proof of 3D contact. At most four numbered badges refer to `objects[].label`; vertex IDs stay out of the image. The report ranks objects and faces by visible pixels and lists other faces that share vertices with the listed faces. Face lists are capped at 128 per object. A box can cross objects, holes or disconnected parts; it is context, not an automatic valid replacement selection. Recapture after the mesh revision changes. This mode does not change the selection or mesh.
+
 Use `replace_patch` with the same selection and exact `boundary` returned by inspection. Pick either of these fills:
 
-- Supply `grid_corners:[id0,id1,id2,id3]` in boundary winding order. The four sides must have equal opposing edge counts. The tool interpolates the interior and rejects nonplanar or nonconvex cells. Split the region into simpler patches when needed.
+- Supply `grid_corners:[id0,id1,id2,id3]` in boundary winding order. Opposing sides must have equal edge counts. The tool interpolates the interior from the perimeter. Supply `grid_interior` to place every interior point explicitly in world space, in row-major order starting near the first corner. Columns follow the first side from corner 0 to corner 1, and rows advance toward the opposite side. For a grid with `columns Ã— rows` cells, supply `(columns - 1) Ã— (rows - 1)` points. Use `grid_faces:"triangles"` when the target surface warps the cells. Each cell splits along the diagonal from its lower row and column index to its higher row and column index, and counts as two faces against the 4,096-face limit. The default `grid_faces:"quads"` requires planar convex cells. Use explicit polygons when the region needs a different layout or diagonal.
 - Supply `polygons` and optional `interior:[[x,y,z],...]`. Polygon corner indices are zero-based into the ordered boundary followed by the new interior points. Every point must be used, and the polygons must reproduce the same directed perimeter. Use planar convex faces, with triangles available where a patch changes depth.
 
-Both fills preserve boundary positions and IDs, and replace only the selected faces and their interior vertices. Named regions that contain the entire patch are updated. Partial overlaps with other named regions, UV or texture assignments, mixed shading, and edits that would discard or leave gaps in vertex paint are rejected. Use a transaction with `guards.no_new_defects` to check surface intersections before committing.
+Both fills preserve boundary positions and IDs, and replace only the selected faces and their interior vertices. Named regions that contain the entire patch are updated. Replacement faces start unmapped. When removed faces had UVs or texture assignments, the reply sets `needs_uv_remap:true`. Use `created_faces` to identify the replacement for subsequent mapping and texture assignment. Partially overlapping regions retain their surviving faces. New patch faces use smooth shading unless all source faces were flat. Surviving vertices keep their paint and new vertices start unpainted. Use a transaction with `guards.no_new_defects` to check surface intersections before committing.
 
 In a transaction, `guards.protected_boundaries:["panel"]` locks a named perimeter and positions while allowing changes inside it. Use `watch_boundaries:["panel"]` to report changes without blocking. The reply counts added, removed, or rewritten triangles, quads and n-gons. Optional `preview` accepts capture settings and returns fixed-camera before/after PNGs. Preview with `commit:false`, inspect the artifacts, and pass the same revision on commit.
+
+## Layered character geometry
+
+For a finished character, choose a front, profile and three-quarter view, plus the intended close-up framing. Identify body landmarks and depth from references that show both width and projection. Start from an authorized anatomical base if available and inspect it against those views. When constructing from scratch, establish a continuous torso and work out one shoulder-to-arm or pelvis-to-thigh junction at close range before repeating the approach. Use simple volumes to establish proportion. Shape the transition with shared loops and section points that describe the deltoid, armpit and upper arm, or the pelvis, groin and thigh. Separate head and hands for close-up review while assessing their proportions in the full figure.
+
+Use `loft` for section-driven limbs and `surface_add` or `quad_strip` where features need directed edge flow. Match corresponding section points consistently from one loop to the next. Place more sections around changes in curvature, and keep section positions deliberate. Use guide captures to check landmark placement before adding wrinkles, trims and other small forms. Smooth shading and subdivision can refine the surface after the proportions and transitions read correctly in shaded and silhouette views.
+
+Review the body in isolation, then with underwear, then with the uniform and equipment. Keep those layers independently selectable. Give waistbands, collars and hems a shaped opening and a visible edge. Place cloth folds at compression, tension and attachment areas. Fit straps over the actual underlying surface, including their entry and exit at attachment points. Inspect how the lengths, thicknesses and highlights read in untextured three-quarter views. Check the fit of adjoining layers with scoped `inspect_defects` and `measure_clearance` requests. Evaluate visible crossings in section and remember that unsigned clearance alone cannot establish which surface is outside.
+
+For a revision, describe the part, visible symptom, target form, and what must stay fixed. Choose the edit from the cause:
+
+- The shape reads incorrectly but the edge paths support it. Reshape the existing points or use a bounded `sculpt_stroke`. This also gives mapped meshes a position-only repair path.
+- The silhouette is stepped or the junction has a pinched triangle fan. Select the full faulty transition at stable surrounding loops. Rebuild a connected disk with `inspect_patch` and `replace_patch` while keeping its perimeter. Use a curved grid for regular bands or explicit polygons for junctions whose edge flow branches. If the perimeter itself causes the defect, move the repair boundary out to sound geometry.
+- A detachable garment or equipment item has the wrong construction. Rebuild the part within its own object or generator region and check it against its neighbors before keeping the replacement.
+
+Save the same camera and visibility for before and after. Use shaded views to judge form, topology and tessellation to find pinches or long diagonals, and an equipped view to check fit after the isolated edit. Run guarded previews for a local rebuild and commit the accepted preview at its inspected revision. Revise mapped geometry as needed and update the UVs on the replacement faces after accepting the shape.
+
+Example first-pass brief
+
+> Build a realistic soldier mesh with an independently reviewable body, boxer briefs, uniform and equipment. Show the body and briefs in neutral shaded front, side and three-quarter views. Match the references at the shoulders, pelvis, knees and wrists. The deltoid should wrap into the upper arm, and the armpit and groin should flow into continuous surfaces. Give the briefs a fitted waistband and separate clean leg openings with no visible body penetration. Review those junctions close up before fitting the uniform and kit. Use an equipped three-quarter view to show contact and clearance at the straps, collar, belt and boots. Deliver the finished geometry at the specified viewing distance.
+
+Example rework brief
+
+> Rebuild the left shoulder transition from the side chest and shoulder blade to the upper-arm loop. In the front and three-quarter views, remove the shelf across the top of the shoulder and carry the deltoid around the arm into the armpit. Preserve the neck, chest outside the repair, upper-arm position and right side. Show matching shaded and topology close-ups before and after, then check clearance under the sleeve. If the current edge paths create the shelf, rebuild the affected patch with its join on stable surrounding loops.
 
 ## Minimal example
 
@@ -350,7 +383,7 @@ Start a workspace editor with `--debug` in either a debug or release build to re
 
 Replies are compact by default, including `inspect`, load, undo and redo: they omit full mesh, adjacency and edge lists. Revision, counts, validation and history remain available. Collections larger than eight entries return `{count, sample, truncated:true, path}` instead of every ID or topology mapping. A shared node budget and nesting limit further bound complex results; large strings return byte counts. `path` is a JSON pointer into the original result and can be passed to `query_record`. Small collections remain unchanged. Add `"response":"full"` to request the original complete result, including inline artifact payloads. This deliberately replaces the earlier default of full `inspect` results and unbounded edit selections.
 
-Prefer targeted reads: `query_mesh` returns exact, paged records for `kind:"vertices"`, `"faces"`, `"selection"` or `"objects"`. Optional `ids:[...]` filters records; `object` scopes vertex/face/selection queries. Pages default to 32 entries, `limit` accepts 1–256, and `offset` plus `next_offset` supports traversal. Mesh records use numeric ID order. Object records contain names, origins, vertex counts and smoothing settings rather than full membership lists. Use `revision` to reject pages from a changed document. Existing region/profile/loop/shading queries remain available; use a small region or `response:"full"` when all of its local context is required.
+Prefer targeted reads: `query_mesh` returns exact, paged records for `kind:"vertices"`, `"faces"`, `"selection"` or `"objects"`. Optional `ids:[...]` filters records; `object` scopes vertex/face/selection queries. Pages default to 32 entries, `limit` accepts 1â€“256, and `offset` plus `next_offset` supports traversal. Mesh records use numeric ID order. Object records contain names, origins, vertex counts and smoothing settings rather than full membership lists. Use `revision` to reject pages from a changed document. Existing region/profile/loop/shading queries remain available; use a small region or `response:"full"` when all of its local context is required.
 
 `query_record` reads immutable recorded data. Start the editor with `--debug` to retrieve pages from ordinary command replies, or request `response:"full"` on the original command. To page a recorded result, provide `session`, `event`, `path`, and optional `offset`/`limit`. Array pages preserve order; object pages use serialized key order. It returns the page, source revision and current revision without re-executing the operation. Nested page values are still bounded and carry deeper retrieval paths; `response:"full"` returns exact page values. This allows detailed topology mappings to remain on the PC until the agent actually needs them. For example:
 
@@ -397,6 +430,21 @@ For a review run, use its trace to retain the complete set of outputs, or supply
 
 See `saved-reference-reviews` for repeatable captures and measurements.
 
+## Silhouette and finish pass
+
+Treat an existing blockout as a draft unless the user explicitly approved that shape. Keep user-set dimensions, approved features, and functional interfaces; do not lock geometry merely because it already exists.
+
+1. Before building, name the features that make the asset recognizable: its outline and openings, a few constructed details, and the intended viewing distance. If the brief is underspecified, state a reasonable assumption and proceed. Mark views or depths inferred from a single image.
+2. Check the outline in neutral shading from the defining views. For a registered image use `compare_reference` with `layout:"overlay"`. After calibrating the saved camera on trusted anchors, use `project_reference` with independent landmark names, `order:"largest_error"`, and a small limit. Treat unbound points and invisible or uncertain geometry as unverified, not a match. With a written brief, check fixed front and side views, dimensions and named features instead.
+3. Fix the largest meaningful shape mismatch before polishing. Change the silhouette by moving the relevant vertex groups or regenerating the named region if needed; keep IDs and protected neighboring geometry where practical. Use a fresh revision/alignment from `project_reference` with `move_in_reference`. If new directions supersede the draft, revise the draft rather than defending it. A boundary-preserving patch edit is only for boundaries that should stay fixed.
+4. Reuse the saved camera and add the missing modeled details at the intended size. Run the same checks after a silhouette edit and verify requested details in a close view and the intended-use view. A completed command, plausible outline in one view, or dense mesh is not a finished asset. Report unresolved mismatches or missing features as draft work.
+
+```json
+{"command":"project_reference","reference":"resource-1","names":["handle_tip","opening_corner","base_edge"],"order":"largest_error","limit":3}
+```
+
+This ranks the landmarks provided, not every pixel or shape feature. The overlay remains the check for silhouette areas between points. Framing, occlusion and depth uncertainty are not solved by lowering the pixel error.
+
 ### Reference alignment
 
 The alignment tools work with any registered PNG reference. Targets are manually identified points in the **original image's pixel coordinates**, including when displaying a crop. They are modeling aids, not automatic image understanding or proof of likeness.
@@ -407,7 +455,7 @@ The alignment tools work with any registered PNG reference. Targets are manually
 | `reference_landmarks` (read) | Omit `landmarks` to page saved bindings; `kind:"landmarks"` or `"contours"`, `offset`, `limit` 1..64 (default 8). Full replies or `query_record` retrieve truncated binding arrays. |
 | `reference_view` | Save camera/crop/resolution options on `reference`. Uses the capture camera conventions. |
 | `fit_reference` | `reference`, optional `names:[calibration_landmarks]`, optional camera overrides. Orthographic: fits uniform scale/framing with at least two separated anchors. Perspective: local least-squares fit of eye position, yaw, pitch and vertical FOV with at least six bound anchors. Optional `fit_parameters` selects from `position_x`, `position_y`, `position_z`, `yaw`, `pitch`, `fov`; `bounds:{parameter:[min,max]}` constrains plausible values. Mesh geometry stays unchanged; roll and lens shift remain fixed. Use trusted anchors and inspect independent regions. |
-| `project_reference` | Read saved view: projected points, target-to-mesh deltas, RMS/max errors in original-image pixels. Optional `names`, `offset`, `limit` 1..64 (default 16). Returns mesh `revision` and `alignment_version`; send both on subsequent pages to reject stale data. Group anchors use vertex centroids and are not visibility-tested. |
+| `project_reference` | Read saved view: projected points, target-to-mesh deltas, RMS/max errors in original-image pixels. Optional `names`, `offset`, `limit` 1..64 (default 16), and `order:"largest_error"` to rank measured errors before pagination and put unbound points last; the default order is registration order. Returns mesh `revision` and `alignment_version`; send both on subsequent pages to reject stale data. Group anchors use vertex centroids and are not visibility-tested. |
 | `compare_reference` | Add `layout:"overlay"` for the cropped source with cyan mesh silhouette/projected contours, magenta reference contours/markers, and yellow residual lines. Default remains side-by-side. Camera/crop overrides are temporary; measurements for editing should come from `project_reference` using the saved view. |
 | `move_in_reference` | `reference`, required `revision` and `alignment_version` from `project_reference`. `landmark:"name"` moves its bound vertices rigidly to the target; optional `delta_pixels` requests a partial/custom move. Alternatively supply `delta_pixels` with current selection or explicit `vertices`. An optional `object` guards ownership. Deltas use source-image pixels. |
 | `move_in_view` | Current selection or explicit `vertices`, `delta_pixels:[dx,dy]`, `view_id` or explicit `camera:{yaw,pitch,zoom,center,width,height}`. Deltas use actual capture pixels. Capture after selecting: view IDs become stale after any document edit. |
@@ -443,7 +491,7 @@ Default replies are compact. Capture/export/save payloads are written to files a
 
 For inline payloads, send `response:"full"`: captures return `result.png_base64` and `result.svg`; FBX export returns `result.fbx_base64`; OBJ export returns `result.obj`; save returns the native project in `result`. Full replies skip artifact-file projection, and the CLI can also consume their inline payloads with `--output`. Default compact replies avoid transferring these large strings.
 
-Large region/operation arrays and objects can become `{count,sample,truncated:true,path}` summaries. For exact current records, use `query_mesh` with `kind:"vertices"`, `"faces"`, `"objects"` or `"selection"`, optional `object`/`ids`, `offset` and `limit` (default 32, range 1–256). Continue with `next_offset` until null; pass the first page's `revision` on subsequent pages to reject changes during traversal. For an exact local region in one reply, add `response:"full"` to `inspect_region`.
+Large region/operation arrays and objects can become `{count,sample,truncated:true,path}` summaries. For exact current records, use `query_mesh` with `kind:"vertices"`, `"faces"`, `"objects"` or `"selection"`, optional `object`/`ids`, `offset` and `limit` (default 32, range 1â€“256). Continue with `next_offset` until null; pass the first page's `revision` on subsequent pages to reject changes during traversal. For an exact local region in one reply, add `response:"full"` to `inspect_region`.
 
 To recover an exact array or object from a previous compact reply, send `query_record` with that reply's `trace.session`, `trace.event`, and the returned `path` verbatim. Its `offset`/`limit` page immutable recorded data without rerunning the command. Add `response:"full"` to preserve nested page values; otherwise those values may themselves be summarized. Paths are relative to the original result, not the response envelope. For example (replace IDs and the pointer with the actual returned values):
 
@@ -474,7 +522,7 @@ To recover an exact array or object from a previous compact reply, send `query_r
 | `object_make_unique` | `object` | Detach a copy, preserving its placement, pivot, geometry IDs and collections |
 | `query_instance` | Instance `object`, `kind:"vertices"` or `"faces"`, optional `ids`, `offset`, `limit` | Paginated master-ID to instance-ID mapping; `ids` filters by instance IDs |
 | `object_duplicate` | Source `object`, unique destination `name`, optional translation `value:[x,y,z]`. Independent copy preserving face winding, smoothing and flat-face overrides; translates the source pivot with the geometry. Returns new object and vertex/face remaps. Copies do not share later edits. |
-| `capture` | `yaw`, `pitch` in degrees; `zoom` at reference resolution; optional `width`, `height`, `mode`, `clean`, `depth_range`, `response:"full"` | Default: `artifacts.png` and `artifacts.svg`, view ID, revision and render metadata; full: `png_base64` and SVG wrapper. Defaults to 800×600 |
+| `capture` | `yaw`, `pitch` in degrees; `zoom` at reference resolution; optional `width`, `height`, `mode`, `clean`, `depth_range`, `response:"full"` | Default: `artifacts.png` and `artifacts.svg`, view ID, revision and render metadata; full: `png_base64` and SVG wrapper. Defaults to 800Ã—600 |
 | `select` | `vertices: [1,2]` | Replace vertex selection |
 | `select_box` | `min: [x,y,z]`, `max: [x,y,z]`, optional `mode` | Inclusive spatial selection. Use `replace` (default), `add`, `subtract`, or `intersect` to combine the box matches with the current selection. |
 | `select_image` | `view_id`, `rect: [left,top,right,bottom]`, optional `through` | Select vertices using capture pixel coordinates; defaults to visible only |
@@ -491,10 +539,10 @@ To recover an exact array or object from a previous compact reply, send `query_r
 | `inset` | `face`, `distance` | Offset a convex planar face's edges inward by a distance, creating a border ring |
 | `bevel_vertex` | `vertex`, optional `fraction` (default 0.1) | Truncate a closed convex vertex fan with a plane, replacing the point with a cap |
 | `bridge_faces` | `faces: [a,b]`, optional `offset` | Remove two end caps and join their equal-size boundary loops with quads |
-| `undo`, `redo` | — | Restore document snapshot |
-| `cube` | — | Reset mesh, undoable |
+| `undo`, `redo` | â€” | Restore document snapshot |
+| `cube` | â€” | Reset mesh, undoable |
 | `save` | optional `response:"full"` | Default: `artifacts.project` path and size; full: versioned native project |
-| `load` | `project: {version:6,mesh:...}` | Validate and replace document, undoable; versions 1–5 also load |
+| `load` | `project: {version:6,mesh:...}` | Validate and replace document, undoable; versions 1â€“5 also load |
 | `import_glb` | `path` inside the active model workspace | Append static GLB 2.0 triangle geometry as editable objects, undoable; preserves existing geometry and IDs |
 | `import_fbx` | `path` inside the active model workspace | Append static binary or ASCII FBX polygon geometry as editable objects, undoable; preserves existing geometry and IDs |
 | `import_obj` | `path` inside the active model workspace | Append Wavefront OBJ polygon geometry as editable objects, undoable; preserves existing geometry and IDs |
@@ -526,13 +574,21 @@ Open this topic with `{"command":"help","topic":"sculpt"}` or `topic:"local-scul
 
 Use `inspect_region` with an object, face IDs, or vertex IDs to find the working patch. `topology.disconnected_components` counts groups connected by edges within that scope. Neighbor faces shown for context count only if included in the selected faces. A count greater than one can reveal separate pieces within a single object.
 
-Use `move_vertices` for explicit corrections. Supply 1–16,384 distinct vertices owned by one object. Every delta is in world units. The command applies the offsets in one edit and reports the number of moved vertices and maximum displacement.
+Use `move_vertices` for explicit corrections. Supply 1â€“16,384 distinct vertices owned by one object. Every delta is in world units. The command applies the offsets in one edit and reports the number of moved vertices and maximum displacement.
+
+For a view-based edit with falloff, use `shape_region` with `delta_pixels:[dx,dy]` and an explicit `camera`, alongside the existing `vertices`, `radius` in workspace units, and `pinned` vertex IDs. The camera converts the pixel delta into a world-space offset at the seed centroid, or at an explicit world-space `anchor`. The offset fades along connected mesh edges.
+
+```json
+{"command":"shape_region","object":1,"vertices":[120,121],"pinned":[110,111],"radius":0.05,"camera":{"yaw":90,"pitch":0,"width":800,"height":600,"zoom":1500},"delta_pixels":[-4,1]}
+```
+
+View-based shaping checks changed faces by default and rejects the edit if any of them can no longer be triangulated. The error lists up to eight affected face IDs with reasons. Use `validate_faces:true` for the same check on `move_vertices` or world-space `shape_region`. This checks each changed face's outline. Use a defect scan to check intersections between faces.
 
 ```json
 {"command":"move_vertices","object":1,"offsets":[{"vertex":5,"delta":[0,0,0.02]},{"vertex":6,"delta":[0,0,0.01]}]}
 ```
 
-Use `sculpt_stroke` on a triangulated object. Each of the 1–128 samples identifies a face and three barycentric weights in the face's recorded vertex order. To anchor at the first corner use `[1,0,0]`. For the face center use equal weights. Use `mode:"raise"` to move along the local normal or `mode:"lower"` to move against it.
+Use `sculpt_stroke` on a triangulated object. Each of the 1â€“128 samples identifies a face and three barycentric weights in the face's recorded vertex order. To anchor at the first corner use `[1,0,0]`. For the face center use equal weights. Use `mode:"raise"` to move along the local normal or `mode:"lower"` to move against it.
 
 ```json
 {"command":"sculpt_stroke","object":1,"mode":"raise","radius":0.4,"strength":0.04,"max_displacement":0.025,"samples":[{"face":12,"barycentric":[0.3,0.3,0.4]}]}
@@ -622,27 +678,27 @@ For localized work, query `{"command":"inspect_region","faces":[40]}` and captur
 
 Capture metadata includes `thin_features` for the declared camera and output resolution. Set `thin_feature_pixels` to a positive threshold (default 2). The report counts short authored edges and narrow faces with all vertices in frame, including occluded geometry. Face width is the span perpendicular to the longest projected perimeter edge. Use an inspect request with a thin_features constraint to compare the counts with requested limits.
 
-Choose capture detail with `width` and `height`, for example `{"command":"capture","width":400,"height":300}` for a quick check or `{"command":"capture","width":1600,"height":1200}` for a detailed view. Each dimension must be an integer from 64 to 4096, with at most 4,194,304 pixels total. Omitted dimensions independently default to 800 and 600. All render modes support the same sizes. Zoom is measured in pixels/unit at the 800×600 reference resolution, then multiplied by `min(width/800, height/600)`, preserving framing at the same aspect ratio. Other aspect ratios expand the field of view along the longer axis. `camera.pixels_per_unit` reports the effective projection scale. `select_image.rect` always uses actual output-image pixel coordinates. Dimensions, command input and render results are retained in the workspace replay log.
+Choose capture detail with `width` and `height`, for example `{"command":"capture","width":400,"height":300}` for a quick check or `{"command":"capture","width":1600,"height":1200}` for a detailed view. Each dimension must be an integer from 64 to 4096, with at most 4,194,304 pixels total. Omitted dimensions independently default to 800 and 600. All render modes support the same sizes. Zoom is measured in pixels/unit at the 800Ã—600 reference resolution, then multiplied by `min(width/800, height/600)`, preserving framing at the same aspect ratio. Other aspect ratios expand the field of view along the longer axis. `camera.pixels_per_unit` reports the effective projection scale. `select_image.rect` always uses actual output-image pixel coordinates. Dimensions, command input and render results are retained in the workspace replay log.
 
 ## Curved surfaces and detailed props
 
 | Command | Parameters and behavior |
 | --- | --- |
 | `sweep` | `name` or destination `object`, simple closed `profile:[[u,v],...]`, `path:[[x,y,z],...]`, optional `up` (default X), `scales:[[u,v],...]` per path point. Sweeps capped sections with transported frames and triangulated sides. Alternatively use `path:{"helix":{"radius":[a,b],"height":h,"turns":n,"steps":s,"center":[x,y,z],"start":degrees}}`, with optional `axis` X/Y/Z (default Y); helix sections use radial frames. Profile limit 64 points, path limit 4097 points, vertex budget 150,000; at least 12 steps per helical turn. Repeated/reversing paths, parallel up vectors, invalid scales and degenerate topology reject atomically. Returns ring ID ranges. Tight bends and overlapping sections require visual validation; global self-intersections are not detected. |
-| `revolve` | `name` (or destination `object`), `profile`, `segments` (8–512), optional `axis` (X/Y/Z, default Y), `center`, `origin`, `start` (degrees), `sweep` (greater than 0, at most 360), `closed_profile`. Creates shared rings, welded poles and a welded full-sweep seam. Partial sweeps have triangulated end caps. Returns ring ID ranges and face bands. |
+| `revolve` | `name` (or destination `object`), `profile`, `segments` (8â€“512), optional `axis` (X/Y/Z, default Y), `center`, `origin`, `start` (degrees), `sweep` (greater than 0, at most 360), `closed_profile`. Creates shared rings, welded poles and a welded full-sweep seam. Partial sweeps have triangulated end caps. Returns ring ID ranges and face bands. |
 | `inspect_loop`, `select_loop` | `edge:[a,b]` traces a closed regular quad edge loop. At a junction, provide an ordered `path:[a,b,c,...]` along existing edges. Paths close by default. Use `closed:false` for an open chain. Both commands return ordered vertices, edges, and positions. `select_loop` replaces the active vertex selection and is undoable. |
 | `triangulate` | `object`: triangulate convex planar polygons, preserving each source face ID for its first triangle. |
-| `bisect_plane` | `object`, `normal`, `offset` or `offsets:[...]` (up to 32): split convex planar faces at `dot(unit(normal),position)=offset`, retaining both sides. Intersection vertices are shared; the last cut is selected. Returns cut vertices and face mappings. Optional `snap_tolerance` (0–0.001 world units, default zero) projects near-plane vertices and reports their IDs. Exact cuts do not move existing vertices. |
+| `bisect_plane` | `object`, `normal`, `offset` or `offsets:[...]` (up to 32): split convex planar faces at `dot(unit(normal),position)=offset`, retaining both sides. Intersection vertices are shared; the last cut is selected. Returns cut vertices and face mappings. Optional `snap_tolerance` (0â€“0.001 world units, default zero) projects near-plane vertices and reports their IDs. Exact cuts do not move existing vertices. |
 | `radial_offset` | `axis`, optional `center`, `distance`: change selected vertices' distance from an axis, preserving axial positions; crossing the axis is rejected. |
 | `radial_profile` | `axis`, optional `center`, `profile:[[axial_position,radial_offset],...]`: linearly interpolated radial displacement on the current selection. Samples must increase in axial position relative to `center`; outside their span geometry is unchanged. Add support loops first for narrow features. |
-| `extrude_polygon` | `name` (or destination `object`), `points:[[u,v],...]`, positive `depth`, optional `axis`, `center`, `origin`, `bevel`, `bevel_segments` (1–16, default 3), `holes`. Require `0 <= bevel < depth/2` (strict upper bound; default 0). `center` offsets the outline's starting plane. Extrusion extends from that plane by positive `depth` along `axis`. Caps are triangulated, and concave outlines are supported. Nonempty `holes` require a closed profile with bevel 0. |
-| `shade_smooth` | `object`, `angle` (0–180 degrees, default 60): crease-controlled, angle-weighted corner normals in CPU captures, WebGL and native FBX. Zero restores flat normals. Geometry and IDs are unchanged; the setting is saved on the object. |
+| `extrude_polygon` | `name` (or destination `object`), `points:[[u,v],...]`, positive `depth`, optional `axis`, `center`, `origin`, `bevel`, `bevel_segments` (1â€“16, default 3), `holes`. Require `0 <= bevel < depth/2` (strict upper bound; default 0). `center` offsets the outline's starting plane. Extrusion extends from that plane by positive `depth` along `axis`. Caps are triangulated, and concave outlines are supported. Nonempty `holes` require a closed profile with bevel 0. |
+| `shade_smooth` | `object`, `angle` (0â€“180 degrees, default 60): crease-controlled, angle-weighted corner normals in CPU captures, WebGL and native FBX. Zero restores flat normals. Geometry and IDs are unchanged; the setting is saved on the object. |
 | `inspect_shading` | `face`, `faces`, or `object`; optional `coplanar:true` grows one seed face across connected, consistently oriented coplanar neighbors. Reports per-face planarity, shading-normal deviation and triangle quality, with offending face/vertex IDs. Read-only; defaults to the worst 16 issues, `limit:0..256`, `normal_threshold` in degrees (default 1), `quality_threshold:0..1` (default 0.1). |
 | `shade_region` | Same region selection; `mode:"flat"` overrides selected face corners with geometric normals, `mode:"smooth"` removes that override and resumes object shading. Other faces retain their existing shading. Positions, topology and origins are unchanged. |
 | `retriangulate_region` | Same region selection; requires one consistently wound planar patch with one simple boundary. Triangulates polygons and flips internal diagonals when the minimum quality of the two affected triangles improves. Preserves every existing vertex and the boundary. Up to 64 improvement passes; not a globally optimal remesher. |
 | `inset_region` | Same region selection plus positive `distance`: adds a coplanar support ring inside a triangulated or concave cap. Preserves all existing positions and the outer boundary. Currently requires one simple boundary and no interior vertices. Collapsing, crossing or invalid offsets reject atomically; reduce the distance for tight corners. |
 
-Use `"profile":{"ellipse":{"radii":[0.13,0.088],"sides":12}}` for a centered sweep cross-section sampled in local U/V coordinates. Radii must be positive and sides must be 3–64.
+Use `"profile":{"ellipse":{"radii":[0.13,0.088],"sides":12}}` for a centered sweep cross-section sampled in local U/V coordinates. Radii must be positive and sides must be 3â€“64.
 
 Sweep paths can also be generated from compact descriptors:
 
@@ -650,7 +706,7 @@ Sweep paths can also be generated from compact descriptors:
 | --- | --- |
 | `"line":{"start":[0,0,0],"end":[0,3,0],"segments":24}` | Straight line with evenly spaced rings. |
 | `"bezier":{"start":[0,0,0],"controls":[[0,1,0],[0.2,2,0]],"end":[0.6,3,0],"segments":24}` | Uniform parameter steps. Use one control point for a quadratic or two for a cubic. |
-| `"spline":{"points":[[0,0,0],[0.3,1,0],[-0.3,2,0],[0,3,0]],"segments_per_span":8}` | Uniform Catmull–Rom spline through every waypoint, with the same sample count per span. |
+| `"spline":{"points":[[0,0,0],[0.3,1,0],[-0.3,2,0],[0,3,0]],"segments_per_span":8}` | Uniform Catmullâ€“Rom spline through every waypoint, with the same sample count per span. |
 
 Generated paths include both endpoints and support up to 4096 segments in total.
 Use `scale_keys:[[t,u,v],...]` in place of `scales` with any sweep path. Keys use strictly increasing normalized ring indices from 0 to 1 and positive scale factors. Scales interpolate linearly between keys and hold the nearest key outside that interval. For example, `[[0,1.55,1.55],[0.15,1,1],[1,0.45,0.45]]` creates a flared base and a tapered tip.
@@ -673,7 +729,7 @@ For openings, supply each inner contour in `holes`. Each hole must be strictly i
 
 Query the editable shape with atk-vector `{"command":"contours","id":"sensor-enclosure","tolerance":0.05}`. For a solid outline, use one closed, non-hole contour from `result.contours`. Keep the vertices in their returned order and omit a duplicate closing point. If the source has holes, pass their rings separately in `holes` and leave bevel at zero.
 
-For the 64 × 42 mm enclosure example, the Vector bounds run from `[8,8]` to `[72,50]` with center `[40,29]`. One artboard unit is one millimeter. To extrude along Mesh's +Y axis, convert Vector `[x,y]` to Mesh profile `[(29-y)*0.001,(x-40)*0.001]`. This centers the profile, reverses the artboard's downwards Y, and converts to meters. For `axis:"Y"`, the profile pair is ordered as world `[Z,X]`.
+For the 64 Ã— 42 mm enclosure example, the Vector bounds run from `[8,8]` to `[72,50]` with center `[40,29]`. One artboard unit is one millimeter. To extrude along Mesh's +Y axis, convert Vector `[x,y]` to Mesh profile `[(29-y)*0.001,(x-40)*0.001]`. This centers the profile, reverses the artboard's downwards Y, and converts to meters. For `axis:"Y"`, the profile pair is ordered as world `[Z,X]`.
 
 Build the Mesh request from the saved Vector command reply:
 
@@ -701,7 +757,7 @@ command = {
 print(json.dumps(command))
 ```
 
-Send the generated JSON to the Mesh editor. Pass the returned object ID to `inspect_region` as `object` and check `result.bounds`. The expected bounds in meters are `[-0.032,0,-0.021]` to `[0.032,0.014,0.021]`, so the base has a 64 × 42 mm footprint and a 14 mm extrusion height. Resolve units and axis order before exporting if those dimensions differ.
+Send the generated JSON to the Mesh editor. Pass the returned object ID to `inspect_region` as `object` and check `result.bounds`. The expected bounds in meters are `[-0.032,0,-0.021]` to `[0.032,0.014,0.021]`, so the base has a 64 Ã— 42 mm footprint and a 14 mm extrusion height. Resolve units and axis order before exporting if those dimensions differ.
 
 A small rectangular panel example uses a bevel of 0.02, below half its 0.065 depth (0.0325):
 
@@ -719,7 +775,7 @@ For an embossed cap, diagnose first, repair triangle quality if needed, preserve
 {"command":"shade_region","object":6,"face":54060,"coplanar":true,"mode":"flat"}
 ```
 
-Obtain seed IDs from the current mesh or a capture. Normal deviation is expected on curved surfaces, so it is a diagnostic rather than a mesh-validity failure. Triangle quality is `4√3 × area / sum(edge_length²)`, from 0 (degenerate) to 1 (equilateral); fan triangles are measured for polygons. Narrow outlines can legitimately retain low-quality triangles. A support ring is an alternative that confines interpolated bevel shading to a narrow perimeter strip without a flat override. These repairs do not perform general remeshing or global self-intersection checks.
+Obtain seed IDs from the current mesh or a capture. Normal deviation is expected on curved surfaces, so it is a diagnostic rather than a mesh-validity failure. Triangle quality is `4âˆš3 Ã— area / sum(edge_lengthÂ²)`, from 0 (degenerate) to 1 (equilateral); fan triangles are measured for polygons. Narrow outlines can legitimately retain low-quality triangles. A support ring is an alternative that confines interpolated bevel shading to a narrow perimeter strip without a flat override. These repairs do not perform general remeshing or global self-intersection checks.
 
 Revolve profiles contain `[radius,height]` points and/or sampled arcs, for example:
 
@@ -738,10 +794,10 @@ Build the sources first. Use their returned object IDs on the next command. A de
 
 | Command | Inputs and behavior |
 | --- | --- |
-| `solid_boolean` | `base`, `tools:[...]` (1–64 distinct object IDs), and `operation` of `union`, `difference`, or `intersection`. Combines closed, outward-wound solids in tool order and reports the volume in cubic mesh units. An empty result rejects the edit. Each triangle inherits its source face material and interpolated complete UVs, including cut walls from the tool. Paint geometry with vertex colors or skin weights after the boolean. |
-| `subdivision_surface` | `source`, optional `levels` (1–6, default 1), and optional `creases:[[a,b],...]` using source edge IDs. Evaluates Catmull–Clark quads up to one million output faces. Boundaries and explicit creases follow the crease rule, and three sharp edges pin a corner. Carries complete face UVs across seams with linear interpolation, material assignments, vertex colors and up to four normalized bone influences. |
+| `solid_boolean` | `base`, `tools:[...]` (1â€“64 distinct object IDs), and `operation` of `union`, `difference`, or `intersection`. Combines closed, outward-wound solids in tool order and reports the volume in cubic mesh units. An empty result rejects the edit. Each triangle inherits its source face material and interpolated complete UVs, including cut walls from the tool. Paint geometry with vertex colors or skin weights after the boolean. |
+| `subdivision_surface` | `source`, optional `levels` (1â€“6, default 1), and optional `creases:[[a,b],...]` using source edge IDs. Evaluates Catmullâ€“Clark quads up to one million output faces. Boundaries and explicit creases follow the crease rule, and three sharp edges pin a corner. Carries complete face UVs across seams with linear interpolation, material assignments, vertex colors and up to four normalized bone influences. |
 | `regenerate_component` | `object`, `region`, optional `overrides` containing generator arguments. Re-evaluates the saved recipe from current source geometry. The region name and component ID survive. New topology gets fresh IDs. Same-generator primitive replacements transfer UVs, materials, flat faces, paint and weights when ordered face connectivity matches. The reply reports `finish_transferred` for that case. Generated booleans and subdivision derive their finish from the current sources. |
-| `uv_unwrap` | Select an `object`, `faces`, or named `region`. Optionally pass `seams:[[a,b],...]`, square atlas `resolution` (16–4096, default 1024), and `padding` in pixels (default 2). Creates charts and packs them into 0–1, respecting material boundaries. Returns chart count and texels per mesh unit. Geometry and face IDs survive. UV changes affect existing texture placement. |
+| `uv_unwrap` | Select an `object`, `faces`, or named `region`. Optionally pass `seams:[[a,b],...]`, square atlas `resolution` (16â€“4096, default 1024), and `padding` in pixels (default 2). Creates charts and packs them into 0â€“1, respecting material boundaries. Returns chart count and texels per mesh unit. Geometry and face IDs survive. UV changes affect existing texture placement. |
 | `uv_pack` | Same scope, resolution and padding. Repacks existing complete UV islands. If a folded polygon requires a seam across its interior, split the polygon first. |
 
 For example, with housing 1 and a cutter 2, run:
@@ -800,7 +856,7 @@ Earlier exports omitted scene/header metadata and empty-container terminators an
 
 ## Joining objects and deleting faces
 
-`object_join` transfers source objects into an existing `target`, preserving all vertex/face IDs, world positions, UVs, vertex colors, texture bindings and per-face flat shading. The target keeps its ID, name, origin and primary collection; collection memberships are combined, and source object records/primary assignments are removed. All resulting vertices are selected. Objects must have matching `smooth_angle` (set explicitly with `shade_smooth` if necessary), and all involved instance links must first be detached with `object_make_unique`, including instances of involved masters. `objects` lists sources only; duplicates are deduplicated. Use `target`, not the single-object `object` scope.
+`object_join` transfers source objects into an existing `target`, preserving all vertex/face IDs, world positions, UVs, vertex colors, texture bindings and per-face flat shading. The target keeps its ID, name, origin and primary collection; collection memberships are combined, and source object records/primary assignments are removed. All resulting vertices are selected. The joined object uses the target smoothing angle. All involved instance links must first be detached with `object_make_unique`, including instances of involved masters. `objects` lists sources only; duplicates are deduplicated. Use `target`, not the single-object `object` scope.
 
 ```json
 {"command":"object_join","target":2,"objects":[3,4]}
@@ -837,7 +893,7 @@ Each connected shell reports boundary and non-manifold edge counts. Fold candida
 
 U follows the section profile and V follows the sweep or loft path. On a revolution U follows the radius-height profile and V follows the rotation. Closed profiles have distinct UV corners at their seam. Planar end caps share the cap rectangle in two separate islands when both ends are capped. Component recipes retain the target regions for later inspection. During regeneration an explicit UV layout takes precedence over transferred UVs.
 
-For new projects, a polygon or stroke mask supplied while creating a texture layer or defining a named mask starts with zero background coverage. An explicit `fill` overrides the default. Projects loaded from versions 1–8 retain the historical full-background default. Layer add and set replies include `coverage`, the mean resolved mask value over the texture, before layer opacity and visibility.
+For new projects, a polygon or stroke mask supplied while creating a texture layer or defining a named mask starts with zero background coverage. An explicit `fill` overrides the default. Projects loaded from versions 1â€“8 retain the historical full-background default. Layer add and set replies include `coverage`, the mean resolved mask value over the texture, before layer opacity and visibility.
 
 Generating geometry into an existing `object` now **requires** `mode:"append"` or `mode:"replace_region"`. This applies to `object_add_box`, `object_profile`, `extrude_polygon`, `revolve`, `sweep`, `loft` and `quad_strip`. Update older recipes by adding the intended mode. An object ID communicates ownership only. Creating a new named object can omit the mode.
 
@@ -858,9 +914,52 @@ Each generator returns `operation.component_id`, `region`, `mode`, `bounds`, `ge
 
 Replacing a named, detached component removes its faces and newly unused vertices, constructs the replacement, and validates within one undoable edit. Failure restores the original and allocation state. Regions sharing vertices with surrounding surfaces cannot be replaced this way: use connected surface repair instead. Source mesh IDs within the replaced component are retired; geometry outside it stays unchanged. Bound-overlap warnings identify object candidates only, explicitly report surface intersections as unchecked, and never claim that bounding-box contact proves a defect. Run `inspect_defects` for the precise surface checks below.
 
-Authored component records are named face regions, not a promise of one connected solid. They survive ownership joins and track surviving faces plus locally derived topology where correspondence is known. Bridging between different regions can need an explicit region definition for the new connector. Topological connected components are reported independently by inspection. Component/region/construction metadata and intersection allowances use native **project version 6**; versions 1–5 still load. Projects without these features retain their previous version. Keep the current tool when editing version 6 projects.
+Authored component records are named face regions, not a promise of one connected solid. They survive ownership joins and track surviving faces plus locally derived topology where correspondence is known. Bridging between different regions can need an explicit region definition for the new connector. Topological connected components are reported independently by inspection. Component/region/construction metadata and intersection allowances use native **project version 6**; versions 1â€“5 still load. Projects without these features retain their previous version. Keep the current tool when editing version 6 projects.
 
 ## Connected surface construction
+
+Use `surface_add` to author triangles and quads from scratch or extend an existing open surface. Each `points` entry is a new world-space XYZ position or an existing vertex ID belonging to the destination object. Polygon corners are zero-based indices into that array. Use `name` to start an object, or supply `object` and `mode:"append"` to reuse its boundary vertices. The reply returns the vertex IDs in point order, new face IDs, and the added triangle count. Every point must be used. Faces must be convex in projection, and valid warped quads are preserved. Shared edges must have opposite winding and at most two faces.
+
+```json
+{"command":"surface_add","name":"Lid surface","points":[[0,0,0],[1,0,0],[1,1,0.1],[0,1,0]],"polygons":[[0,1,2,3]]}
+{"command":"surface_add","object":1,"mode":"append","points":[3,4,[0,2,0],[1,2,0.1]],"polygons":[[0,3,2,1]]}
+```
+
+Request `response:"full"` when you need the complete point-to-vertex mapping for a seam. Compact replies may return a sample of long arrays.
+
+### Build and revise an eyelid strip
+
+Establish the canthi (inner and outer corners), aperture, and eye depth in front and profile. Author the rim and surrounding lid fold around that aperture before building the brow or cheek. The small upper-lid sample below uses +X across the lid, +Y up, and +Z toward the viewer. It demonstrates a strip join, with proportions to adapt to your own head.
+
+```json
+{"command":"quad_strip","name":"Upper eyelid","sections":[[[-0.018,0,0.005],[0,0.007,0.012],[0.018,0.001,0.005]],[[-0.020,0.003,0.004],[0,0.011,0.011],[0.020,0.004,0.004]]],"response":"full"}
+```
+
+On an empty project the resulting object is 1 and its outer row is `[4,5,6]`. In a populated project, use `operation.object` and the last entry of `operation.rings`. Use that row as the first section of the next strip so both strips share the same edge IDs. `sections` accepts XYZ points and existing vertex IDs in either row, pairing corners by index. Quads can be warped if convex in projection. Use `closed:true` for a full ring. Compared with `contours` and `loops`, `sections` supports new and existing vertices in the same operation.
+
+```json
+{"command":"quad_strip","object":1,"mode":"append","sections":[[4,5,6],[[-0.023,0.009,0.001],[0,0.018,0.009],[0.023,0.010,0.001]]],"response":"full"}
+{"command":"transaction","job_id":"preview-lid-corner","commit":false,"preview":{"yaw":0,"pitch":10,"width":480,"height":340,"zoom":8000,"center":[0,0.009,0]},"commands":[{"command":"move_vertices","object":1,"validate_faces":true,"offsets":[{"vertex":3,"delta":[0.0005,0.0005,0]},{"vertex":6,"delta":[0.0004,0.0003,0]},{"vertex":9,"delta":[0.0002,0.0001,0]}]}]}
+```
+
+Run the preview, compare clay and topology at fixed cameras, then commit the same edit against the preview's base revision. Existing face IDs and adjacency survive the move. Apply the same pattern to a cuff by ordering both closed sections around the wrist and reusing the sleeve opening IDs. For a change to connectivity inside a fixed perimeter, use `inspect_patch` and `replace_patch` instead. For eye corners where loops diverge or terminate, author the transition explicitly with `surface_add`.
+
+### Review the join
+
+To build the strip directly from two Form Guides, give the guides matching directions and align their starting landmarks. `segments` counts edge spans per row. A single count gives both rows equal density. A pair allows a density change. Each zero-based index in `reductions` starts three consecutive spans on the denser row that join one span on the coarser row. The groups must be disjoint and must finish before or at the end of the row. For example, this strip redirects four spans between the socket and cheek using two pairs of three- and five-edge junctions.
+
+```json
+{"command":"quad_strip","name":"Orbital transition","guides":["socket","cheek"],"segments":[16,12],"reductions":[2,10],"response":"full"}
+```
+
+To extend the strip, pass `operation.rings[1]` as the first entry in `guides`, followed by the next guide name, and append to the same object. Optional `snap_object` projects new vertices onto the nearest surface of a blockout and preserves the shared row. For patch replacement on curved surfaces, set `curved_quads:true` to allow quads that are convex in projection while keeping the perimeter fixed.
+
+Use one saved camera for clay and topology so you can compare shading and edges at the same angle. Set `visibility.solo_objects` to the participating objects and `defects.objects` to the same scope. Use front and profile views for eyelid depth and a three-quarter view for its transition into the brow and cheek. When the defect scan is incomplete, narrow the scope with `inspect_defects` and explicit face IDs. A clean scan does not assess the shape or edge flow.
+
+```json
+{"command":"review_define","name":"Lid join","view":{"yaw":0,"pitch":10,"width":480,"height":340,"zoom":8000,"center":[0,0.009,0]},"visibility":{"solo_objects":[1]},"wireframe":true,"defects":{"objects":[1]}}
+{"command":"review_run","name":"Lid join"}
+```
 
 | Command | Input and behavior |
 | --- | --- |
@@ -868,14 +967,16 @@ Authored component records are named face regions, not a promise of one connecte
 | `bridge_loops` | `object`, `loops:[[vertex IDs],[vertex IDs]]`, optional `offset`. Both closed boundaries must be disjoint and equally sized. Winding is oriented against existing faces; valid planar convex quads are chosen by shortest correspondence unless offset is supplied. `reverse:true` explicitly reverses the second oriented loop; invalid winding then fails validation. |
 | `create_face` | `object`, ordered `vertices:[...]`. Fills one existing planar, simple closed boundary, including concave boundaries. Winding follows adjacent faces. No invented UVs or texture binding. |
 | `dissolve_region` | `object`, `faces:[...]` or `region`. Combines a connected, consistently wound planar patch with one boundary and no holes into an n-gon, retaining the lowest face ID and boundary vertices. |
-| `dissolve_edges` | `object`, `edges:[[a,b],...]`. Dissolves the requested internal two-face edges sequentially. Nonplanar patches, texture/shading differences, UV seams and non-affine UV interpolation reject atomically. Newly unused interior vertices are removed. |
+| `dissolve_edges` | `object`, `edges:[[a,b],...]`. Dissolves the requested internal two-face edges sequentially. The patch must be planar. The retained face supplies the shading. Incompatible texture or UV assignments clear the merged face mapping and set `needs_uv_remap`. Newly unused interior vertices are removed. |
 | `extrude_polygon` | Existing fields plus `closed_profile` (default true), `cap_start`/`cap_end` (default true for closed profiles). Disable caps to make an open shell. `closed_profile:false` extrudes a polyline to a quad ribbon, needs at least two points, forbids caps and requires bevel 0. |
 | `loft` | `contours:[[[x,y,z],...],...]` or `loops:[[existing vertex IDs],...]`; compatible counts, 2..256 sections, `closed:true` by default. Produces quads between matching indices. Optional `cap_start`/`cap_end` default false. Caps need planar closed contours. |
 | `quad_strip` | Same paired inputs as loft, exactly two contours, `closed:false` by default. Useful for an inner wheel-opening contour and its outer arch contour. Existing-ID loops reuse vertices rather than overlapping a new shell. |
 | `sweep` | Existing profile/path inputs plus `side_faces:"triangles"` (default) or `"quads"`, and `cap_start`/`cap_end` (default true). Quad output rejects warped or nonconvex sides; choose triangles or additional sections deliberately. |
 | `bevel_edges` | `object`, `edges:[[a,b],...]`, positive `width`, `segments:1..32`. Use `corner_mode:"isolated"` for vertex-disjoint convex manifold edges with three incident faces at each endpoint. Use `corner_mode:"rim"` for the complete perimeter of one convex planar cap with perpendicular side edges. The shared corner rings keep the rim watertight. A single segment makes a chamfer. |
 
-With two explicit `contours`, `loft` accepts `"interpolation":{"type":"linear","segments":8}` to generate nine sections including the endpoints. Set `type` to `smoothstep` to concentrate sections near the endpoints. Both modes interpolate corresponding XYZ coordinates and produce the same overall shape with different ring spacing. Segments must be 1–255 and the output is limited to 150,000 vertices.
+With two explicit `contours`, `loft` accepts `"interpolation":{"type":"linear","segments":8}` to generate nine sections including the endpoints. Set `type` to `smoothstep` to concentrate sections near the endpoints. Both modes interpolate corresponding XYZ coordinates and produce the same overall shape with different ring spacing. Segments must be 1â€“255 and the output is limited to 150,000 vertices.
+
+For warped side spans, use `"side_faces":"triangles"` on `loft`. Corresponding points still connect by contour index. `"side_diagonal":"forward"` connects index `i` on the earlier contour to index `i+1` on the next contour. `"backward"` connects index `i+1` on the earlier contour to index `i` on the next contour. Forward is the default for triangle sides. Review the result in topology mode and use `inspect_defects` to check for surface intersections.
 
 Loft/strip correspondence is the caller's contour order; it never guesses an offset or reverses individual contours. Quads must be planar, convex and nondegenerate. Existing-loop winding must match adjacent surfaces. Bevel strips and other new faces have no automatic UV unwrap or texture assignment; review affected UVs after topology edits. These commands do not perform solid unions or global intersection repair.
 
@@ -1013,7 +1114,7 @@ Filtered comparisons omit bound landmarks with any hidden vertices and omit enti
 
 ## Capture cameras
 
-Orthographic capture remains the default (`yaw`, `pitch`, `zoom`, `center`). For perspective, set `projection:"perspective"`, `position:[x,y,z]`, and `yaw`/`pitch` or `target:[x,y,z]`. `fov` is the vertical field of view in degrees (default 60, range 5–150); `near` defaults to 0.05 world units. Optional `lens_shift:[x,y]` shifts the image center by fractions of its width/height. Both cameras accept `width`/`height`. Perspective rendering clips triangles and edges at the near plane and interpolates depth/normals correctly; geometry is unchanged.
+Orthographic capture remains the default (`yaw`, `pitch`, `zoom`, `center`). For perspective, set `projection:"perspective"`, `position:[x,y,z]`, and `yaw`/`pitch` or `target:[x,y,z]`. `fov` is the vertical field of view in degrees (default 60, range 5â€“150); `near` defaults to 0.05 world units. Optional `lens_shift:[x,y]` shifts the image center by fractions of its width/height. Both cameras accept `width`/`height`. Perspective rendering clips triangles and edges at the near plane and interpolates depth/normals correctly; geometry is unchanged.
 
 Saved reference views retain these options. An explicit yaw/pitch override clears a saved target unless a new target is supplied. Behind-camera landmarks are reported as unprojectable. `move_in_view` and `move_in_reference` convert pixel offsets at the selected centroid's depth (optional world-space `anchor` for `move_in_view`), preserving depth and translating the group rigidly. Points at different depths can therefore move different pixel distances.
 
@@ -1032,12 +1133,13 @@ The browser's mode menu and CLI `capture` provide complementary inspection views
 | `shaded` (default) | Shape, ledges, proportion and reference comparison | Neutral-gray material and fixed white lights; light-gray capture background |
 | `topology` | Connectivity and identifying vertices/faces | Gray shading with visible polygon edges; vertex and face IDs by default |
 | `tessellation` | Inspect renderer triangulation | Gray shading with visible triangle edges, including internal diagonals; counts and nonplanar face sample |
+| `reflection_stripes` | Inspect the continuity of curved surfaces | Bands from a virtual striped environment reflected by the geometry's shading normals |
 | `face_ids` | Distinguishing and querying individual faces | Vivid unique flat colors, no lighting; exact `face_id_colors` map in capture metadata |
 | `object_ids` | Identifying separate mesh objects | One vivid flat color per object; exact `object_id_colors` hex-color-to-object-ID map in capture metadata |
-| `normals` | Surface directions and discontinuities | Interpolated world-space shading normals, RGB = round(255 × (N + 1) / 2), no lighting or gamma |
+| `normals` | Surface directions and discontinuities | Interpolated world-space shading normals, RGB = round(255 Ã— (N + 1) / 2), no lighting or gamma |
 | `depth` | Relative depth and overlap | Linear camera-space z, far=32 and near=255; background=0 |
 | `silhouette` | Outer shape and openings | Black geometry on white background |
-| `uv_checker` | UV scale, continuity and distortion | Unlit 8×8 repeating checker; incomplete face mappings are magenta |
+| `uv_checker` | UV scale, continuity and distortion | Unlit 8Ã—8 repeating checker; incomplete face mappings are magenta |
 | `textured` | Direct image mapping and painted tint | Unlit nearest-sampled repeating texture multiplied by interpolated vertex RGB; unassigned texture is gray and missing UVs are magenta |
 | `vertex_colors` | Vertex painting and interpolation | Unlit normalized RGB, interpolated across polygon fan triangles; unpainted vertices are white |
 | `orientation` | Face orientation. Capture metadata includes depth-visible back-facing and total surface pixel counts, and their ratio (null for an empty frame). | Front-facing gray, back-facing red; double-sided rasterization |
@@ -1062,28 +1164,28 @@ This toolset exposes explicit values. An agent chooses coordinates, colors, seam
 
 | Command | Fields and behavior |
 | --- | --- |
-| `uv_set` | `values:[{vertex,uv:[u,v],face?},...]` (1–4096 entries), optional `object`, `faces`. Without a per-entry `face`, writes that vertex's corners on every incident face in scope; with `face`, writes only that corner. Each face/vertex pair may appear once per command. |
+| `uv_set` | `values:[{vertex,uv:[u,v],face?},...]` (1â€“4096 entries), optional `object`, `faces`. Without a per-entry `face`, writes that vertex's corners on every incident face in scope; with `face`, writes only that corner. Each face/vertex pair may appear once per command. |
 | `uv_clear` | Optional `object`, `faces`, `vertices`; removes mapped values in scope. Without `vertices`, clears all mapped corners in scope. |
 | `uv_transform` | Same scope as clear; optional `offset:[u,v]`, `scale:[u,v]`, `center:[u,v]`, `rotation` in degrees. Scales about center, rotates counterclockwise, then offsets existing assignments. Missing values remain unmapped; negative/zero scales are permitted for experiments. |
-| `uv_project` | Optional convenience mapping: `mode:"planar"`, `"box"`, or `"cylindrical"`; on a project-wide projection, `masters_only:true` skips direct writes to linked copies so they inherit their masters’ UVs; optional `object`, `faces`, `filter`, `bounds:[[min_x,min_y,min_z],[max_x,max_y,max_z]]`, `region:[u_min,v_min,u_max,v_max]` (default unit square). Fits bounds to the whole object when supplied, otherwise the unfiltered face scope; explicit bounds override fitting. Planar uses `axes:[0,1]`; box chooses XY, ZY or XZ by each face's dominant area normal. Cylindrical uses `axis` (0=X, 1=Y default, 2=Z), `phase` in turns, optional `fit_sections` and nonnegative `section_tolerance` in model units. Writes explicit corners in one undoable edit. |
-| `query_uv` | Optional `object`, `faces`, `revision`, `offset`, `limit` (1–256, default 32). Exact face records in ID order, with each corner's vertex and UV (null if unmapped), completeness and texture name. `kind:"textures"` instead pages texture names/dimensions without pixel payloads. |
-| `inspect_uv` | Optional `object`, `faces`, `offset`, `limit`. Counts incomplete, degenerate, mirrored and outside-0–1 faces; pages the issues. Mirroring, tiling and overlap can be intentional. Does not automatically classify overlap/distortion or repair anything. |
-| `capture_uv` | Optional `object`, `faces`, `texture`, `size` (64–2048, default 512), `bounds:[min_u,min_v,max_u,max_v]` (default `[0,0,1,1]`). PNG/SVG layout with pink mapped edges over the named texture or checker. Missing endpoints leave gaps. Includes revision, inspection summary and a query template for exact corner IDs/values. |
+| `uv_project` | Optional convenience mapping: `mode:"planar"`, `"box"`, or `"cylindrical"`; on a project-wide projection, `masters_only:true` skips direct writes to linked copies so they inherit their mastersâ€™ UVs; optional `object`, `faces`, `filter`, `bounds:[[min_x,min_y,min_z],[max_x,max_y,max_z]]`, `region:[u_min,v_min,u_max,v_max]` (default unit square). Fits bounds to the whole object when supplied, otherwise the unfiltered face scope; explicit bounds override fitting. Planar uses `axes:[0,1]`; box chooses XY, ZY or XZ by each face's dominant area normal. Cylindrical uses `axis` (0=X, 1=Y default, 2=Z), `phase` in turns, optional `fit_sections` and nonnegative `section_tolerance` in model units. Writes explicit corners in one undoable edit. |
+| `query_uv` | Optional `object`, `faces`, `revision`, `offset`, `limit` (1â€“256, default 32). Exact face records in ID order, with each corner's vertex and UV (null if unmapped), completeness and texture name. `kind:"textures"` instead pages texture names/dimensions without pixel payloads. |
+| `inspect_uv` | Optional `object`, `faces`, `offset`, `limit`. Counts incomplete, degenerate, mirrored and outside-0â€“1 faces; pages the issues. Mirroring, tiling and overlap can be intentional. Does not automatically classify overlap/distortion or repair anything. |
+| `capture_uv` | Optional `object`, `faces`, `texture`, `size` (64â€“2048, default 512), `bounds:[min_u,min_v,max_u,max_v]` (default `[0,0,1,1]`). PNG/SVG layout with pink mapped edges over the named texture or checker. Missing endpoints leave gaps. Includes revision, inspection summary and a query template for exact corner IDs/values. |
 | `texture_import` | `name`, `path` to a PNG inside the model workspace. Normalizes to embedded RGBA pixels; redefining a name updates every face using it. |
 | `texture_define` | `name`, `width`, `height`, `rgba_base64`: direct pixel assignment for experiments. RGBA8 bytes, top-to-bottom rows, four bytes per pixel. |
 | `texture_settings` | `texture:"name"`, optional `filter:"linear"|"nearest"`, `double_sided:true|false`. Updates the shared material used by every face assigned to that texture. Creation and import commands accept both settings. Query them with `query_uv {kind:"textures"}`. Its sidedness suggestion records open boundary edges on assigned faces. |
 | `texture_assign` | `texture:"name"`, optional `object`, `faces`. Assigns an existing image to faces; `texture:null` clears bindings. UVs may be assigned before or after the image. |
 | `texture_remove` | `texture:"name"`. Removes an unassigned image; clear face bindings first. |
 | `texture_export` | `texture:"name"`. Read-only PNG output using the normal artifact response and CLI `--output image.png`. Preserves image alpha. |
-| `vertex_color_set` | `values:[{vertex,color:[r,g,b]},...]` or `vertices:[ids]` plus one `color`; optional `object`. Assigns 1–4096 distinct vertices. RGB values are finite normalized 0–1 numbers, interpreted as display RGB. |
+| `vertex_color_set` | `values:[{vertex,color:[r,g,b]},...]` or `vertices:[ids]` plus one `color`; optional `object`. Assigns 1â€“4096 distinct vertices. RGB values are finite normalized 0â€“1 numbers, interpreted as display RGB. |
 | `vertex_color_clear` | Optional `object`, `vertices`. Removes painted values; omitted vertices means every vertex in scope. |
-| `vertex_color_gradient` | `start:[x,y,z]`, `end:[x,y,z]`, `from:[r,g,b]`, `to:[r,g,b]`. Projects vertex positions onto the start/end line and clamps the interpolation to 0–1. Optional `object`, `faces`, `filter`, `vertices`, `blend:"replace"` (default) or `"multiply"`. Without vertices, paints every face corner vertex in scope. |
+| `vertex_color_gradient` | `start:[x,y,z]`, `end:[x,y,z]`, `from:[r,g,b]`, `to:[r,g,b]`. Projects vertex positions onto the start/end line and clamps the interpolation to 0â€“1. Optional `object`, `faces`, `filter`, `vertices`, `blend:"replace"` (default) or `"multiply"`. Without vertices, paints every face corner vertex in scope. |
 | `vertex_color_shade` | Same scope/blend as gradient. `direction:[x,y,z]`, optional `color:[r,g,b]` (white), `ambient` (0.5), `strength` (0.5), `absolute_axes:[0,1,2]` (empty by default). Uses normalized, area-weighted vertex normals from all incident faces; optional axes are made absolute before the dot product. Direction is deliberately not normalized, allowing explicit weights. Factor is `clamp(ambient + strength * clamp(dot,0,1),0,1)`; color is multiplied by factor. This writes paint, rather than adding live lighting. |
-| `query_vertex_colors` | Optional `object`, `ids`, `revision`, `offset`, `limit` (1–256, default 32). Exact vertex IDs and RGB, or null for unpainted vertices. |
+| `query_vertex_colors` | Optional `object`, `ids`, `revision`, `offset`, `limit` (1â€“256, default 32). Exact vertex IDs and RGB, or null for unpainted vertices. |
 
-UVs are stored by stable face ID and vertex ID (`mesh.uvs[face][vertex]`). A single geometric vertex can therefore have distinct UVs on adjacent faces, providing an explicit seam without splitting geometry. Coordinates may tile outside 0–1; they must remain finite within ±1,000,000. Editing UVs never changes vertex positions. UV commands with no face/object scope apply across the model, independently of the geometric vertex selection.
+UVs are stored by stable face ID and vertex ID (`mesh.uvs[face][vertex]`). A single geometric vertex can therefore have distinct UVs on adjacent faces, providing an explicit seam without splitting geometry. Coordinates may tile outside 0â€“1; they must remain finite within Â±1,000,000. Editing UVs never changes vertex positions. UV commands with no face/object scope apply across the model, independently of the geometric vertex selection.
 
-Texture names and face bindings live in `mesh.textures` and `mesh.face_textures`. Images are limited to 1024×1024 each and 4,194,304 pixels total per project; PNG input is limited to 8 MiB and animation is rejected. Normalized RGBA data is embedded in native projects and replay snapshots, so a later edit/deletion of the source PNG does not alter the registered texture. Reimport explicitly to update it. The HTTP request limit is 64 MiB. Layer sources and baked maps together have a 32 MiB decoded image budget. Pixel data increases project/replay size and live-state transfer size; use small textures when experimenting.
+Texture names and face bindings live in `mesh.textures` and `mesh.face_textures`. Images are limited to 1024Ã—1024 each and 4,194,304 pixels total per project; PNG input is limited to 8 MiB and animation is rejected. Normalized RGBA data is embedded in native projects and replay snapshots, so a later edit/deletion of the source PNG does not alter the registered texture. Reimport explicitly to update it. The HTTP request limit is 64 MiB. Layer sources and baked maps together have a 32 MiB decoded image budget. Pixel data increases project/replay size and live-state transfer size; use small textures when experimenting.
 
 UVs repeat with the origin at the bottom left. Base-color inspection samples individual texels. Material previews and GLB exports use the texture filter. New version 9 projects use linear filtering with mipmaps. Existing projects retain nearest filtering until explicitly changed. Materials default to double-sided. Textures without an alpha cutoff use their authored RGB in surface previews. Set `alpha_cutoff:0.5` on `texture_import` or `texture_define` to discard texels below the threshold in `textured` and `material` views. The threshold accepts 0 through 1. Texels at or above it use their RGB as opaque color. Use **Base color** in the viewer for unlit sprites, and use the axis gizmo and projection button below the render toolbar for an axis-aligned orthographic view. Painted values live in `mesh.vertex_colors[vertex]`. Unpainted vertices contribute white when interpolating or tinting a texture. The `vertex_colors` and `textured` modes show unlit display RGB. The `shaded` mode retains neutral lighting. Captures and the browser offer `uv_checker`, `textured` and `vertex_colors`. These three modes require clean captures. Textured mode multiplies sampled RGB by interpolated vertex color.
 
@@ -1134,23 +1236,23 @@ Texture resources can retain editable layer stacks and baked base-color, tangent
 
 | Command | Fields and behavior |
 | --- | --- |
-| `texture_create` | `texture`, `width`, `height` (1–1024), `color:[r,g,b,a]` in 0–1. Creates a solid image; rejects an existing name. |
+| `texture_create` | `texture`, `width`, `height` (1â€“1024), `color:[r,g,b,a]` in 0â€“1. Creates a solid image; rejects an existing name. |
 | `texture_layer_add` | `texture`, `layer:{name,channel?,color?,opacity?,blend?,visible?,mask?}`. Channel defaults to `base_color`; color to white RGBA; opacity to 1; blend to `normal`; visible to true. Optional `source_texture` snapshots another registered image into the layer. Images resample over the whole destination canvas using nearest sampling. The snapshot remains editable with the stack and is independent of later source edits/removal. |
 | `texture_layer_set` | `texture`, `layer:"name"`, `changes:{color?,opacity?,blend?,visible?,mask?}`. Mask changes merge named fields into the existing mask, so adjusting noise preserves strokes/polygons. Supported blends are `normal`, `multiply`, `add` and `screen`. |
-| `texture_layer_paint` | `texture`, `layer`, `strokes:[{points:[[u,v],...],radius,hardness?,opacity?,value?},...]`. Appends continuous polyline strokes to the layer mask. Radius is 0.000001–2 UV units; hardness/opacity/value are 0–1 (defaults 0/1/1). Value 0 erases; value 1 reveals. A single point makes a circular dab. |
+| `texture_layer_paint` | `texture`, `layer`, `strokes:[{points:[[u,v],...],radius,hardness?,opacity?,value?},...]`. Appends continuous polyline strokes to the layer mask. Radius is 0.000001â€“2 UV units; hardness/opacity/value are 0â€“1 (defaults 0/1/1). Value 0 erases; value 1 reveals. A single point makes a circular dab. |
 | `texture_layer_mask_faces` | `texture`, `layer`, optional `object`, `faces`, `filter`; `mode:"faces"` (default) or `"boundary"`. Replaces the mask with filled UV polygons or strokes along edges incident to exactly one face in the requested set. Boundary mode requires UV `radius`, optional `hardness` (default 0.5). Requires complete UVs and snapshots their current positions. Internal mesh edges do not become wear automatically. |
 | `texture_layer_move` | `texture`, `layer`, zero-based destination `index`. Layers composite from index 0 upward, independently per channel. |
 | `texture_layer_remove` | `texture`, `layer`. Removes the layer and recomposites from the stored base. |
-| `query_texture_layers` | `texture`, optional `revision`, `offset`, `limit` (1–256, default 32). Exact layer metadata and masks, image dimensions without pixel payloads, channel names and height-to-normal settings. |
+| `query_texture_layers` | `texture`, optional `revision`, `offset`, `limit` (1â€“256, default 32). Exact layer metadata and masks, image dimensions without pixel payloads, channel names and height-to-normal settings. |
 | `texture_layer_capture` | `texture`, `layer`. Read-only grayscale mask PNG using the usual artifact reply and CLI `--output mask.png`. |
 | `texture_map_set` | `texture`, `channel`, `source_texture`. Snapshots the source image as this channel's base beneath layers. Dimensions must match. Use `texture_import` to register a workspace PNG first; remove an unassigned temporary source afterward if desired. |
-| `texture_normal_from_height` | `texture`, `strength` (0–64, or `null` to disable). Derives a tangent-space normal map after compositing height. This overrides the normal-channel layers while enabled. Central differences use neighboring texels with clamped atlas edges; strength controls the slope per texel. |
+| `texture_normal_from_height` | `texture`, `strength` (0â€“64, or `null` to disable). Derives a tangent-space normal map after compositing height. This overrides the normal-channel layers while enabled. Central differences use neighboring texels with clamped atlas edges; strength controls the slope per texel. |
 | `texture_bake` | `texture`, optional `flatten:false`. Recomputes images, preserving the editable stack by default. `flatten:true` discards the stack after baking, with normal undo available. Every layer edit also bakes automatically. |
 | `texture_export` | `texture`, optional `channel` (default `base_color`). Saves that channel as a standalone RGBA PNG; use CLI `--output atlas-normal.png`, etc. Missing channels export their documented neutral defaults. |
 
 Channels are `base_color`, `normal`, `roughness`, `metallic`, `specular` and `height`. Base color uses display RGB; numeric maps use linear values. Roughness, metallic and height use the red channel; specular uses RGB reflectance (default 0.04). Default roughness is 0.65, metallic/height zero, normal approximately `[0.5,0.5,1]`. Normal maps use tangent space, positive green along increasing V (+Y convention). Normal vectors are normalized during shading. Normal map green is independent of the PNG's top-to-bottom row order. Scalar/normal alpha is ignored by the renderer.
 
-A layer mask accepts `fill` (default 1), `polygons` (UV point arrays, filled using even/odd crossings), `strokes`, and optional `noise:{scale,seed,amount,threshold}`. Polygons reveal the mask; strokes then blend toward their value in order; deterministic three-octave value noise multiplies the result last. Scale is 1–4096 cells per UV unit, seed is a u32, amount is 0–1. Threshold is 0–1 or null for continuous noise. UV origin is bottom-left. Masks are clipped to the 0–1 canvas and do not wrap. Faces sharing UVs share paint, so allocate separate atlas space where independent detail is needed. Mesh/UV edits do not move previously sampled masks; reissue the mask command to resample geometry.
+A layer mask accepts `fill` (default 1), `polygons` (UV point arrays, filled using even/odd crossings), `strokes`, and optional `noise:{scale,seed,amount,threshold}`. Polygons reveal the mask; strokes then blend toward their value in order; deterministic three-octave value noise multiplies the result last. Scale is 1â€“4096 cells per UV unit, seed is a u32, amount is 0â€“1. Threshold is 0â€“1 or null for continuous noise. UV origin is bottom-left. Masks are clipped to the 0â€“1 canvas and do not wrap. Faces sharing UVs share paint, so allocate separate atlas space where independent detail is needed. Mesh/UV edits do not move previously sampled masks; reissue the mask command to resample geometry.
 
 For example, after inspecting face IDs and assigning UVs:
 
@@ -1170,13 +1272,13 @@ For example, after inspecting face IDs and assigning UVs:
 
 Supply actual mapped face IDs. Run an array with CLI `--batch --input FILE`. Inspect mask, atlas and mesh captures; command success is not evidence of a reference match.
 
-`capture` mode `material` and the viewer's **Lit material + detail maps** use matching studio light directions, gamma-2.2 base-color conversion, linear data maps, UV-derived tangents with mirrored handedness, roughness-controlled Blinn–Phong highlights, metallic/specular reflectance and tone mapping. This is an approximate material preview, not a full physically based engine renderer. The prior `textured` mode remains unlit for base-color/vertex-paint inspection. Degenerate UV triangles ignore normal perturbation; missing UVs remain magenta. The preview uses a procedural reflection with a brighter overhead region.
+`capture` mode `material` and the viewer's **Lit material + detail maps** share one physically based, non-raytraced shading model: gamma-2.2 base-color conversion, linear data maps and UV-derived tangents with mirrored handedness feed a metallic-roughness Cookâ€“Torrance BRDF (GGX distribution with alpha = roughnessÂ², height-correlated Smith visibility and Schlick Fresnel) with Fresnel-weighted Lambert diffuse under three fixed studio lights. Ambient light comes from an analytic sky/ground hemisphere and a procedural overhead softbox sampled along the reflection vector, blurred by roughness and weighted by the split-sum environment BRDF approximation. Output applies the highlight compression and desaturation of the Khronos PBR Neutral tone mapper without its shadow toe, so values below the 0.76 knee keep their base color exactly. There is no ray tracing, shadowing or image-based environment map. The prior `textured` mode remains unlit for base-color/vertex-paint inspection. Degenerate UV triangles ignore normal perturbation; missing UVs remain magenta. The preview uses a procedural reflection with a brighter overhead region.
 
-Texture definitions own stacks and baked images; both renderers consume the baked images. Editing a shared texture updates every assigned face, including linked instances. Define a separate texture name for independent materials. Ordinary commands participate in revision guards, atomic rollback, undo/redo, save/load, workspace recording and appearance-evidence invalidation. `texture_import`/`texture_define` replace the resource, including its stack. Models containing stacks or additional maps save as version 4; versions 1–3 remain readable. Older executables cannot open version 4.
+Texture definitions own stacks and baked images; both renderers consume the baked images. Editing a shared texture updates every assigned face, including linked instances. Define a separate texture name for independent materials. Ordinary commands participate in revision guards, atomic rollback, undo/redo, save/load, workspace recording and appearance-evidence invalidation. `texture_import`/`texture_define` replace the resource, including its stack. Models containing stacks or additional maps save as version 4; versions 1â€“3 remain readable. Older executables cannot open version 4.
 
-Limits are 64 layers per texture, 4096 mask shapes and 16384 mask points per layer, 1024×1024 per image, 4,194,304 canvas pixels across textures, and 32 MiB decoded images across baked maps, stored bases and image layer sources. These are prototype limits; embedded maps and recording snapshots can grow workspace size substantially. Layer blends operate in stored normalized channel values, use straight alpha, and quantize to RGBA8 after each layer. Height and roughness details are texture detail and do not change the mesh silhouette.
+Limits are 64 layers per texture, 4096 mask shapes and 16384 mask points per layer, 1024Ã—1024 per image, 4,194,304 canvas pixels across textures, and 32 MiB decoded images across baked maps, stored bases and image layer sources. These are prototype limits; embedded maps and recording snapshots can grow workspace size substantially. Layer blends operate in stored normalized channel values, use straight alpha, and quantize to RGBA8 after each layer. Height and roughness details are texture detail and do not change the mesh silhouette.
 
-In Textured and Textured lit previews, textures without an alpha cutoff use their RGB as opaque color. An explicit alpha cutoff still discards masked texels. Textured lit and CLI material captures use the same procedural overhead reflection and fixed highlight rolloff.
+In Textured and Textured lit previews, textures without an alpha cutoff use their RGB as opaque color. An explicit alpha cutoff still discards masked texels. Textured lit and CLI material captures use the same procedural softbox environment and GGX highlights.
 
 ### Shared masks and material layers
 
@@ -1194,7 +1296,7 @@ Named masks belong to the texture's paint stack. A layer or another named mask c
 | `query_texture_masks` | `texture`, optional `revision`, `offset`, `limit`. Exact paged definitions in name order, including references, filters and transform. Embedded stamp images expose dimensions, not pixel payloads; the complete project retains the source pixels. |
 | `texture_mask_capture` | `texture`, `name`. Read-only grayscale PNG of the resolved definition. Layer-mask captures also resolve shared references and filters. |
 
-`filters` is an ordered list: `{op:"invert"}`, `{op:"levels",low:0,high:1,gamma:1}`, `{op:"blur",radius:0.004}`, `{op:"dilate",radius:0.004}`, `{op:"erode",radius:0.004}`, or `{op:"outline",radius:0.004,side:"inner"|"outer"|"both"}`. Levels remap/clamp low–high, then apply exponent `1/gamma`. Blur is a separable box filter; dilation/erosion use square max/min neighborhoods. Outer outline is expanded mask minus original; inner outline is original minus contracted mask; both is expanded minus contracted. Radius is in units of the shorter canvas dimension, rounded to whole texels, limited to 0–0.0625 (at most 64 texels at 1024px). Outside-canvas samples are zero. Filters clip to 0–1 and do not wrap.
+`filters` is an ordered list: `{op:"invert"}`, `{op:"levels",low:0,high:1,gamma:1}`, `{op:"blur",radius:0.004}`, `{op:"dilate",radius:0.004}`, `{op:"erode",radius:0.004}`, or `{op:"outline",radius:0.004,side:"inner"|"outer"|"both"}`. Levels remap/clamp lowâ€“high, then apply exponent `1/gamma`. Blur is a separable box filter; dilation/erosion use square max/min neighborhoods. Outer outline is expanded mask minus original; inner outline is original minus contracted mask; both is expanded minus contracted. Radius is in units of the shorter canvas dimension, rounded to whole texels, limited to 0â€“0.0625 (at most 64 texels at 1024px). Outside-canvas samples are zero. Filters clip to 0â€“1 and do not wrap.
 
 Evaluation order is local legacy polygons/strokes/noise, then ordered `marks`, intersection with `source` when present, transform, then filters. Paint/stamp commands append ordered marks so an erase stroke after a stamp removes its coverage. Serialized marks have `op:"stroke"` plus stroke fields, or `op:"stamp"` plus stamp fields and an embedded `image`. A referenced mask with the default local fill 1 passes the source through unchanged. For a stripe clipped to intact paint, use local stripe polygons with fill 0 and `source:"intact-paint"`.
 
@@ -1227,7 +1329,7 @@ Surface parameters use mesh coordinates and units. The selected faces require co
 
 - **Band** uses `shape:{kind:"band",center:[x,y,z],axis:[x,y,z],width,feather?}`. Width is the full solid width. Feather extends outward on both sides in mesh units and defaults to zero.
 - **Gradient** uses `shape:{kind:"gradient",start:[x,y,z],end:[x,y,z]}`. Coverage ramps linearly from zero to one along the line and clamps beyond the endpoints.
-- **Decal** uses `shape:{kind:"decal",center:[x,y,z],right:[x,y,z],up:[x,y,z],size:[width,height],depth}`. The first call also needs `source_texture`, which snapshots the source image's red channel times alpha as coverage. Color comes from the referencing layer. The projector affects faces pointing toward `right × up` within half the depth on either side of the center plane. Use face scope and depth to control which surfaces receive it. Later edits can reuse the snapshotted image.
+- **Decal** uses `shape:{kind:"decal",center:[x,y,z],right:[x,y,z],up:[x,y,z],size:[width,height],depth}`. The first call also needs `source_texture`, which snapshots the source image's red channel times alpha as coverage. Color comes from the referencing layer. The projector affects faces pointing toward `right Ã— up` within half the depth on either side of the center plane. Use face scope and depth to control which surfaces receive it. Later edits can reuse the snapshotted image.
 
 The surface mask multiplies the local fill, polygon, stroke, and noise result before ordered marks, shared mask references, transforms, and filters. Native projects with surface masks save as version 8.
 
@@ -1249,7 +1351,7 @@ Identify repeated shapes within each assembly before building it. For an office,
 
 Use IDs returned by your model. Object queries report `master_object` and `instance_count`; the viewer labels each relationship. `query_instance` maps picked instance vertices/faces back to master IDs without dumping a complete mesh. After detaching, edit the object normally or create a new family of instances from it.
 
-For evenly spaced copies, use `{"command":"object_instance","object":1,"name":"Vent","array":{"count":4,"step":[0.13,0,0]}}`. This creates four new linked instances named `Vent 1` through `Vent 4`, at one through four steps from the master. The step is a nonzero world-space vector. The array accepts 1–256 copies and at most 150,000 new vertices. The operation returns their IDs in placement order and undoes as a single edit.
+For evenly spaced copies, use `{"command":"object_instance","object":1,"name":"Vent","array":{"count":4,"step":[0.13,0,0]}}`. This creates four new linked instances named `Vent 1` through `Vent 4`, at one through four steps from the master. The step is a nonzero world-space vector. The array accepts 1â€“256 copies and at most 150,000 new vertices. The operation returns their IDs in placement order and undoes as a single edit.
 
 Master vertex, topology and shading edits propagate in the same undoable transaction. Surviving source IDs retain their instance mappings; new topology receives new IDs, and deleted topology is removed from every linked copy. Each instance has its own name, pivot, collections and placement. Use `object_move`, `object_rotate` and `object_set_origin` for placement; these commands also work on a master without moving its followers. Collection transforms apply once to each member. Selection-based shape edits on instances are rejected with instructions to edit the master or make unique. Instance-specific scaling and nested instance chains are not supported yet. Create additional copies from the reported master.
 
@@ -1270,3 +1372,66 @@ Merged FBX writes source corner normals, UVs, and named material slots. On a mer
 `object_link_instance` takes target `object`, independent `master`, optional Euler `rotation:[x,y,z]` in degrees, and optional `vertex_map` mapping every master vertex ID to a target vertex ID. Translation is inferred from mesh centroids, independently of the object pivots. It preserves object names, IDs, pivots and collection memberships. Vertex/face IDs survive the conversion.
 
 The command requires equivalent positions within 1e-7 world units, identical topology and face winding, and matching smoothing/flat-face overrides. It rejects geometry differences instead of reshaping a target to fit. Coincident vertices require an explicit bijective vertex map; topology is still checked. Existing masters with followers cannot be converted into nested instances. This is useful for migrating repeated independent objects into linked families without deleting and recreating them.
+
+### Semantic form-guide markings
+
+Set the optional `marking` field on `form_guide_set`. Omit it to retain the existing role on edits, or pass null to restore a plain guide. Review with `capture.form_guides` and inspect named paths with `query_form_guides`. All coordinates remain fixed in world space during mesh edits.
+
+| Marking | Authoring convention | Capture |
+| --- | --- | --- |
+| `edge_flow` | Trace a desired loop or continuation between features. | Blue path |
+| `crisp_transition` / `blended_transition` | Trace the intended corner or center of a gradual turn. | Red / amber path |
+| `attachment_footprint` / `attachment_axis` | Use a closed perimeter for the seat and a two-point open axis from base to tip for direction. Use either independently. | Green perimeter and arrow |
+
+[Example meshes and evaluation](../examples/model-markings/README.md)
+
+### Joint guides
+
+Use a joint guide to lay out articulated forms before adding skin or rigging. Place one world-space point at each pivot and a final point at the tip. Each consecutive pair forms a straight segment. Give each segment a frame at its starting pivot. The cyan `axis` crosses the knuckle. The optional amber `pad` points toward the pad surface and makes thumb roll visible. Both are world-space offsets whose magnitudes control their displayed lengths.
+
+```json
+{"command":"form_guide_set","name":"Index","marking":"joint","points":[[0,0,0],[0.04,0,0],[0.064,-0.005,0],[0.08,-0.013,0]],"joints":[{"axis":[0,0,0.008]},{"axis":[0,0,0.006]},{"axis":[0,0,0.005],"pad":[0,-0.006,0]}]}
+```
+
+Bend about the second pivot with `{"command":"form_guide_set","name":"Index","bend":{"joint":1,"degrees":25}}`. The signed angle follows the right-hand rule about the current axis. The operation turns the downstream chain and its frames together. Query `query_form_guides` for the resulting frame vectors and `segment_lengths` in world units. To specify a different opposition axis at the thumb base, edit the frames. Apply bends incrementally; resending a bend turns the chain again. Use the ordinary Form guides toggle in the viewer or select this guide by name in a capture. Mesh vertices, bone poses and animation clips are independent of these edits.
+
+### Check a panel against a plane
+
+On a current view rectangle, add `"plane":{"object":6,"origin":[0,0,0],"normal":[1,0,0],"tolerance":0.005}` to `inspect_patch`. The normal is normalized. Green faces are within tolerance; red/violet mark the sign of the worst vertex. Distances are world units. By default this measures the visible faces of that object in the crop; add `plane.faces` for explicit coverage, including hidden faces (reported, not drawn). Reported distances include every vertex of measured faces even if individual vertices fall outside the crop. Capture the same view with `"patch_base":"vertex_colors"` (or `"material"`) and no plane tint to check the paint boundary separately from creases.
+
+### Image lasso and opening rake
+
+Use a current saved capture with the same dimensions and visibility filters as the image used to draw the outline. Image coordinates start at the upper-left. Unlike the rectangular vertex picker, the lasso selects **visible faces**:
+
+```json
+{"command":"inspect_lasso","view_id":17,"polygon":[[280,114],[760,109],[782,378],[260,390]],"object":210321,"min_coverage":0.5,"min_pixels":4}
+```
+
+The command is read-only. It returns the exact camera, visibility, revision, the selected face IDs and counts for each face hit by the polygon. Coverage divides in-mask pixels by that face's **visible, on-screen** pixels, not its total surface area. The PNG shows the outline in pink and the complete selected visible faces in cyan. Use an additional view for hidden surfaces. The polygon uses even-odd fill; an overlap or boundary pixel cannot create new mesh edges.
+
+For a simple open rim, pick four ordered corners in one capture: the two held-side endpoints, then the opposite endpoints in perimeter order. Both corners on the held side define the rotation axis.
+
+```json
+{"command":"inspect_opening","view_id":17,"object":210321,"anchors":[[322,368],[740,368],[724,121],[337,121]],"snap_pixels":14,"blend_radius":0.36}
+```
+
+The four points snap to visible vertices of one simple open boundary. Use the resolved `corners` instead of `anchors` to review the same feature from another current view. The PNG marks fixed points blue, the moving rail pink, and partial influence and all incident faces amber. The opposite rail rotates by the full angle, each side rail blends along its length, and surrounding influence decays along connected edges in world units. Other open boundaries are pinned. Optional `pinned` IDs can fix other vertices on the same object; pins that conflict with moving rails are rejected. This does not infer or move separately indexed attachments.
+
+Invoke `rake_opening` with the inspected `object`, `corners`, `revision`, `blend_radius`, optional `pinned`, and signed `degrees` (right-hand rotation from the first held point to the second, up to 30 degrees). Wrap it in a transaction with `commit:false` for a before/after preview and applicable defect or protected-object guards. The command changes positions, not topology. It rejects invalid faces and near-collapse/inversion against the original local triangulation. Check detached neighboring parts visually even if the defect scan finds no new intersections.
+
+## Agent-authored visual brief
+
+Write the quality checks for the specific asset in the workspace. The tool owns the format, not the criteria. Use one requirement per important shape or join and include a view or measurement that could show a mismatch. Distinguish reference evidence from your own assumptions.
+
+```json
+{"command":"visual_brief","action":"set","id":"lid-meets-body","requirement":{"subject":"Front lid join","target":"The lip runs straight and meets both side returns without a step","basis":"Front reference and oblique design sketch","check":"Compare the front silhouette and an oblique close-up"}}
+{"command":"visual_brief","action":"status"}
+```
+
+After checking an actual workspace capture, comparison, or review run, copy its response trace (session and event) into an observation. The agent writes the result and the evidence note:
+
+```json
+{"command":"visual_brief","action":"review","id":"lid-meets-body","observation":{"finding":"differs","note":"The right end stands proud in the oblique view. Reshape the return instead of adding a trim strip.","evidence":{"session":"CAPTURE_SESSION","event":12}}}
+```
+
+The first mesh change each editor session and the inspect, review, and export commands can include advisory notes for an empty brief, unchecked or stale evidence, and observed differences or uncertainties. No aesthetic judgment is inferred. Accepted observations must reference the current mesh revision; later edits can stale them. Changing a requirement clears its observation. Use action "remove" to delete a requirement by ID. No brief, finding, or advisory ever blocks modeling or export, and there is no score or approval stage.

@@ -2,13 +2,36 @@
 
 Use the brief and the intended viewing distance to choose how to build or edit the asset. On a resumed task, inspect the current mesh, references and saved views. Existing geometry can be reshaped as the brief requires.
 
+For realistic character work, follow [Layered character geometry](command-reference.md#layered-character-geometry) or read the `layered-character-geometry` help topic. Review body junctions and garment fit in neutral shading before investing in equipment detail.
+
+For work expected to go beyond a blockout, use the [Silhouette and finish pass](command-reference.md#silhouette-and-finish-pass). Treat the outline as editable unless the user approved it; repeat the same checks after reshaping it.
+
 ## References and guides
 
-Use `query_mesh` for current object IDs, `query_resources` for linked sources and work-in-progress images, and `query_reviews` for saved inspection setups. Link a new source with `resource_add`. Use [Form Guides](command-reference.md#form-guides) when a world-space profile, cross-section or boundary helps you place geometry. Use `capture` with `form_guides:true` to inspect it alongside the mesh.
+Use `query_mesh` for current object IDs, `query_resources` for linked sources and work-in-progress images, and `query_reviews` for saved inspection setups. Link a new source with `resource_add`.
+
+For a new mesh, sketch the few guides that decide where the first faces belong. On an existing mesh, apply the same approach to the feature you are revising.
+
+1. **Establish the volume.** Use `form_guide_set` for the silhouette in its defining view. Add a profile or cross-section where depth is ambiguous. Check the layout from a second angle.
+2. **Mark the construction decisions.** For an eye, trace the lid opening as a closed `edge_flow` guide and add open paths toward the brow and cheek. For a mounting collar, draw the seat as an `attachment_footprint`. Add an `attachment_axis` from the seat toward the rim when direction matters. Mark the sharp lip with `crisp_transition` or the rounded root with `blended_transition`. Choose the marks that affect this build.
+3. **Build one coarse feature against the guides.** Read the ordered world-space points with `query_form_guides`. On the eye, lay out the first strip along the lid and reuse its boundary vertices as you extend toward the cheek. On the collar, use the footprint points for the base ring and place the rim along the axis. The surface commands create the vertices and faces.
+4. **Check before adding density.** Capture the blockout from the defining views with `form_guides:true`, then hide the overlay and inspect the silhouette and shading. The guides stay fixed while you revise the mesh. If the design target changes, update its named guide.
+
+The eye socket and mounting collar examples include the guide commands followed by the surface construction in replay order. [Example batches and captures](../examples/model-markings/README.md)
+
+For fingers, thumbs and hinged parts, block out the straight segments and bend axes with [joint guides](command-reference.md#joint-guides). Check the thumb pad direction from a second view before fitting the surface around the joints.
 
 ## Choosing an inspection
 
 Use `capture` for a single view. Use `review_define` and `review_run` to repeat the same framing and measurements as the mesh changes. A preset with named `views` renders a labeled contact sheet and individual images. For examples see [Saved reference reviews](command-reference.md#saved-reference-reviews). Keep a run or capture with `resource_add` when it will be useful to compare an earlier revision.
+
+For a close-up prop, pair a material overview with tightly framed inspection views. Each named view accepts its own `mode` and optional `visibility` object. Visibility on a named view replaces the preset filters for that view. Use `reflection_stripes` on glossy curved parts to see where the bands kink or ripple. Check the same framing in `shaded` and `tessellation` to see how the issue relates to the silhouette or triangulation. Set a smaller width and height in the view camera for quick checks.
+
+For a head, establish the silhouette and place fixed landmarks for the brow, lid corners, nose tip, mouth corners, chin, and ear attachment before detailing. Use one orthographic front view and one profile view. Each named view can select its own `form_guides`, and both can share the preset's `landmark_pairs`. Bind the corresponding mesh landmarks as you build, then run the same preset to check width and projection before spending triangles on fine folds. Lay out the eyelid and mouth edge paths as part of the surface construction so they have room to transition into the surrounding face.
+
+```json
+{"command":"review_define","name":"Head proportions","landmark_pairs":[{"target":"nose tip target","actual":"nose tip mesh"}],"views":[{"name":"Front","mode":"shaded","view":{"yaw":0,"pitch":0}},{"name":"Profile","mode":"shaded","view":{"yaw":90,"pitch":0}}]}
+```
 
 - Generating inside an existing object requires explicit `mode:"append"` or `mode:"replace_region"`. Query components before appending; replace a named region when iterating the same part. Bounds overlap warnings are candidates, not surface-intersection findings.
 - Distinguish object joining, face deletion, bridging and welding. `object_join` combines ownership only. `delete_faces` requires an explicit orphan-vertex choice. Preview a multi-step repair with protections, read the final report, then commit the accepted `preview_id` with its revision. A changed revision requires a fresh preview.

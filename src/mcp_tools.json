@@ -405,6 +405,7 @@
           "type": "object",
           "properties": {
             "form_guides": {"oneOf":[{"type":"boolean"},{"type":"array","items":{"type":"string"}}]},
+            "landmark_pairs": {"type":"array","maxItems":32,"items":{"type":"object","required":["target","actual"],"properties":{"target":{"type":"string"},"actual":{"type":"string"}}}},
             "subdivision": {
               "type": "object",
               "required": [
@@ -928,7 +929,7 @@
       },
       {
         "name": "extrude_polygon",
-        "description": "name (or destination object), points:[[u,v],...], positive depth, optional axis, center, origin, bevel, bevel_segments (1–16, default 3), holes. Require 0 <= bevel < depth/2 (strict upper bound; default 0).",
+        "description": "name (or destination object), points:[[u,v],...], positive depth, optional axis, center, origin, bevel, bevel_segments (1â€“16, default 3), holes. Require 0 <= bevel < depth/2 (strict upper bound; default 0).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -993,6 +994,9 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "joints": {"type":"array","items":{"type":"object","properties":{"axis":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"pad":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}},"required":["axis"],"additionalProperties":false}},
+            "bend": {"type":"object","properties":{"joint":{"type":"integer","minimum":0},"degrees":{"type":"number"}},"required":["joint","degrees"],"additionalProperties":false},
+            "marking": {"enum":[null,"joint","edge_flow","crisp_transition","blended_transition","attachment_footprint","attachment_axis"]},
             "interpolation": {"enum":["polyline","spline"]},
             "name": {
               "type": "string"
@@ -1274,10 +1278,18 @@
       },
       {
         "name": "inspect_patch",
-        "description": "Read ordered perimeter IDs and positions for a connected mesh patch.",
+        "description": "Read an ordered patch perimeter, or use view_id and rect for a sparse annotated close-up with visible face and object context.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "view_id": {"type": "integer", "description": "View ID from a current capture."},
+            "patch_base": {"type": "string", "enum": ["clay", "vertex_colors", "material"], "description": "Use a separate material or paint crop to distinguish paint from geometry."},
+            "plane": {"type":"object","required":["object","origin","normal","tolerance"],"properties":{
+              "object":{"type":"integer"},"origin":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+              "normal":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+              "exclude_faces":{"type":"array","items":{"type":"integer"},"maxItems":4096},"sections":{"type":"array","maxItems":16,"items":{"type":"object","required":["axis","coordinate"],"properties":{"axis":{"type":"integer","minimum":0,"maximum":2},"coordinate":{"type":"number"}}}},"tolerance":{"type":"number","exclusiveMinimum":0},"faces":{"type":"array","items":{"type":"integer"},"minItems":1,"maxItems":4096}
+            },"description":"Compare the object's visible faces, or explicit plane.faces, to a fixed world-space plane."},
+            "rect": {"type": "array", "items": {"type":"integer", "minimum":0}, "minItems":4, "maxItems":4, "description":"Half-open [left, top, right, bottom] in capture pixels."},
             "face": {
               "type": "integer"
             },
@@ -1304,9 +1316,7 @@
               "type": "integer"
             }
           },
-          "required": [
-            "object"
-          ]
+          "oneOf": [{"required":["object"]},{"required":["view_id","rect"]}]
         }
       },
       {
@@ -1602,6 +1612,8 @@
               "type": "boolean"
             },
             "closed": {},
+            "side_faces": {"type":"string","enum":["quads","triangles"]},
+            "side_diagonal": {"type":"string","enum":["forward","backward"]},
             "contours": {
               "type": "array",
               "items": {}
@@ -1799,7 +1811,7 @@
       },
       {
         "name": "shape_region",
-        "description": "Translate, radially scale, or relax an authored vertex region with geodesic falloff, pinned vertices, and optional explicit X-mirror pairs.",
+        "description": "Shape an authored vertex region in world or camera coordinates with geodesic falloff, pinned vertices, and optional explicit X-mirror pairs.",
         "inputSchema": {
           "type": "object",
           "required": [
@@ -1809,6 +1821,10 @@
             "slide": {
               "type": "number"
             },
+            "delta_pixels": {"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},
+            "camera": {"type":"object"},
+            "anchor": {"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+            "validate_faces": {"type":"boolean"},
             "rails": {
               "type": "array",
               "items": {
@@ -1891,6 +1907,7 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "validate_faces": {"type":"boolean"},
             "object": {
               "type": "integer"
             },
@@ -2258,10 +2275,11 @@
       },
       {
         "name": "project_reference",
-        "description": "Read saved view: projected points, target-to-mesh deltas, RMS/max errors in original-image pixels. Optional names, offset, limit 1..64 (default 16).",
+        "description": "Read saved view: projected points, target-to-mesh deltas and errors in original-image pixels. Use order largest_error for the biggest mismatches first.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "order": {"type":"string","enum":["registered","largest_error"]},
             "alignment_version": {
               "type": "integer"
             },
@@ -2287,16 +2305,27 @@
       },
       {
         "name": "quad_strip",
-        "description": "Connect ordered contours with a strip of quad faces.",
+        "description": "Connect contours, sections, or two guide rows with quad faces. Guide rows accept form-guide names or ordered existing vertex IDs, segment counts, three-to-one reductions and optional snapping.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "guides": {"type":"array","minItems":2,"maxItems":2,"items":{"anyOf":[{"type":"string"},{"type":"array","items":{"type":"integer"}}]}},
+            "segments": {"anyOf":[{"type":"integer"},{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}}]},
+            "reductions": {"type":"array","items":{"type":"integer","minimum":0}},
+            "snap_object": {"type":"integer"},
             "closed": {},
             "contours": {
               "type": "array",
               "items": {}
             },
-            "interpolation": {},
+            "sections": {
+              "type": "array",
+              "description": "Two equal-length arrays of 3D points or vertex IDs owned by the destination object. Existing object requires mode: append.",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {"type":"array","items":{"anyOf":[{"type":"integer"},{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}]}}
+            },
+            "mode": {"type":"string","enum":["append","replace_region"]},
             "loops": {
               "type": "array",
               "items": {}
@@ -2579,7 +2608,7 @@
       },
       {
         "name": "query_texture_layers",
-        "description": "texture, optional revision, offset, limit (1–256, default 32). Exact layer metadata and masks, image dimensions without pixel payloads, channel names and height-to-normal settings.",
+        "description": "texture, optional revision, offset, limit (1â€“256, default 32). Exact layer metadata and masks, image dimensions without pixel payloads, channel names and height-to-normal settings.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2926,11 +2955,28 @@
         }
       },
       {
-        "name": "replace_patch",
-        "description": "Replace a connected patch while preserving its ordered perimeter.",
+        "name": "surface_add",
+        "description": "Author explicit triangles and quads from world positions and existing vertex IDs. Polygon corners index the supplied points array.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "name": {"type":"string"},
+            "object": {"type":"integer"},
+            "mode": {"const":"append"},
+            "points": {"type":"array","minItems":3,"maxItems":16384,"items":{"oneOf":[{"type":"integer"},{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}]}},
+            "polygons": {"type":"array","minItems":1,"maxItems":16384,"items":{"type":"array","minItems":3,"maxItems":4,"items":{"type":"integer","minimum":0}}},
+            "revision": {"type":"integer"}
+          },
+          "required": ["points","polygons"]
+        }
+      },
+      {
+        "name": "replace_patch",
+        "description": "Replace a connected disk patch while preserving its ordered perimeter. For curved grids, use grid_faces:triangles and optionally supply new grid_interior positions.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "panel_insets": {"type":"array","minItems":1,"maxItems":128,"items":{"type":"object","required":["polygon","margin","depth"],"properties":{"polygon":{"type":"integer","minimum":0},"margin":{"type":"number","exclusiveMinimum":0,"exclusiveMaximum":0.5},"depth":{"type":"number","exclusiveMinimum":0}}},"description":"Optional inward drawn pockets in selected planar replacement quads; polygon indices refer to the unexpanded layout."},
             "boundary": {
               "type": "array",
               "items": {
@@ -2950,6 +2996,9 @@
               "type": "array",
               "items": {}
             },
+            "grid_faces": {"type":"string","enum":["quads","triangles"]},
+            "curved_quads": {"type":"boolean","description":"Allow nonplanar quads that are convex in projection."},
+            "grid_interior": {"type":"array","maxItems":4096,"items":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}},
             "interior": {
               "type": "array",
               "items": {}
@@ -3054,6 +3103,7 @@
             "view": {
               "type": "object"
             },
+            "landmark_pairs": {"type":"array","maxItems":32,"items":{"type":"object","required":["target","actual"],"properties":{"target":{"type":"string"},"actual":{"type":"string"}}}},
             "views": {
               "type": "array",
               "minItems": 1,
@@ -3063,7 +3113,10 @@
                 "required": ["name", "view"],
                 "properties": {
                   "name": {"type": "string"},
-                  "view": {"type": "object"}
+                  "view": {"type": "object"},
+                  "mode": {"type": "string"},
+                  "form_guides": {"oneOf":[{"type":"boolean"},{"type":"array","items":{"type":"string"}}]},
+                  "visibility": {"type": "object"}
                 }
               }
             },
@@ -3141,6 +3194,7 @@
             "view": {
               "type": "object"
             },
+            "landmark_pairs": {"type":"array","maxItems":32,"items":{"type":"object","required":["target","actual"],"properties":{"target":{"type":"string"},"actual":{"type":"string"}}}},
             "views": {
               "type": "array",
               "minItems": 1,
@@ -3150,7 +3204,10 @@
                 "required": ["name", "view"],
                 "properties": {
                   "name": {"type": "string"},
-                  "view": {"type": "object"}
+                  "view": {"type": "object"},
+                  "mode": {"type": "string"},
+                  "form_guides": {"oneOf":[{"type":"boolean"},{"type":"array","items":{"type":"string"}}]},
+                  "visibility": {"type": "object"}
                 }
               }
             },
@@ -3168,7 +3225,7 @@
       },
       {
         "name": "revolve",
-        "description": "name (or destination object), profile, segments (8–512), optional axis (X/Y/Z, default Y), center, origin, start (degrees), sweep (greater than 0, at most 360), closed_profile. Creates shared rings, welded poles and a welded full-sweep seam.",
+        "description": "name (or destination object), profile, segments (8â€“512), optional axis (X/Y/Z, default Y), center, origin, start (degrees), sweep (greater than 0, at most 360), closed_profile. Creates shared rings, welded poles and a welded full-sweep seam.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3530,7 +3587,7 @@
       },
       {
         "name": "shade_smooth",
-        "description": "object, angle (0–180 degrees, default 60): crease-controlled, angle-weighted corner normals in CPU captures, WebGL and native FBX. Zero restores flat normals.",
+        "description": "object, angle (0â€“180 degrees, default 60): crease-controlled, angle-weighted corner normals in CPU captures, WebGL and native FBX. Zero restores flat normals.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3571,7 +3628,7 @@
       },
       {
         "name": "solid_boolean",
-        "description": "base, tools:[...] (1–64 distinct object IDs), and operation of union, difference, or intersection. Combines closed, outward-wound solids in tool order and reports the volume in cubic mesh units.",
+        "description": "base, tools:[...] (1â€“64 distinct object IDs), and operation of union, difference, or intersection. Combines closed, outward-wound solids in tool order and reports the volume in cubic mesh units.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3851,7 +3908,7 @@
       },
       {
         "name": "texture_create",
-        "description": "texture, width, height (1–1024), color:[r,g,b,a] in 0–1. Creates a solid image; rejects an existing name.",
+        "description": "texture, width, height (1â€“1024), color:[r,g,b,a] in 0â€“1. Creates a solid image; rejects an existing name.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -4288,7 +4345,7 @@
       },
       {
         "name": "texture_normal_from_height",
-        "description": "texture, strength (0–64, or null to disable). Derives a tangent-space normal map after compositing height.",
+        "description": "texture, strength (0â€“64, or null to disable). Derives a tangent-space normal map after compositing height.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -4600,7 +4657,7 @@
       },
       {
         "name": "uv_unwrap",
-        "description": "Select an object, faces, or named region. Optionally pass seams:[[a,b],...], square atlas resolution (16–4096, default 1024), and padding in pixels (default 2).",
+        "description": "Select an object, faces, or named region. Optionally pass seams:[[a,b],...], square atlas resolution (16â€“4096, default 1024), and padding in pixels (default 2).",
         "inputSchema": {
           "type": "object",
           "properties": {

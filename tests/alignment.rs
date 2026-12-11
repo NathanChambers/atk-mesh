@@ -387,3 +387,35 @@ fn dense_overlay_annotations_keep_default_artifact_receipts_and_camera_intact() 
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn largest_reference_mismatch_can_be_found_revised_and_checked_again() {
+    let (root, mut session) = fixture("ranked-mismatches");
+    let registered = session.execute(json!({
+        "command":"reference_landmarks","reference":"resource-1","landmarks":[
+            {"name":"unbound outline","pixel":[100,90]},
+            {"name":"small change","pixel":[28,180],"vertices":[1]},
+            {"name":"widen silhouette","pixel":[198,180],"vertices":[2]}
+        ]
+    }));
+    assert_eq!(registered["ok"], true, "{registered}");
+    let before = session.state();
+    let original = report(&mut session);
+    assert_eq!(original["landmarks"][0]["name"], "unbound outline");
+    let ranked = session.execute(json!({"command":"project_reference","reference":"resource-1","order":"largest_error","limit":1}));
+    assert_eq!(ranked["ok"], true, "{ranked}");
+    assert_eq!(ranked["result"]["landmarks"][0]["name"], "widen silhouette");
+    let page = session.execute(json!({"command":"project_reference","reference":"resource-1","order":"largest_error","offset":2,"limit":1}));
+    assert_eq!(page["result"]["landmarks"][0]["name"], "unbound outline");
+    let bad = session.execute(json!({"command":"project_reference","reference":"resource-1","order":10}));
+    assert_eq!(bad["ok"], false);
+    assert_eq!(session.state(), before);
+    let edit = session.execute(json!({"command":"move_in_reference","reference":"resource-1",
+        "landmark":"widen silhouette","revision":ranked["result"]["revision"],
+        "alignment_version":ranked["result"]["alignment_version"]}));
+    assert_eq!(edit["ok"], true, "{edit}");
+    let revised = report(&mut session);
+    assert!(revised["landmarks"][2]["error_pixels"].as_f64().unwrap() < 0.001);
+    assert_eq!(revised["landmarks"][1], original["landmarks"][1]);
+    std::fs::remove_dir_all(root).unwrap();
+}

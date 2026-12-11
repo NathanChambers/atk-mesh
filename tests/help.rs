@@ -15,6 +15,7 @@ fn help_exposes_embedded_guidance_with_exact_pages_and_no_model_changes() {
     assert_eq!(topics["workflow"], "Modeling workflow");
     assert_eq!(topics["command-api"], "Command API");
     assert_eq!(topics["reference-alignment"], "Reference alignment");
+    assert_eq!(topics["silhouette-and-finish-pass"], "Silhouette and finish pass");
     let tasks = index["result"]["tasks"].as_object().unwrap();
     assert_eq!(tasks["export_assets"], json!(["export","export-verification"]));
     assert_eq!(tasks["sculpt_geometry"][0], "local-sculpting");

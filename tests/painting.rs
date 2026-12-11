@@ -163,8 +163,9 @@ fn tangent_normals_do_not_flip_across_a_front_facing_perspective_surface() {
     let pixels = decode(document.execute(request.clone()).unwrap());
     let left = &pixels[(52 * 128 + 64) * 3..(52 * 128 + 64) * 3 + 3];
     let right = &pixels[(76 * 128 + 64) * 3..(76 * 128 + 64) * 3 + 3];
+    // Perspective view vectors change the specular response by under 10 levels; a flipped tangent frame shifts it by over 150.
     for axis in 0..3 {
-        assert!((i32::from(left[axis]) - i32::from(right[axis])).abs() < 4);
+        assert!((i32::from(left[axis]) - i32::from(right[axis])).abs() < 16);
     }
     document
         .execute(json!({"command":"uv_transform","faces":[2],"scale":[1,-1]}))

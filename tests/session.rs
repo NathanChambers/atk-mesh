@@ -3,6 +3,31 @@ mod common;
 use atk_mesh::session::Session;
 use serde_json::json;
 
+#[cfg(windows)]
+#[test]
+fn project_save_retries_when_a_windows_reader_briefly_blocks_replacement() {
+    use std::fs::{self, OpenOptions};
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::time::Duration;
+
+    let root = std::env::temp_dir().join(format!("mesh-shared-project-save-{}", std::process::id()));
+    common::write_cube_project(&root);
+    let mut session = Session::open_workspace(root.clone()).unwrap();
+    let project = root.join("project.json");
+    let reader = OpenOptions::new().read(true).share_mode(0x03).open(&project).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(reader);
+    });
+
+    let reply = session.execute(json!({"command":"move_vertices","object":1,"offsets":[{"vertex":1,"delta":[0,0.05,0]}]}));
+    release.join().unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(reply["recording_error"].is_null(), "{reply}");
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(project).unwrap()).unwrap();
+    assert_eq!(saved["revision"], session.revision());
+}
+
 #[test]
 fn pose_captures_render_samples_without_mutating_geometry_or_selection_views() {
     let root = std::env::temp_dir().join(format!("mesh-pose-capture-{}", std::process::id()));

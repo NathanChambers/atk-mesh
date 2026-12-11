@@ -1,8 +1,49 @@
-use crate::{Mesh, geometry::*, normals, topology};
+use crate::{Mesh, geometry::*, normals, patches, topology};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) fn strip_sections(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
+    for field in ["contours", "loops", "interpolation", "side_faces", "side_diagonal", "cap_start", "cap_end"] {
+        if request.get(field).is_some() {
+            return Err(format!("quad_strip sections cannot be combined with {field}"));
+        }
+    }
+    let sections = request["sections"].as_array().filter(|rows| rows.len() == 2)
+        .ok_or("quad_strip sections requires two ordered point rows")?;
+    let first = sections[0].as_array().ok_or("section must be an array")?;
+    let second = sections[1].as_array().ok_or("section must be an array")?;
+    let closed = request.get("closed").map_or(Ok(false), |value| {
+        value.as_bool().ok_or("closed must be boolean")
+    })?;
+    let count = first.len();
+    let minimum = if closed { 3 } else { 2 };
+    if count != second.len() || !(minimum..=4096).contains(&count) {
+        return Err("quad_strip sections must have the same number of points (2..4096, at least 3 if closed)".into());
+    }
+
+    let spans = if closed { count } else { count - 1 };
+    let polygons: Vec<_> = (0..spans).map(|i| {
+        let next = (i + 1) % count;
+        [i, next, count + next, count + i]
+    }).collect();
+    let points: Vec<_> = first.iter().chain(second).cloned().collect();
+    let mut surface = request.clone();
+    surface["points"] = json!(points);
+    surface["polygons"] = json!(polygons);
+    let mut result = patches::add_surface(mesh, &surface)?;
+    let vertices = result["vertices"].as_array().unwrap();
+    result["rings"] = json!([&vertices[..count], &vertices[count..]]);
+    result["closed"] = json!(closed);
+    Ok(result)
+}
+
 pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Value, String> {
+    if strip && request.get("guides").is_some() {
+        return crate::guide_strips::build(mesh, request);
+    }
+    if strip && request.get("sections").is_some() {
+        return strip_sections(mesh, request);
+    }
     if request.get("contours").is_some() == request.get("loops").is_some() {
         return Err(
             "provide exactly one of contours (3D points) or loops (existing vertex IDs)".into(),
@@ -94,6 +135,17 @@ pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Valu
     if !closed && (cap_start || cap_end) {
         return Err("open contours cannot have end caps".into());
     }
+    if strip && (request.get("side_faces").is_some() || request.get("side_diagonal").is_some()) {
+        return Err("side_faces and side_diagonal are only available on loft".into());
+    }
+    let side_faces = request.get("side_faces").map(|value| value.as_str().unwrap_or("")).unwrap_or("quads");
+    if !matches!(side_faces, "quads" | "triangles") {
+        return Err("side_faces must be quads or triangles".into());
+    }
+    let diagonal = request.get("side_diagonal").map(|value| value.as_str().unwrap_or("")).unwrap_or("forward");
+    if request.get("side_diagonal").is_some() && (side_faces != "triangles" || !matches!(diagonal, "forward" | "backward")) {
+        return Err("side_diagonal must be forward or backward and requires side_faces: triangles".into());
+    }
     let object = crate::objects::destination_object(mesh, request)?;
     let mut rings = vec![];
     if let Some(existing) = existing {
@@ -113,14 +165,23 @@ pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Valu
         let next_section = section + 1;
         for i in 0..if closed { count } else { count - 1 } {
             let j = (i + 1) % count;
-            let quad = vec![pair[0][i], pair[0][j], pair[1][j], pair[1][i]];
+            let [a, b, c, d] = [pair[0][i], pair[0][j], pair[1][j], pair[1][i]];
             let side_error = |error| {
                 format!(
                     "{command} side between sections {section} and {next_section}, span {i} (vertex indices {i} and {j}, zero-based): {error}"
                 )
             };
-            topology::convex_face(mesh, &quad).map_err(side_error)?;
-            faces.push(mesh.add_face(quad).map_err(side_error)?);
+            if side_faces == "triangles" {
+                let triangles = if diagonal == "forward" { [[a, b, c], [a, c, d]] } else { [[a, b, d], [b, c, d]] };
+                for triangle in triangles {
+                    topology::convex_face(mesh, &triangle).map_err(side_error)?;
+                    faces.push(mesh.add_face(triangle.to_vec()).map_err(side_error)?);
+                }
+            } else {
+                let quad = vec![a, b, c, d];
+                topology::convex_face(mesh, &quad).map_err(side_error)?;
+                faces.push(mesh.add_face(quad).map_err(side_error)?);
+            }
         }
     }
     for (enabled, section, cap_name, reverse) in [
@@ -168,9 +229,12 @@ pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Valu
         .vertices
         .extend(rings.iter().flatten());
     mesh.selection = rings.last().unwrap().iter().copied().collect();
-    Ok(
-        json!({"object":object,"rings":rings,"created_faces":faces,"closed":closed,"cap_start":cap_start,"cap_end":cap_end,"correspondence":"contour index order; no inferred rotation or reversal"}),
-    )
+    let mut result = json!({"object":object,"rings":rings,"created_faces":faces,"closed":closed,"cap_start":cap_start,"cap_end":cap_end,"correspondence":"contour index order; no inferred rotation or reversal"});
+    if side_faces == "triangles" {
+        result["side_faces"] = json!(side_faces);
+        result["side_diagonal"] = json!(diagonal);
+    }
+    Ok(result)
 }
 
 fn bevel_rim(

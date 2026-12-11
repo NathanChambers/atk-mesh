@@ -1,4 +1,4 @@
-use crate::{Mesh, vector};
+use crate::{Mesh, base64, comparison, projection::Camera, render::CaptureVisibility, vector};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -134,4 +134,75 @@ pub(super) fn resolve(mesh: &Mesh, value: &Value) -> Result<[f64; 3], String> {
     landmark
         .position(mesh)
         .ok_or_else(|| format!("landmark {name:?} has missing bound vertices"))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LandmarkPair {
+    target: String,
+    actual: String,
+}
+
+fn pairs(value: &Value) -> Result<Vec<LandmarkPair>, String> {
+    let pairs: Vec<LandmarkPair> = serde_json::from_value(value.clone())
+        .map_err(|_| "landmark_pairs must contain target and actual landmark names")?;
+    if pairs.len() > 32 || pairs.iter().any(|pair| !valid_name(&pair.target) || !valid_name(&pair.actual)) {
+        return Err("landmark_pairs accepts up to 32 pairs of valid names".into());
+    }
+    Ok(pairs)
+}
+
+pub(super) fn validate_pairs(value: &Value) -> Result<(), String> {
+    pairs(value).map(|_| ())
+}
+
+pub(super) fn overlay(mesh: &Mesh, request: &Value, camera: &Camera, result: &mut Value) -> Result<(), String> {
+    let Some(value) = request.get("landmark_pairs") else {
+        return Ok(());
+    };
+    let pairs = pairs(value)?;
+    if pairs.is_empty() {
+        return Ok(());
+    }
+
+    let visibility = CaptureVisibility::parse(request, mesh)?;
+    let encoded = result["png_base64"].as_str().ok_or("missing capture")?;
+    let (width, height, mut pixels) = comparison::decode(&base64::decode(encoded)?)?;
+    let projector = |point| camera.project(point).ok().map(|[x, y, _]| [x, y]);
+    let mut report = Vec::with_capacity(pairs.len());
+    for pair in pairs {
+        let target = match mesh.landmarks.get(&pair.target) {
+            Some(Landmark::Fixed { position }) => *position,
+            _ => return Err(format!("landmark target {:?} must be a fixed landmark", pair.target)),
+        };
+        let actual = match mesh.landmarks.get(&pair.actual) {
+            Some(bound @ Landmark::Bound { vertices }) => {
+                bound.position(mesh).filter(|_| vertices.iter().all(|id| visibility.includes_vertex(id)))
+            }
+            Some(Landmark::Fixed { .. }) => return Err(format!("landmark actual {:?} must be bound to vertices", pair.actual)),
+            None => None,
+        };
+        let target_pixel = projector(target);
+        let actual_pixel = actual.and_then(projector);
+        let world_delta = actual.map(|point| [point[0] - target[0], point[1] - target[1], point[2] - target[2]]);
+        let pixel_delta = target_pixel.zip(actual_pixel).map(|(a, b)| [b[0] - a[0], b[1] - a[1]]);
+
+        if let Some((a, b)) = target_pixel.zip(actual_pixel) {
+            comparison::line(&mut pixels, width, a, b, [51, 51, 51]);
+        }
+        if let Some([x, y]) = target_pixel {
+            comparison::line(&mut pixels, width, [x - 4.0, y], [x + 4.0, y], [0, 110, 114]);
+            comparison::line(&mut pixels, width, [x, y - 4.0], [x, y + 4.0], [0, 110, 114]);
+        }
+        if let Some([x, y]) = actual_pixel {
+            comparison::line(&mut pixels, width, [x - 2.0, y - 2.0], [x + 2.0, y + 2.0], [204, 75, 0]);
+            comparison::line(&mut pixels, width, [x - 2.0, y + 2.0], [x + 2.0, y - 2.0], [204, 75, 0]);
+        }
+
+        report.push(json!({"target":pair.target,"actual":pair.actual,"target_pixel":target_pixel,"actual_pixel":actual_pixel,"world_delta":world_delta,"pixel_delta":pixel_delta}));
+    }
+    result["png_base64"] = json!(base64::encode(&comparison::encode(width, height, &pixels)?));
+    result["landmark_pairs"] = json!(report);
+    result.as_object_mut().unwrap().remove("svg");
+    Ok(())
 }

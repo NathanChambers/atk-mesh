@@ -18,7 +18,9 @@ fn named_perspective_views_repeat_at_the_same_cameras() {
     for (name, position) in [("Outer side",[4,0,0]),("Front quarter",[3,1,4]),("Rear quarter",[3,1,-4])] {
         views.push(json!({"name":name,"view":{"projection":"perspective","position":position,"target":[0,0,0],"width":160,"height":120}}));
     }
-    send(&mut session, json!({"command":"review_define","name":"boot","views":views,"visibility":{"solo_objects":[1]}}));
+    views[1]["mode"] = json!("reflection_stripes");
+    views[1]["visibility"] = json!({"solo_objects":[1]});
+    send(&mut session, json!({"command":"review_define","name":"boot","views":views}));
     let found = send(&mut session, json!({"command":"query_reviews","object":1,"name":"boot"}));
     assert_eq!(found["result"]["total"], 1);
     assert!(found["result"]["items"]["boot"].is_object());
@@ -35,6 +37,8 @@ fn named_perspective_views_repeat_at_the_same_cameras() {
     };
     let first_report = report(&before);
     assert_eq!(first_report["views"]["contact_sheet"]["tiles"][1]["name"], "Front quarter");
+    assert_eq!(first_report["views"]["contact_sheet"]["tiles"][0]["mode"], "material");
+    assert_eq!(first_report["views"]["contact_sheet"]["tiles"][1]["mode"], "reflection_stripes");
     let sheet = std::fs::read(artifacts["contact_sheet"]["path"].as_str().unwrap()).unwrap();
     let invalid = json!({"command":"review_update","name":"boot","views":[views[0],views[0]]});
     assert_eq!(session.execute(invalid)["ok"], false);
@@ -51,6 +55,45 @@ fn named_perspective_views_repeat_at_the_same_cameras() {
     }
     let new_sheet = std::fs::read(after["artifacts"]["contact_sheet"]["path"].as_str().unwrap()).unwrap();
     assert_ne!(sheet, new_sheet);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn named_anatomy_views_share_fixed_targets_and_report_depth_changes() {
+    let root = std::env::temp_dir().join(format!("mesh-anatomy-views-{}", std::process::id()));
+    common::write_cube_project(&root);
+    let mut session = Session::open_workspace(root.clone()).unwrap();
+    send(&mut session, json!({"command":"landmark_set","name":"nose target","position":[0,0,0]}));
+    send(&mut session, json!({"command":"form_guide_set","name":"profile","points":[[0,0,0],[0,0.4,0.2]]}));
+    let views = json!([
+        {"name":"Front","mode":"shaded","view":{"yaw":0,"pitch":0,"width":128,"height":128}},
+        {"name":"Profile","mode":"topology","form_guides":["profile"],"view":{"yaw":90,"pitch":0,"width":128,"height":128}}
+    ]);
+    let pairs = json!([{"target":"nose target","actual":"nose mesh"}]);
+    send(&mut session, json!({"command":"review_define","name":"anatomy","views":views,"landmark_pairs":pairs}));
+    let read_report = |session: &mut Session| {
+        let run = send(session, json!({"command":"review_run","name":"anatomy"}));
+        let path = run["result"]["artifacts"]["report"]["path"].as_str().unwrap();
+        serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()
+    };
+    let initial = read_report(&mut session);
+    assert!(initial["views"]["view_1"]["landmark_pairs"][0]["actual_pixel"].is_null());
+    assert_eq!(initial["views"]["view_2"]["form_guides"][0]["name"], "profile");
+
+    send(&mut session, json!({"command":"landmark_set","name":"nose mesh","vertices":[1,2,3,4,5,6,7,8]}));
+    let before = read_report(&mut session);
+    send(&mut session, json!({"command":"object_move","object":1,"value":[0,0,0.25]}));
+    drop(session);
+    let mut session = Session::open_workspace(root.clone()).unwrap();
+    let after = read_report(&mut session);
+    let before_front = &before["views"]["view_1"]["landmark_pairs"][0];
+    let after_front = &after["views"]["view_1"]["landmark_pairs"][0];
+    let before_profile = &before["views"]["view_2"]["landmark_pairs"][0];
+    let after_profile = &after["views"]["view_2"]["landmark_pairs"][0];
+    assert_eq!(after_front["pixel_delta"], before_front["pixel_delta"]);
+    assert_eq!(after_profile["target_pixel"], before_profile["target_pixel"]);
+    assert_ne!(after_profile["pixel_delta"], before_profile["pixel_delta"]);
+    assert_eq!(after_profile["world_delta"][2].as_f64().unwrap() - before_profile["world_delta"][2].as_f64().unwrap(), 0.25);
     std::fs::remove_dir_all(root).unwrap();
 }
 

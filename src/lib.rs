@@ -1,3 +1,5 @@
+mod image_lasso;
+mod opening_feature;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +22,7 @@ mod fbx;
 mod fbx_import;
 mod form_guides;
 mod geometry;
+mod guide_strips;
 mod glb;
 mod help;
 mod inspection;
@@ -284,7 +287,48 @@ impl Document {
             "query_landmarks" => landmarks::query(&self.mesh, &request, self.revision),
             "inspect_section" => sections::inspect(&self.mesh, &request, self.revision),
             "inspect_shading" => regions::inspect(&self.mesh, &request, self.revision),
-            "inspect_patch" => patches::inspect(&self.mesh, &request, self.revision),
+            "inspect_patch" => {
+                if request.get("view_id").is_none() && request.get("rect").is_none() {
+                    if request.get("plane").is_some() || request.get("patch_base").is_some() {
+                        return Err("plane and patch_base require a view rectangle".into());
+                    }
+                    return patches::inspect(&self.mesh, &request, self.revision);
+                }
+                if ["object", "face", "faces", "region"].iter().any(|key| request.get(*key).is_some()) {
+                    return Err("inspect_patch takes either a view rectangle or a mesh patch, not both".into());
+                }
+                let id = request["view_id"].as_u64().ok_or("view_id is required")?;
+                let view = self.views.get(&id).ok_or("unknown or expired view")?;
+                if view.revision != self.revision {
+                    return Err("stale view: capture again".into());
+                }
+                let mut result = render::inspect_patch_view(&self.mesh, view, &request)?;
+                result["source_view_id"] = json!(id);
+                Ok(result)
+            }
+            "inspect_lasso" => {
+                let id = request["view_id"].as_u64().ok_or("view_id is required")?;
+                let view = self.views.get(&id).ok_or("unknown or expired view")?;
+                if view.revision != self.revision {
+                    return Err("stale view: capture again".into());
+                }
+                let mut result = render::lasso_preview(&self.mesh, view, &request)?;
+                result["view_id"] = json!(id);
+                result["revision"] = json!(self.revision);
+                Ok(result)
+            }
+            "inspect_opening" => {
+                let id = request["view_id"].as_u64().ok_or("view_id is required")?;
+                let view = self.views.get(&id).ok_or("unknown or expired view")?;
+                if view.revision != self.revision {
+                    return Err("stale view: capture again".into());
+                }
+                let mut result = opening_feature::inspect(&self.mesh, view, &request, self.revision)?;
+                result["view_id"] = json!(id);
+                result["camera"] = view.camera.metadata();
+                result["visibility"] = view.visibility.metadata();
+                Ok(result)
+            }
             "capture" => self.capture(&request),
             "export" => {
                 if self.mesh.faces.is_empty() {
@@ -595,6 +639,7 @@ impl Document {
             }
             "bevel_edges" => return connected::bevel(&mut self.mesh, request).map(Some),
             "move_vertices" => return surface::move_vertices(&mut self.mesh, request).map(Some),
+            "rake_opening" => return opening_feature::rake(&mut self.mesh, request).map(Some),
             "shape_region" => return surface::shape_region(&mut self.mesh, request).map(Some),
             "shape_section" => return sections::shape(&mut self.mesh, request).map(Some),
             "sculpt_stroke" => return surface::sculpt_stroke(&mut self.mesh, request).map(Some),
@@ -851,6 +896,7 @@ impl Document {
                 return objects::edit(&mut self.mesh, command, request).map(Some);
             }
             "object_profile" => return profiles::create(&mut self.mesh, request).map(Some),
+            "surface_add" => return patches::add_surface(&mut self.mesh, request).map(Some),
             "replace_patch" => return patches::replace(&mut self.mesh, request).map(Some),
             "shade_region" | "retriangulate_region" | "inset_region" => {
                 return regions::edit(&mut self.mesh, command, request).map(Some);
@@ -941,6 +987,7 @@ impl Document {
                 self.overlay_preview_cage(&posed, &view, request, subdivision, &mut result)?;
             }
             form_guides::overlay(&self.mesh, request, &view.camera, &mut result)?;
+            landmarks::overlay(&posed, request, &view.camera, &mut result)?;
             result["animation"] = json!({"clip": name,"time": time,"sampled_time": sampled_time});
             if let Some((_, subdivision)) = preview {
                 result["subdivision"] = subdivision;
@@ -952,12 +999,14 @@ impl Document {
             let (mut result, view) = self.render_mesh_view(&mesh, &render_request)?;
             self.overlay_preview_cage(&mesh, &view, request, &subdivision, &mut result)?;
             form_guides::overlay(&self.mesh, request, &view.camera, &mut result)?;
+            landmarks::overlay(&mesh, request, &view.camera, &mut result)?;
             result["subdivision"] = subdivision;
             return Ok(result);
         }
 
         let (mut result, view) = self.render_view(request)?;
         form_guides::overlay(&self.mesh, request, &view.camera, &mut result)?;
+        landmarks::overlay(&self.mesh, request, &view.camera, &mut result)?;
         let id = self.next_view;
         self.next_view += 1;
         self.views.insert(id, view);

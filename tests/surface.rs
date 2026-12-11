@@ -45,6 +45,51 @@ fn saved(document: &mut Document) -> Value {
 }
 
 #[test]
+fn view_region_shaping_preserves_pins_and_fades_over_connected_quads() {
+    let mut document = Document::empty();
+    document.execute(json!({
+        "command":"surface_add","name":"Lid",
+        "points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0]],
+        "polygons":[[0,1,4,3],[1,2,5,4]]
+    })).unwrap();
+    let before = saved(&mut document);
+    let result = document.execute(json!({
+        "command":"shape_region","object":1,"vertices":[2],"pinned":[1,4],
+        "camera":{"yaw":0,"pitch":0,"width":800,"height":600,"zoom":100},
+        "delta_pixels":[0,-20],"radius":2
+    })).unwrap();
+    let after = saved(&mut document);
+    let vertices = &after["mesh"]["vertices"];
+    assert_eq!(result["operation"]["moved_vertices"], 3);
+    assert_eq!(vertices["1"], before["mesh"]["vertices"]["1"]);
+    assert_eq!(vertices["4"], before["mesh"]["vertices"]["4"]);
+    assert_eq!(vertices["2"], json!([1.0,0.2,0.0]));
+    assert_eq!(vertices["3"], json!([2.0,0.1,0.0]));
+    assert_eq!(vertices["5"], json!([1.0,1.1,0.0]));
+    assert_eq!(after["mesh"]["faces"], before["mesh"]["faces"]);
+}
+
+#[test]
+fn guarded_offsets_reject_self_crossing_faces_and_restore_the_mesh() {
+    let mut document = Document::empty();
+    document.execute(json!({
+        "command":"surface_add","name":"Orbit",
+        "points":[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],"polygons":[[0,1,2,3]]
+    })).unwrap();
+    let before = saved(&mut document);
+    let direct = json!({"command":"move_vertices","object":1,"validate_faces":true,
+        "offsets":[{"vertex":3,"delta":[-1.4,-0.5,0]}]});
+    let view = json!({"command":"shape_region","object":1,"vertices":[3],
+        "camera":{"yaw":0,"pitch":0},"delta_pixels":[-140,50]});
+    for request in [direct, view] {
+        let error = document.execute(request).unwrap_err();
+        assert!(error.contains("cannot triangulate face 1"), "{error}");
+        assert!(error.contains("intersects itself"), "{error}");
+        assert_eq!(saved(&mut document), before);
+    }
+}
+
+#[test]
 fn vertex_offsets_are_atomic_scoped_and_undoable() {
     let mut document = grid();
     let before = saved(&mut document);

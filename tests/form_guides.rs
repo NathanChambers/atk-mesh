@@ -81,3 +81,68 @@ fn guides_round_trip_project_depth_and_overlay_without_touching_geometry() {
     reopened.execute(json!({"command":"undo"})).unwrap();
     assert_eq!(reopened.execute(query).unwrap()["guides"], guides["guides"]);
 }
+
+#[test]
+fn marked_example_batches_survive_reload_and_reject_invalid_axis_edits() {
+    for source in [
+        include_str!("../examples/model-markings/eye-socket.json"),
+        include_str!("../examples/model-markings/mounting-collar.json"),
+    ] {
+        let mut document = Document::empty();
+        let commands: Vec<serde_json::Value> = serde_json::from_str(source).unwrap();
+        for command in commands {
+            document.execute(command).unwrap();
+        }
+        let query = json!({"command":"query_form_guides"});
+        let expected = document.execute(query.clone()).unwrap()["guides"].clone();
+        let project = document.execute(json!({"command":"save"})).unwrap();
+        let mut reopened = Document::empty();
+        reopened.execute(json!({"command":"load","project":project})).unwrap();
+        assert_eq!(reopened.execute(query.clone()).unwrap()["guides"], expected);
+        let name = &expected[0]["name"];
+        assert!(reopened.execute(json!({"command":"form_guide_set","name":name,"marking":"attachment_axis","closed":true})).is_err());
+        assert_eq!(reopened.execute(query).unwrap()["guides"], expected);
+    }
+}
+
+#[test]
+fn retired_correspondence_loads_as_a_plain_guide() {
+    let mut document = Document::empty();
+    let mut command = json!({"command":"form_guide_set","name":"old","points":[[0.0,0.0,0.0],[1.0,1.0,1.0]]});
+    document.execute(command.clone()).unwrap();
+    let mut saved = document.execute(json!({"command":"save"})).unwrap();
+    saved["mesh"]["form_guides"]["old"]["marking"] = json!("correspondence");
+    document.execute(json!({"command":"load","project":saved})).unwrap();
+    let query = document.execute(json!({"command":"query_form_guides"})).unwrap();
+    assert_eq!(query["guides"][0]["points"], command["points"]);
+    assert!(query["guides"][0].get("marking").is_none());
+    command["marking"] = json!("correspondence");
+    assert!(document.execute(command).is_err());
+}
+
+#[test]
+fn joint_bend_rotates_downstream_frames_and_preserves_lengths() {
+    let mut doc = Document::empty();
+    doc.execute(json!({"command":"form_guide_set","name":"digit","marking":"joint",
+        "points":[[0,0,0],[1,0,0],[2,0,0],[3,0,0]],
+        "joints":[{"axis":[0,0,1]},{"axis":[0,0,1],"pad":[1,0,0]},{"axis":[1,0,0]}]})).unwrap();
+    doc.execute(json!({"command":"form_guide_set","name":"digit","bend":{"joint":1,"degrees":90}})).unwrap();
+    let saved = doc.execute(json!({"command":"save"})).unwrap();
+    let mut reopened = Document::empty();
+    reopened.execute(json!({"command":"load","project":saved})).unwrap();
+    let query = json!({"command":"query_form_guides"});
+    let result = reopened.execute(query.clone()).unwrap();
+    let g = &result["guides"][0];
+    assert_eq!(g["points"][1], json!([1.0,0.0,0.0]));
+    assert_eq!(g["points"][3][1], 2.0);
+    assert_eq!(g["segment_lengths"], json!([1.0,1.0,1.0]));
+    assert_eq!(g["joints"][1]["pad"][1], 1.0);
+    assert_eq!(g["joints"][2]["axis"][1], 1.0);
+    for bad in [json!({"bend":{"joint":3,"degrees":10}}), json!({"closed":true}), json!({"joints":[{"axis":[0,0,0]}]})] {
+        let mut edit = bad;
+        edit["command"] = json!("form_guide_set");
+        edit["name"] = json!("digit");
+        assert!(reopened.execute(edit).is_err());
+    }
+    assert_eq!(reopened.execute(query).unwrap()["guides"], result["guides"]);
+}

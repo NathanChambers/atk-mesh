@@ -2,7 +2,7 @@ use crate::{Document, base64, comparison, projection::Camera};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
-pub(super) fn freeze(input: &Value) -> Result<Value, String> {
+pub(super) fn freeze(input: &Value, mesh: &crate::Mesh) -> Result<Value, String> {
     let entries = input
         .as_array()
         .filter(|views| (1..=8).contains(&views.len()))
@@ -20,7 +20,24 @@ pub(super) fn freeze(input: &Value) -> Result<Value, String> {
             return Err(format!("{name} requires a view camera"));
         }
         let camera = Camera::parse(&entry["view"])?;
-        cameras.push(json!({"name":name,"view":camera.metadata()}));
+        let mut frozen = json!({"name":name,"view":camera.metadata()});
+        if let Some(mode) = entry.get("mode") {
+            crate::render::Options::parse(&json!({"mode":mode,"clean":true}))?;
+            frozen["mode"] = mode.clone();
+        }
+        if let Some(visibility) = entry.get("visibility") {
+            let options = visibility.as_object().ok_or("view visibility must be an object")?;
+            if options.keys().any(|key| !matches!(key.as_str(), "solo_objects" | "hide_objects" | "solo_collections" | "hide_collections")) {
+                return Err("view visibility accepts only object and collection filters".into());
+            }
+            crate::render::CaptureVisibility::object_sets(visibility, mesh)?;
+            frozen["visibility"] = visibility.clone();
+        }
+        if let Some(guides) = entry.get("form_guides") {
+            crate::form_guides::capture_guides(mesh, guides)?;
+            frozen["form_guides"] = guides.clone();
+        }
+        cameras.push(frozen);
     }
     Ok(json!(cameras))
 }
@@ -28,7 +45,7 @@ pub(super) fn freeze(input: &Value) -> Result<Value, String> {
 pub(super) fn capture(
     document: &mut Document,
     cameras: &Value,
-    visibility: &Value,
+    preset: &Value,
     views: &mut Map<String, Value>,
 ) -> Result<(), String> {
     let entries = cameras
@@ -53,14 +70,21 @@ pub(super) fn capture(
             .as_str()
             .ok_or("saved view is missing its name")?;
         let mut request = entry["view"].clone();
-        if let Some(options) = visibility.as_object() {
+        let filters = entry.get("visibility").unwrap_or(&preset["visibility"]);
+        if let Some(options) = filters.as_object() {
             for (key, value) in options {
                 request[key] = value.clone();
             }
         }
         request["command"] = json!("capture");
         request["clean"] = json!(true);
-        request["mode"] = json!("material");
+        request["mode"] = entry.get("mode").cloned().unwrap_or_else(|| json!("material"));
+        if let Some(pairs) = preset.get("landmark_pairs") {
+            request["landmark_pairs"] = pairs.clone();
+        }
+        if let Some(guides) = entry.get("form_guides") {
+            request["form_guides"] = guides.clone();
+        }
         let mut view = document.execute(request)?;
         let encoded = view["png_base64"]
             .as_str()
@@ -79,7 +103,7 @@ pub(super) fn capture(
             }
         }
         let key = format!("view_{}", index + 1);
-        labels.push(json!({"name":name,"artifact":key}));
+        labels.push(json!({"name":name,"artifact":key,"mode":view["mode"]}));
         draw_label(&mut pixels, width, tile, x0, y0, name);
         view["name"] = json!(name);
         views.insert(key, view);

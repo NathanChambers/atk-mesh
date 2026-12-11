@@ -1018,3 +1018,21 @@ test('rotated nonuniform instance stretches preserve inverse-transpose smooth no
     const expected = [-2/Math.sqrt(5), 0, 1/Math.sqrt(5)];
     for (let axis=0; axis<3; axis++) { assert.ok(Math.abs(actual[axis]-expected[axis]) < 1e-10); }
 });
+
+test('joint guides draw a straight chain, a transverse axis and a pad from the pivot', () => {
+    let positions, colors;
+    const viewer = {
+        origin: [10, 0, 0], scale: 2, formGuideGeometry: null,
+        deleteGeometry() {},
+        createGeometry(points, bases, tints) {
+            positions = Array.from(points);
+            colors = Array.from(tints, value => Math.round(value * 255));
+            return {};
+        }
+    };
+    ModelViewer.prototype.setFormGuides.call(viewer, {
+        thumb: { marking: 'joint', points: [[10, 0, 0], [12, 0, 0]], joints: [{ axis: [0, 2, 0], pad: [0, 0, 2] }] }
+    });
+    assert.deepEqual(positions, [0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1]);
+    assert.deepEqual(colors, [155, 108, 220, 155, 108, 220, 40, 168, 195, 40, 168, 195, 230, 155, 56, 230, 155, 56]);
+});
