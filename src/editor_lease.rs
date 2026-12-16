@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 pub(crate) struct EditorLease {
+    pub(crate) workspace: Option<std::path::PathBuf>,
     timeout: Duration,
     idle_since: Instant,
     pinned: bool,
@@ -10,7 +11,7 @@ pub(crate) struct EditorLease {
 
 impl EditorLease {
     pub(crate) fn new(timeout: Duration, pinned: bool) -> Self {
-        Self { timeout, idle_since: Instant::now(), pinned, closing: false }
+        Self { workspace: None, timeout, idle_since: Instant::now(), pinned, closing: false }
     }
 
     pub(crate) fn renew(&mut self) {
@@ -31,6 +32,11 @@ impl EditorLease {
     }
 
     pub(crate) fn command(&mut self, request: &Value, job_active: bool) -> Result<Value, String> {
+        if let Some(expected) = request.get("expected_workspace") {
+            if expected.as_str() != self.workspace.as_deref().and_then(std::path::Path::to_str) {
+                return Err("editor workspace mismatch".into());
+            }
+        }
         if !request.is_object() {
             return Err("editor lease request must be an object".into());
         }
@@ -54,6 +60,7 @@ impl EditorLease {
             Some(self.timeout.saturating_sub(self.idle_since.elapsed()).as_millis() as u64)
         };
         Ok(json!({
+            "editor_running": true,
             "pinned": self.pinned,
             "closing": self.closing,
             "job_active": job_active,

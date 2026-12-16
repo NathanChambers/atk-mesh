@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="theme-color" content="#171a20">
     <title>Mesh workspace</title>
+<script src="/explorer.js"></script>
     <link rel="stylesheet" href="/viewer.css">
     <link rel="stylesheet" href="/project-browser.css">
     <link rel="stylesheet" href="/viewer-captures.css">
@@ -139,6 +140,14 @@
             <div class="objects-heading"><strong>Objects</strong><button id="objects-close" type="button">Close</button></div>
             <label class="objects-search">Find <input id="objects-search" type="search" placeholder="Collection, object name or ID…"></label>
             <div class="object-actions"><button id="objects-show-all" type="button">Show all</button><button id="objects-hide-filtered" type="button">Hide matching</button><button id="objects-isolate-filtered" type="button">Solo matching</button></div>
+            <details id="techniques">
+                <summary>Modeling techniques</summary>
+                <form class="objects-search">
+                    <input type="search" aria-label="Modeling intent" placeholder="Try layered contact or branching…" required maxlength="256">
+                    <button type="submit">Search</button>
+                </form>
+                <div role="status"></div>
+            </details>
             <div id="objects-summary" role="status"></div>
             <div id="objects-list" aria-label="Collections and objects"></div>
             <p id="objects-empty" hidden>No matching objects.</p>

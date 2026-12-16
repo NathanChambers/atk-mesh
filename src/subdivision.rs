@@ -154,6 +154,14 @@ impl Cage {
     }
 }
 
+pub(super) fn refined_positions(positions: &[[f64; 3]], quads: &[[usize; 4]]) -> Result<Vec<[f64; 3]>, String> {
+    let points = positions.iter().map(|&position| Point { position, ..Point::default() }).collect();
+    let faces = quads.iter().map(|q| Face { vertices: q.to_vec(), uvs: None, source: 0 }).collect();
+    let cage = Cage { points, faces, sharp: BTreeSet::new() };
+    let refined = cage.refine()?;
+    Ok(refined.points.into_iter().map(|p| p.position).collect())
+}
+
 pub(super) fn generate(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
     let id = request["source"]
         .as_u64()

@@ -32,7 +32,7 @@ pub fn example_tool(name: &str, example: &Value) -> Value {
 pub fn batch_tool(name: &str) -> Value {
     json!({
         "name": name,
-        "description": "Run an ordered batch of native commands. Split batches when a later step needs a previously unknown result.",
+        "description": "Run an ordered batch of native commands. Bind steps with as and pass {ref:'step.field'} in later arguments.",
         "inputSchema": {
             "type":"object",
             "properties":{"commands":{"type":"array","minItems":1,"maxItems":1024,
@@ -123,7 +123,7 @@ pub fn dispatch_request(
             let mut result = json!({"protocolVersion":version,"capabilities":{"tools":{}},
                 "serverInfo":{"name":server,"version":"0.1.0"}});
             if batch_guidance {
-                result["instructions"] = json!("Use batches when command inputs are known. Split at steps that depend on returned IDs, revisions or evidence.");
+                result["instructions"] = json!("Batch and transaction steps support as and {ref:'step.field'} including array indices. See help topic composition for named selections and examples.");
             }
             result
         }
@@ -134,7 +134,9 @@ pub fn dispatch_request(
             let Some(name) = params["name"].as_str() else {
                 return Some(error(-32602, "Expected tool name"));
             };
-            if !catalog.iter().any(|tool| tool["name"] == name) {
+            if !catalog.iter().any(|tool| tool["name"] == name)
+                && !atk_mesh::command_catalog::is_legacy_modeling_command(name)
+            {
                 return Some(error(-32602, "Unknown tool"));
             }
             let empty = json!({});

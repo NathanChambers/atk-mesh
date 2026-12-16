@@ -1,0 +1,170 @@
+use crate::geometry::{add, length, mul, sub};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+type Point = [f64; 3];
+type Suggestion = (&'static str, Value);
+
+fn bounds(value: &Value) -> Option<[Point; 2]> {
+    Some([
+        crate::vector(&value["min"]).ok()?,
+        crate::vector(&value["max"]).ok()?,
+    ])
+}
+
+fn section(id: u64, neighbor: u64, origin: Point, span: Point, reason: &str) -> Suggestion {
+    // Cut across the narrow dimension rather than looking down it.
+    let mut axes = [0, 1, 2];
+    axes.sort_by(|a, b| span[*a].total_cmp(&span[*b]));
+    let basis =
+        |axis: usize| -> Point { std::array::from_fn(|i| if i == axis { 1.0 } else { 0.0 }) };
+    let mut request = json!({"command":"inspect_section","object":id,"origin":origin,
+        "normal":basis(axes[2]),"width_axis":basis(axes[1]),"probe":0,"svg":true,"response":"full"});
+    if neighbor != id {
+        request["neighbors"] = json!([neighbor]);
+    }
+    ("section", json!({"reason":reason,"request":request}))
+}
+
+pub(crate) fn joint(topology: &Value, object: u64) -> Option<Value> {
+    let parts = topology["components"].as_array()?;
+    // Bound work even for very large assemblies. Prefer recently added components.
+    let candidates: Vec<_> = parts
+        .iter()
+        .rev()
+        .take(32)
+        .filter_map(|part| {
+            let id = part["object"].as_u64()?;
+            let [lo, hi] = bounds(&part["bounds"])?;
+            (part["face_count"].as_u64()? > 0).then_some((id, lo, hi))
+        })
+        .collect();
+    for (i, &(id, a, b)) in candidates.iter().enumerate() {
+        if id != object {
+            continue;
+        }
+        for (j, &(other, c, d)) in candidates.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            let lo = std::array::from_fn(|i| a[i].max(c[i]));
+            let hi = std::array::from_fn(|i| b[i].min(d[i]));
+            let span = sub(hi, lo);
+            if span.iter().any(|x| *x < 0.) || length(span) == 0. {
+                continue;
+            }
+            let center = add(lo, mul(span, 0.5));
+            return Some(section(id, other, center, span, "Separate parts have overlapping bounds. If the fit matters, a section can reveal a gap or overlap. Bounds alone do not establish contact.").1);
+        }
+    }
+    None
+}
+
+pub(super) fn for_result(
+    mesh: &crate::Mesh,
+    request: &Value,
+    result: &Value,
+    seen: &BTreeSet<&'static str>,
+) -> Option<Suggestion> {
+    match request["command"].as_str()? {
+        "inspect_region" if !seen.contains("section") => {
+            if result["topology"]["disconnected_components"].as_u64()? < 2 {
+                return None;
+            }
+            let id = result["object"]["id"].as_u64()?;
+            let [lo, hi] = bounds(&result["bounds"])?;
+            let span = sub(hi, lo);
+            Some(section(
+                id,
+                id,
+                add(lo, mul(span, 0.5)),
+                span,
+                "This region spans disconnected pieces. A section through its center can show how they meet.",
+            ))
+        }
+        "inspect_defects" if !seen.contains("local") => {
+            let hit = result["items"]
+                .as_array()?
+                .iter()
+                .find(|item| item["intentional"] != true && item["location"].is_array())?;
+            let center = crate::vector(&hit["location"]).ok()?;
+            let face = hit["faces"].get(0)?.as_u64()?;
+            let vertices = mesh.faces.get(&face)?;
+            let radius = vertices
+                .iter()
+                .map(|v| length(sub(mesh.vertices[v], center)))
+                .fold(0.0, f64::max);
+            if radius <= 0. {
+                return None;
+            }
+            Some((
+                "local",
+                json!({"reason":"Inspect nearby faces and bends at this reported contact before deciding whether to change the joint.",
+                "request":{"command":"query_neighborhood","center":center,"radius":radius,"limit":12}}),
+            ))
+        }
+        "help"
+            if request["topic"] == "silhouette-and-finish-pass"
+                && !seen.contains("construction") =>
+        {
+            Some((
+                "construction",
+                json!({"reason":"If a contour could be a seam, fold or reflection, consider what supports it and what continues behind it. Search by relationship when useful.",
+                "request":{"command":"help","topic":"physical-construction"}}),
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// Session-local command evidence. No geometry scan or persistent project state.
+#[derive(Default)]
+pub struct Construction {
+    lofts: usize,
+    solids: usize,
+    refined: bool,
+    mapped: bool,
+}
+
+impl Construction {
+    pub fn observe(&mut self, request: &Value) -> bool {
+        if request["suggestions"] == false {
+            return false;
+        }
+        match request["command"].as_str() {
+            Some("transaction") => {
+                if request["commit"] != true {
+                    return false;
+                }
+                let mut changed = false;
+                for step in request["commands"].as_array().into_iter().flatten() {
+                    changed |= self.observe(step);
+                }
+                return changed;
+            }
+            Some("loft") => self.lofts += 1,
+            Some("object_create_box" | "extrude_polygon" | "revolve") => self.solids += 1,
+            Some("move_vertices" | "sculpt_stroke" | "sculpt_profile" | "shape_region" | "sculpt_grab") => self.refined = true,
+            Some("texture_define" | "texture_import" | "texture_map_set") => self.mapped = true,
+            Some("texture_create") => (),
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn suggest(&self, result: &mut Value, seen: &mut BTreeSet<&'static str>) {
+        if !result.is_object() || result.get("suggestion").is_some() {
+            return;
+        }
+        let (reason, intent) = if self.lofts >= 6 && !self.refined && seen.insert("lofts") {
+            ("Several lofts share a construction method. Where the silhouette needs asymmetry or folds, try refining the saved surface locally.", "surface refinement")
+        } else if self.solids >= 8 && seen.insert("contact") {
+            ("Several solids were built. If they meet, check which edges should compress, join or remain separate.", "layered contact")
+        } else if self.lofts + self.solids >= 12 && !self.mapped && seen.insert("finish") {
+            ("No detailed texture inputs seen in this run. If close views matter, consider texture scale and reflectance.", "material variation")
+        } else {
+            return;
+        };
+        result["suggestion"] = json!({"reason":reason,"request":{"command":"help","intent":intent}});
+    }
+}

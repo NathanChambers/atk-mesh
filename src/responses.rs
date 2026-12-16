@@ -107,11 +107,13 @@ pub fn compact(mut result: Value) -> Value {
                     | "preview_id"
                     | "committed"
                     | "new_defects_complete"
+                    | "unresolved_bindings"
                     | "counts"
                     | "validation"
                     | "history"
                     | "artifacts"
                     | "camera"
+                    | "suggestion"
                     | "operation"
                     | "topology"
                     | "geometry"
@@ -215,6 +217,44 @@ pub(super) fn slice(value: &Value, request: &Value) -> Result<Value, String> {
     )
 }
 
+fn context_names(names: Vec<&String>, query: Value) -> Value {
+    let count = names.len();
+    let sample = names.into_iter().take(SAMPLE_SIZE).collect::<Vec<_>>();
+    json!({"count":count,"names":sample,"query":query})
+}
+
+fn object_context(mesh: &Mesh, id: u64, record: &mut Value) {
+    let object = &mesh.objects[&id];
+    let mut landmarks = Vec::new();
+    for (name, landmark) in &mesh.landmarks {
+        if let crate::landmarks::Landmark::Bound { vertices } = landmark {
+            if !vertices.is_disjoint(&object.vertices) {
+                landmarks.push(name);
+            }
+        }
+    }
+    if !landmarks.is_empty() {
+        let names = landmarks.iter().take(SAMPLE_SIZE).collect::<Vec<_>>();
+        let query = json!({"command":"query_landmarks","names":names});
+        record["available_context"]["landmarks"] = context_names(landmarks, query);
+    }
+
+    let mut regions = Vec::new();
+    for component in mesh.components.values() {
+        let touches = component.faces.iter().any(|face| {
+            let first = mesh.faces.get(face).and_then(|ring| ring.first());
+            first.is_some_and(|v| object.vertices.contains(v))
+        });
+        if touches {
+            regions.push(&component.name);
+        }
+    }
+    if !regions.is_empty() {
+        let query = json!({"command":"query_components","object":id});
+        record["available_context"]["regions"] = context_names(regions, query);
+    }
+}
+
 pub(super) fn query_mesh(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value, String> {
     let (offset, limit) = page(request)?;
     let members = request
@@ -311,7 +351,9 @@ pub(super) fn query_mesh(mesh: &Mesh, request: &Value, revision: u64) -> Result<
                             let link = instance.instance.as_ref()?;
                             (link.master == *id).then(|| json!({"id":instance_id,"name":instance.name}))
                         }).collect();
-                        json!({"id":id,"name":object.name,"origin":object.origin,"vertex_count":object.vertices.len(),"smooth_angle":object.smooth_angle,"master_object":object.instance.as_ref().map(|link| link.master),"instance_count":instances.len(),"instances":instances,"primary_collection":mesh.primary_collections.get(id),"collections":mesh.collections.iter().filter(|(_,c)| c.objects.contains(id)).map(|(id,_)| *id).collect::<Vec<_>>()})
+                        let mut record = json!({"id":id,"name":object.name,"origin":object.origin,"vertex_count":object.vertices.len(),"smooth_angle":object.smooth_angle,"master_object":object.instance.as_ref().map(|link| link.master),"instance_count":instances.len(),"instances":instances,"primary_collection":mesh.primary_collections.get(id),"collections":mesh.collections.iter().filter(|(_,c)| c.objects.contains(id)).map(|(id,_)| *id).collect::<Vec<_>>()});
+                        object_context(mesh, *id, &mut record);
+                        record
                     },
                 );
             }
@@ -331,7 +373,20 @@ pub(super) fn query_mesh(mesh: &Mesh, request: &Value, revision: u64) -> Result<
         return Err("unknown or out-of-scope query IDs".into());
     }
     let next = offset.saturating_add(limit);
-    Ok(
-        json!({"revision":revision,"kind":kind,"items":records,"total":total,"offset":offset,"next_offset":if next < total {Some(next)} else {None}}),
-    )
+    let mut result = json!({"revision":revision,"kind":kind,"items":records,"total":total,"offset":offset,"next_offset":if next < total {Some(next)} else {None}});
+    if kind == "objects" {
+        let fixed = mesh.landmarks.iter().filter_map(|(name, landmark)| {
+            matches!(landmark, crate::landmarks::Landmark::Fixed { .. }).then_some(name)
+        }).collect::<Vec<_>>();
+        if !fixed.is_empty() {
+            let names = fixed.iter().take(SAMPLE_SIZE).collect::<Vec<_>>();
+            let query = json!({"command":"query_landmarks","names":names});
+            result["workspace_context"]["fixed_landmarks"] = context_names(fixed, query);
+        }
+        if !mesh.form_guides.is_empty() {
+            let guides = mesh.form_guides.keys().collect();
+            result["workspace_context"]["form_guides"] = context_names(guides, json!({"command":"query_form_guides"}));
+        }
+    }
+    Ok(result)
 }

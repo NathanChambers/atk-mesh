@@ -2,6 +2,59 @@ use atk_mesh::Document;
 use serde_json::json;
 
 #[test]
+fn thickness_preserves_outline_and_interpolates_across_sections() {
+    let mut doc = Document::empty();
+    doc.execute(json!({"command":"cube"})).unwrap();
+    let before = doc.execute(json!({"command":"save"})).unwrap();
+    let points = json!([[-1,0,0],[0,-1,0],[1,0,0]]);
+    let query = json!({"command":"query_form_guides","samples":true});
+    doc.execute(json!({"command":"form_guide_set","name":"lobe","points":points,"interpolation":"spline","thickness":{"direction":[0,0,2],"widths":[0,2,0]}})).unwrap();
+    let first = doc.execute(query.clone()).unwrap()["guides"][0].clone();
+    assert_eq!(first["envelope"][0][4][2], -0.5);
+    assert_eq!(first["envelope"][1][8][2], 1.0);
+    assert_eq!(first["envelope"][1][16][2], 0.0);
+    let capture = json!({"command":"capture","width":128,"height":128,"zoom":24,"yaw":90,"pitch":0,"form_guides":["lobe"]});
+    let narrow = doc.execute(capture.clone()).unwrap();
+    let mut underside = capture.clone();
+    underside["pitch"] = json!(-80);
+    let lower_view = doc.execute(underside.clone()).unwrap();
+    doc.execute(json!({"command":"form_guide_set","name":"lobe","thickness":{"direction":[0,0,1],"widths":[4]}})).unwrap();
+    let wide = doc.execute(query.clone()).unwrap()["guides"][0].clone();
+    assert_eq!(wide["samples"], first["samples"]);
+    assert_eq!(wide["envelope"][1][8][2], 2.0);
+    assert_ne!(doc.execute(capture).unwrap()["png_base64"], narrow["png_base64"]);
+    assert_ne!(doc.execute(underside).unwrap()["png_base64"], lower_view["png_base64"]);
+    doc.execute(json!({"command":"undo"})).unwrap();
+    assert_eq!(doc.execute(query.clone()).unwrap()["guides"][0], first);
+
+    let saved = doc.execute(json!({"command":"save"})).unwrap();
+    for key in ["faces", "vertices"] {
+        assert_eq!(saved["mesh"][key], before["mesh"][key]);
+    }
+    let mut reopened = Document::empty();
+    reopened.execute(json!({"command":"load","project":saved})).unwrap();
+    assert_eq!(reopened.execute(query.clone()).unwrap()["guides"][0], first);
+    for widths in [json!([]), json!([-1]), json!([1,2])] {
+        assert!(reopened.execute(json!({"command":"form_guide_set","name":"lobe","thickness":{"direction":[1,0,0],"widths":widths}})).is_err());
+    }
+    reopened.execute(json!({"command":"form_guide_set","name":"lobe","thickness":null})).unwrap();
+    assert!(reopened.execute(query).unwrap()["guides"][0].get("thickness").is_none());
+}
+
+#[test]
+fn padded_edge_closes_and_guide_capacity_is_independent_of_visibility() {
+    let mut doc = Document::empty();
+    for i in 0..64 {
+        doc.execute(json!({"command":"form_guide_set","name":format!("edge{i}"),"closed":true,"interpolation":"spline","points":[[0,0,0],[1,0,0],[1,0,1]],"thickness":{"direction":[0,1,0],"widths":[0,1,2]}})).unwrap();
+    }
+    let query = json!({"command":"query_form_guides","names":["edge0"],"samples":true});
+    let edge = doc.execute(query.clone()).unwrap();
+    assert_eq!(edge["guides"][0]["envelope"][1][20][1], 0.5);
+    assert!(doc.execute(json!({"command":"form_guide_set","name":"extra","points":[[0,0,0],[1,0,0]]})).is_err());
+    assert_eq!(doc.execute(query).unwrap(), edge);
+}
+
+#[test]
 fn spline_mode_preserves_controls_and_samples_open_and_closed_paths() {
     let mut document = Document::empty();
     let points = json!([[0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [2.0, 0.0, 0.0]]);
@@ -83,14 +136,15 @@ fn guides_round_trip_project_depth_and_overlay_without_touching_geometry() {
 }
 
 #[test]
-fn marked_example_batches_survive_reload_and_reject_invalid_axis_edits() {
-    for source in [
-        include_str!("../examples/model-markings/eye-socket.json"),
-        include_str!("../examples/model-markings/mounting-collar.json"),
-    ] {
+fn marked_guides_survive_reload_and_reject_invalid_axis_edits() {
+    for marking in ["edge_flow", "blended_transition", "attachment_footprint", "crisp_transition"] {
         let mut document = Document::empty();
-        let commands: Vec<serde_json::Value> = serde_json::from_str(source).unwrap();
-        for command in commands {
+        let points = json!([[0,0,0],[1,0,0],[1,1,0],[0,1,0]]);
+        for command in [
+            json!({"command":"form_guide_set","name":"rim","marking":marking,"closed":true,"points":points}),
+            json!({"command":"form_guide_set","name":"axis","marking":"attachment_axis","closed":false,"points":[[0,0,0],[0,0,1]]}),
+            json!({"command":"surface_add","name":"panel","points":points,"polygons":[[0,1,2,3]]}),
+        ] {
             document.execute(command).unwrap();
         }
         let query = json!({"command":"query_form_guides"});
@@ -99,8 +153,7 @@ fn marked_example_batches_survive_reload_and_reject_invalid_axis_edits() {
         let mut reopened = Document::empty();
         reopened.execute(json!({"command":"load","project":project})).unwrap();
         assert_eq!(reopened.execute(query.clone()).unwrap()["guides"], expected);
-        let name = &expected[0]["name"];
-        assert!(reopened.execute(json!({"command":"form_guide_set","name":name,"marking":"attachment_axis","closed":true})).is_err());
+        assert!(reopened.execute(json!({"command":"form_guide_set","name":"axis","marking":"attachment_axis","closed":true})).is_err());
         assert_eq!(reopened.execute(query).unwrap()["guides"], expected);
     }
 }

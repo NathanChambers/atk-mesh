@@ -418,6 +418,66 @@ async function checkedJson(response) {
     return data;
 }
 
+const techniques = element('techniques');
+techniques.querySelector('form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const intent = techniques.querySelector('input').value.trim();
+    const output = techniques.querySelector('[role="status"]');
+    const button = techniques.querySelector('button');
+    button.disabled = true;
+    output.textContent = 'Searching…';
+    try {
+        const data = await readJson('/api/techniques?intent=' + encodeURIComponent(intent));
+        const cards = data.result.techniques;
+        output.textContent = cards.length ? '' : 'Try describing a shape, contact or material. Use * to browse.';
+        for (const card of cards) {
+            const heading = document.createElement('strong');
+            heading.textContent = card.technique;
+            const description = document.createElement('p');
+            description.textContent = card.approach;
+            const commands = document.createElement('code');
+            commands.textContent = card.commands.join(' · ');
+            output.append(heading, description, commands);
+        }
+    } catch (error) {
+        output.textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
+});
+
+let explorerPaths = [];
+function meshStructure() {
+    const objects = viewer?.mesh?.objects ?? {};
+    const used = new Set();
+    const object = id => ({id, name: objects[id].name || id, members: [id]});
+    const groups = Object.entries(viewer?.mesh?.collections ?? {}).map(([id, collection]) => {
+        const members = collection.objects.map(String).filter(key => objects[key]);
+        members.forEach(key => used.add(key));
+        return {id: 'collection/' + id, name: collection.name, members, children: members.map(object)};
+    });
+    return [...groups, ...Object.keys(objects).filter(key => !used.has(key)).map(object)];
+}
+
+window.ATKExplorer?.mount({
+    tool: 'mesh',
+    current: () => workspaceTarget,
+    version: () => modelRevision,
+    assets: () => explorerPaths.map(id => {
+        const parts = id.replaceAll('\\', '/').replace(/^\.mesh\/workspaces\//, '').split('/');
+        const name = parts.pop();
+        return {id, name, folder: parts.join('/'), uri: 'atk://mesh/mesh-' + name};
+    }),
+    open: item => selectWorkspace(item.id),
+    structure: meshStructure,
+    select: part => { inspector.setOpen(true); inspector.selectObjects(part.members); },
+    actions: part => ({
+        Isolate: () => viewer.isolateObjects(part.members),
+        'Show all': () => viewer.showAllObjects(),
+        Frame: () => { if (part.members.length) viewer.frame(part.members[0]); }
+    })
+});
+
 async function discoverWorkspaces(options) {
     const data = await readJson('/workspaces', options);
     const firstDiscovery = workspaceMode === null;
@@ -428,10 +488,11 @@ async function discoverWorkspaces(options) {
     if (projectViewer === false) { return; }
 
     const paths = data.result.workspaces.map(workspace => workspace.path);
+    explorerPaths = paths;
     element('workspace-path').textContent = workspaceTarget ?? 'No workspace selected';
     element('workspace-path').title = workspaceTarget ?? '';
     projectBrowser.setWorkspaces(paths);
-    if (firstDiscovery && workspaceTarget === null && !new URLSearchParams(window.location.search).has('view_snapshots')) {
+    if (!window.ATKExplorer && firstDiscovery && workspaceTarget === null && !new URLSearchParams(window.location.search).has('view_snapshots')) {
         openWorkspacePicker();
     }
 }

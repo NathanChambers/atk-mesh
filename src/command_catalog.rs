@@ -1,11 +1,41 @@
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 
+// Top-level chart selection is distinct from chart definitions inside a recipe.
+fn chart_selector(command: &str) -> Option<&'static str> {
+    match command {
+        "inspect_structure" => Some("chart"),
+        "preview_structure" | "regenerate_structure" | "regenerate_feature" => Some("charts"),
+        _ => None,
+    }
+}
+
+pub(crate) fn validate_chart_selector(command: &str, request: &Value) -> Result<(), String> {
+    for key in ["chart", "charts"] {
+        if request.get(key).is_some() && chart_selector(command) != Some(key) {
+            return Err(format!("{command} does not support {key}. Use inspect_structure with chart or regenerate_structure/regenerate_feature with charts."));
+        }
+    }
+    Ok(())
+}
+
 pub fn cli_tools() -> &'static [Value] {
+    static PUBLIC: OnceLock<Vec<Value>> = OnceLock::new();
+    PUBLIC.get_or_init(crate::families::tools)
+}
+
+pub fn is_legacy_modeling_command(name: &str) -> bool {
+    crate::families::route(name).is_some()
+}
+
+pub(crate) fn native_tools() -> &'static [Value] {
     static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
     TOOLS.get_or_init(|| {
         let mut tools = legacy_tools();
         tools.extend([
+            tool("material_handoff", "Predict GLB and face-averaged vertex RGB material losses by assigned texture. Inspect incomplete UVs, omitted maps and color spaces.", json!({"type":"object","properties":{
+                "object":{"type":"integer"},"faces":{"type":"array","items":{"type":"integer"}},"region":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1},"revision":{"type":"integer"}
+            }})),
             tool("inspect_lasso", "Select visible faces by polygon overlap in a saved render and return a highlighted preview and camera.", json!({"type":"object","properties":{
                 "view_id":{"type":"integer"},"polygon":{"type":"array","minItems":3,"maxItems":128,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},"object":{"type":"integer"},"min_coverage":{"type":"number"},"min_pixels":{"type":"integer"}
             },"required":["view_id","polygon"]})),
@@ -23,11 +53,24 @@ pub fn cli_tools() -> &'static [Value] {
             tool("list_viewer_snapshots", "List saved mesh viewer snapshots.", json!({"type":"object"})),
             tool("viewer_snapshot", "Read a saved mesh viewer snapshot by its ID.", json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"]})),
         ]);
+        tools.extend(crate::cage::tools());
+        tools.extend(crate::fitting::tools());
+        tools.extend(crate::guide_fit::tools());
+        tools.extend(crate::surface_intent::tools());
+        tools.extend(crate::structure::tools());
+        tools.push(tool("probe_surface","Nearest point and optional ordered intersections from point to end. Choose one saved structure, frozen reference or live object.",json!({"type":"object","required":["point"],"properties":{"structure":{"type":"string"},"reference":{"type":"string"},"object":{"type":"integer"},"faces":{"type":"array"},"point":{"type":"array"},"end":{"type":"array"}}})));
+        tools.extend(crate::edge_flow::tools());
+        tools.push(crate::grab::schema());
+        tools.push(crate::edge_flow::profile::schema());
+        tools.extend(crate::remesh::tools());
+        tools.push(crate::material_bake::schema());
         tools.extend(crate::feedback::tools());
         tools.extend(crate::workflow::resource_tools());
         tools.push(crate::workflow::visual_brief::tool());
         tools.extend(crate::reconstruction::tools());
         tools.push(crate::help::tool());
+        tools.extend(crate::surface_build::tools());
+        crate::selections::advertise(&mut tools);
         tools.sort_unstable_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
         tools
     })

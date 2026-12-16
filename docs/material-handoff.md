@@ -1,0 +1,33 @@
+# Before transferring a finish
+
+Use the read-only `material_handoff` command through the CLI or the MCP tool of the same name. In an editor with a model open, run
+
+```powershell
+'{"command":"material_handoff"}' | ./target/release/atk-mesh-cli.exe --port 7879
+```
+
+Scope by `object`, `region` or `faces` to isolate a part. Use the saved revision to detect changes. Page by material with `offset` and `limit`. Counts above the items cover all scoped source polygons, including hidden ones. Unassigned polygons share the null texture row. Corner counts include shared vertices once per incident face. Texture names identify resources within this model revision.
+
+## Decide which channel to fix
+
+- **GLB** drops the binding on faces with missing UV corners. Inspect up to eight face IDs per group in `incomplete_uv_examples`, repair those UVs and query again. Opaque material maps use sRGB base colour, tangent normals with inverted green and linear roughness in green and metalness in blue. Opaque alpha becomes 1. Masked materials are unlit and only carry base colour and alpha. Use `texture_export` for channels in `export_separately`. Omitted roughness and metallic use the listed defaults.
+- **Vertex tint** uses display RGB values in Mesh. The GLB exporter passes those floats unchanged to COLOR_0, where a linear consumer can make midtones brighter. Vertex tint multiplies base colour. Compare a neutral swatch in the receiving renderer before adjusting the texture.
+- **Face-average RGB** describes importers that average display RGB over polygon corners before triangulation. Check missing corners against the importer fallback. Mixed faces flag varying paint or incomplete coverage. Assigned texture faces lose their image contribution even with perfect UVs.
+
+These predictions describe source bindings. Visibility selection, degenerate geometry, exporter failures, target shader overrides and runtime lighting still need inspection. Compare an actual exported artifact and the target render from a fixed camera.
+
+## Reuse a coating
+
+Run the [industrial paint batch](../tests/fixtures/industrial-paint.json) in a disposable workspace with the three names free. The batch defines or replaces `safety-amber` and temporarily uses `primer-roughness` and `primer-metallic`. Keep existing projects safe by choosing unique names before reuse.
+
+```powershell
+./target/release/atk-mesh-cli.exe --port 7879 --batch --input tests/fixtures/industrial-paint.json
+```
+
+This defines warm dielectric paint (display RGB 213, 128, 33, linear roughness 124/255, metallic zero). Assign it with `texture_assign` to a UV-mapped region, then query that region. One texel keeps the finish independent of scale. Start with unpainted corners for an untinted preview. Exposed metal needs its own material. The fixture is a transfer control, with no claims of measured paint properties.
+
+## Kestrel trial
+
+A disposable copy of cabin-v3 revision 38 (project SHA-256 `d9a722f084a9eb07ec93ac7c27742aa012d4c5feee39bf0c3190033214ad6f71`) gave 34,761 faces using one 4 by 4 Enamel base image, 120,818 painted corners, complete UV coverage, zero mixed faces and no normal or roughness or metallic maps. The GP1 `tools/bake-kestrel.py` path reads raw vertex colours in `triangles`, then changes selected finishes by object and coating in `put`. Averaging loses no within-face gradient on this revision. Changing just an image map cannot propagate to that baker. Report counts are before any baker omissions and generated hardware. No game files were changed.
+
+Run `cargo test --release --locked --test material_handoff --test appearance` for the recipe, actual GLB mask and opaque bindings, mixed corners, paging and appearance checks.

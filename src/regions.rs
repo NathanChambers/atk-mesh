@@ -55,6 +55,9 @@ pub(super) fn selection(mesh: &Mesh, request: &Value) -> Result<BTreeSet<u64>, S
         })
         .transpose()?;
     if faces.is_empty() {
+        if request.get("faces").is_some() {
+            return Err("empty faces selection. Omit faces to target the whole object".into());
+        }
         let object = object.ok_or("provide face, faces or object")?;
         faces.extend(
             mesh.faces
@@ -116,6 +119,53 @@ fn quality(points: [[f64; 3]; 3]) -> f64 {
     2.0 * 3.0_f64.sqrt() * twice_area / (dot(a, a) + dot(b, b) + dot(c, c)).max(f64::MIN_POSITIVE)
 }
 
+fn check_edges(
+    mesh: &Mesh,
+    input: &Value,
+    faces: &BTreeSet<u64>,
+    corners: &BTreeMap<u64, Vec<[f64; 3]>>,
+) -> Result<Vec<Value>, String> {
+    let checks = input.as_array().filter(|rows| rows.len() <= 256).ok_or("edge_checks needs up to 256 entries")?;
+    let adjacent = edges(mesh);
+    let mut results = Vec::new();
+    for check in checks {
+        let [a, b]: [u64; 2] = serde_json::from_value(check["edge"].clone()).map_err(|_| "edge requires two vertex IDs")?;
+        if a == b {
+            return Err("edge endpoints must be distinct".into());
+        }
+        let expected = check["expected"].as_str().unwrap_or("smooth");
+        if !matches!(expected, "smooth" | "split" | "open") || check.get("expected").is_some_and(|v| !v.is_string()) {
+            return Err("expected must be smooth, split or open".into());
+        }
+        let owners = adjacent.get(&(a.min(b), a.max(b))).map(Vec::as_slice).unwrap_or_default();
+        if !owners.is_empty() && !owners.iter().any(|id| faces.contains(id)) {
+            return Err(format!("edge [{a},{b}] lies outside the shading selection"));
+        }
+
+        let mut row = json!({"edge":[a,b],"faces":owners,"expected":expected});
+        let actual = match owners {
+            [] => "missing",
+            [_] => "open",
+            [left, right] => {
+                let corner = |id: &u64, vertex| {
+                    let index = mesh.faces[id].iter().position(|v| *v == vertex).unwrap();
+                    corners[id][index]
+                };
+                let angles = [a,b].map(|v| dot(corner(left, v), corner(right, v)).clamp(-1., 1.).acos().to_degrees());
+                let turn = dot(normals::face(mesh, &mesh.faces[left]), normals::face(mesh, &mesh.faces[right]));
+                row["face_turn_degrees"] = json!(turn.clamp(-1., 1.).acos().to_degrees());
+                row["normal_gap_degrees"] = json!(angles);
+                if angles.iter().any(|angle| *angle > 1e-5) { "split" } else { "smooth" }
+            }
+            _ => "nonmanifold",
+        };
+        row["actual"] = json!(actual);
+        row["passes"] = json!(actual == expected);
+        results.push(row);
+    }
+    Ok(results)
+}
+
 pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value, String> {
     let faces = selection(mesh, request)?;
     let threshold = number(request, "normal_threshold", 1.0)?;
@@ -173,9 +223,11 @@ pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Val
     });
     let issue_count = issues.len();
     issues.truncate(limit);
-    Ok(
-        json!({"revision":revision,"face_count":faces.len(),"max_normal_deviation_degrees":maximum_deviation,"max_face_planarity_error":maximum_planarity,"min_triangle_quality":minimum_quality,"normal_threshold":threshold,"quality_threshold":quality_threshold,"normal_warning_faces":normal_count,"low_quality_faces":quality_count,"issue_count":issue_count,"issues":issues,"omitted_issues":issue_count.saturating_sub(limit),"note":"Normal deviation is expected on curved smooth surfaces; inspect planar caps for unwanted bevel influence. Triangle quality ranges from 0 (degenerate) to 1 (equilateral)."}),
-    )
+    let mut report = json!({"revision":revision,"face_count":faces.len(),"max_normal_deviation_degrees":maximum_deviation,"max_face_planarity_error":maximum_planarity,"min_triangle_quality":minimum_quality,"normal_threshold":threshold,"quality_threshold":quality_threshold,"normal_warning_faces":normal_count,"low_quality_faces":quality_count,"issue_count":issue_count,"issues":issues,"omitted_issues":issue_count.saturating_sub(limit),"note":"Normal deviation is expected on curved smooth surfaces; inspect planar caps for unwanted bevel influence. Triangle quality ranges from 0 (degenerate) to 1 (equilateral)."});
+    if let Some(checks) = request.get("edge_checks") {
+        report["edge_checks"] = json!(check_edges(mesh, checks, &faces, &corner_normals)?);
+    }
+    Ok(report)
 }
 
 pub(super) struct PlanarRegion {

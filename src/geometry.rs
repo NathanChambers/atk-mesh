@@ -38,6 +38,14 @@ pub(super) fn segment_triangle(
     if det.abs() <= eps * length(direction) * length(e1) * length(e2) {
         return None;
     }
+    // A nonparallel line intersects the plane once. Keep an exact shared
+    // endpoint exact even when the determinant is near the parallel cutoff.
+    if t.contains(&a) {
+        return Some(a);
+    }
+    if t.contains(&b) {
+        return Some(b);
+    }
     let s = sub(a, t[0]);
     let u = dot(s, p) / det;
     let q = cross(s, e1);

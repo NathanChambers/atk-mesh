@@ -6,10 +6,17 @@ pub(super) const COMMAND: &str = "help";
 pub(super) fn tool() -> Value {
     crate::command_catalog::tool(
         COMMAND,
-        "Read the command help index or page through a named topic.",
+        "Find modeling techniques by intent. Supply family and optional action for focused input schemas, or read a topic.",
         json!({
             "type":"object",
-            "properties":{"all":{"type":"boolean"},"limit":{"type":"integer"},"offset":{"type":"integer"},"topic":{"type":"string"}}
+            "properties":{
+                "family":{"enum":["deform","connect","fit","retopologize","refine"]},
+                "action":{"type":"string"},
+                "object":{"type":"integer","description":"Scope intent to a saved mesh object."},
+                "region":{"enum":["selection"],"description":"Use the current vertex selection."},
+                "faces":{"type":"array","items":{"type":"integer"},"minItems":1},
+                "vertices":{"type":"array","items":{"type":"integer"},"minItems":1},
+                "intent":{"type":"string","description":"Modeling outcome or technique, e.g. attach folded ears to a head"},"all":{"type":"boolean"},"limit":{"type":"integer"},"offset":{"type":"integer"},"topic":{"type":"string"}}
         }),
     )
 }
@@ -55,7 +62,16 @@ fn topics() -> BTreeMap<String, (&'static str, &'static str)> {
     topics
 }
 
-pub(super) fn execute(request: &Value) -> Result<Value, String> {
+pub(super) fn execute(request: &Value, mesh: &crate::Mesh, revision: u64) -> Result<Value, String> {
+    if let Some(family) = request.get("family") {
+        return crate::families::explain(family.as_str().ok_or("family must be a string")?, request.get("action").map(|a|a.as_str().ok_or("action must be a string")).transpose()?);
+    }
+    if ["object", "region", "faces", "vertices"].iter().any(|key| request.get(key).is_some()) {
+        return crate::techniques::regional(mesh, request, revision);
+    }
+    if request.get("intent").is_some() {
+        return crate::techniques::search(request);
+    }
     let Some(topic) = request.get("topic") else {
         let all = request
             .get("all")
@@ -70,11 +86,12 @@ pub(super) fn execute(request: &Value) -> Result<Value, String> {
         }
 
         return Ok(json!({
+            "family_help":{"command":"help","family":"retopologize","action":"preview"},
             "tasks":{
-                "get_started":["minimal-example","project-integration"],
+                "get_started":["minimal-example","physical-construction","project-integration"],
                 "model_geometry":["reference-preparation","workflow","form-guides","joint-guides","semantic-form-guide-markings","editable-solids-and-subdivision","command-api","batch-commands"],
                 "finish_or_revise":["silhouette-and-finish-pass","saved-reference-reviews","reference-alignment"],
-                "model_characters":["layered-character-geometry","boundary-preserving-patch-edits","saved-reference-reviews"],
+                "model_characters":["form-guides","build-and-revise-an-eyelid-strip","layered-character-geometry","boundary-preserving-patch-edits","saved-reference-reviews"],
                 "sculpt_geometry":["local-sculpting","bounded-surface-cleanup"],
                 "inspect_and_review":["workspace-resources","capture-cameras","validation-render-modes","saved-reference-reviews"],
                 "plan_repeated_parts":["linked-mesh-instances"],
@@ -85,6 +102,7 @@ pub(super) fn execute(request: &Value) -> Result<Value, String> {
                 "export_assets":["export","export-verification"],
                 "report_cli_feedback":["cli-feedback"]
             },
+            "find_techniques":{"command":"help","intent":"connect a folded ear to the skull"},
             "read_topic":{"command":"help","topic":"minimal-example"},
             "all_topics":{"command":"help","all":true},
             "pagination":"Continue with next_offset until null."
@@ -93,7 +111,11 @@ pub(super) fn execute(request: &Value) -> Result<Value, String> {
     let topic = topic
         .as_str()
         .ok_or("topic must be a string")?;
-    let topic = if topic == "sculpt" { "local-sculpting" } else { topic };
+    let topic = match topic {
+        "sculpt" => "local-sculpting",
+        "capture" => "capture-cameras",
+        _ => topic,
+    };
     let topics = topics();
     let (title, text) = topics
         .get(topic)

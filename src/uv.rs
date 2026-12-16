@@ -26,6 +26,8 @@ pub struct Texture {
     pub rgba_base64: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alpha_cutoff: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub maps: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,7 +81,12 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         if let Some(value) = request.get("double_sided") {
             texture.double_sided = value.as_bool().ok_or("double_sided must be boolean")?;
         }
-        return Ok(json!({"texture":name,"filter":texture.filter.unwrap_or_default(),"double_sided":texture.double_sided}));
+        if let Some(value) = request.get("opacity") {
+            let opacity = serde_json::from_value(value.clone()).map_err(|_| "opacity must be numeric or null")?;
+            validate_opacity(opacity, texture.alpha_cutoff)?;
+            texture.opacity = opacity;
+        }
+        return Ok(json!({"texture":name,"opacity":texture.opacity,"filter":texture.filter.unwrap_or_default(),"double_sided":texture.double_sided}));
     }
     if command == "texture_define" {
         if request.get("object").is_some() {
@@ -301,8 +308,58 @@ pub(super) fn query(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value
     )
 }
 
+#[derive(Default)]
+struct Density {
+    world_area: f64,
+    pixel_area: f64,
+    measured: usize,
+    singular: usize,
+    worst: Option<(f64, u64, [u64; 3])>,
+}
+
+impl Density {
+    fn measure(&mut self, mesh: &Mesh, face: u64, vertices: [u64; 3], size: [u32; 2]) {
+        use crate::geometry::{cross, dot, length, sub};
+        let [a, b, c] = vertices.map(|id| mesh.vertices[&id]);
+        let [p, q, r] = vertices.map(|id| mesh.uvs[&face][&id]);
+        let u = sub(b, a);
+        let v = sub(c, a);
+        let world = length(cross(u, v));
+        let pixel_delta = |uv: [f64; 2]| [(uv[0] - p[0]) * size[0] as f64, (uv[1] - p[1]) * size[1] as f64, 0.];
+        let s = pixel_delta(q);
+        let t = pixel_delta(r);
+        let pixels = length(cross(s, t));
+        if world <= 0. || pixels <= 0. {
+            self.singular += 1;
+            return;
+        }
+
+        // The normalized trace of the metric change is sigma_max/sigma_min plus its reciprocal.
+        let trace = (dot(v,v) * dot(s,s) + dot(u,u) * dot(t,t) - 2. * dot(u,v) * dot(s,t)) / (world * pixels);
+        let ratio = 0.5 * (trace.max(2.) + (trace * trace - 4.).max(0.).sqrt());
+        if !ratio.is_finite() {
+            self.singular += 1;
+            return;
+        }
+        self.world_area += world;
+        self.pixel_area += pixels;
+        self.measured += 1;
+        if self.worst.is_none_or(|(previous, _, _)| ratio > previous) {
+            self.worst = Some((ratio, face, vertices));
+        }
+    }
+}
+
 pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value, String> {
     let targets = faces(mesh, request)?;
+    let resolution: Option<[u32; 2]> = request.get("resolution").map(|value| {
+        serde_json::from_value(value.clone()).map_err(|_| "resolution requires [width,height] in pixels")
+    }).transpose()?;
+    if resolution.is_some_and(|size| size.contains(&0)) {
+        return Err("resolution dimensions must be positive".into());
+    }
+    let mut density = Density::default();
+    let mut unsized_faces = 0;
     let mut missing = 0;
     let mut degenerate = 0;
     let mut mirrored = 0;
@@ -321,10 +378,17 @@ pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Val
             .any(|vertex| uv[vertex].iter().any(|value| *value < 0.0 || *value > 1.0));
         let mut flat = false;
         let mut flipped = false;
-        for i in 1..face.len() - 1 {
-            let a = uv[&face[0]];
-            let b = uv[&face[i]];
-            let c = uv[&face[i + 1]];
+        let size = resolution.or_else(|| {
+            let texture = mesh.textures.get(mesh.face_textures.get(id)?)?;
+            Some([texture.width as u32, texture.height as u32])
+        });
+        unsized_faces += usize::from(size.is_none());
+        for triangle in crate::normals::triangles(mesh, face) {
+            let vertices = triangle.map(|index| face[index]);
+            if let Some(size) = size {
+                density.measure(mesh, *id, vertices, size);
+            }
+            let [a,b,c] = vertices.map(|vertex| uv[&vertex]);
             let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
             flat |= area.abs() < 1e-12;
             flipped |= area < -1e-12;
@@ -341,9 +405,14 @@ pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Val
     let (offset, limit) = crate::responses::page(request)?;
     let next = offset.saturating_add(limit);
     let page: Vec<_> = issues.iter().skip(offset).take(limit).collect();
-    Ok(
-        json!({"revision":revision,"faces":targets.len(),"missing_uv_faces":missing,"degenerate_uv_faces":degenerate,"mirrored_uv_faces":mirrored,"outside_unit_square_faces":outside,"issues":page,"total":issues.len(),"offset":offset,"next_offset":if next < issues.len() {Some(next)} else {None},"notes":"Mirroring, tiling and overlapping UVs may be intentional. Overlap and distortion are not automatically classified. No UV values are repaired or generated."}),
-    )
+    let texels = (density.world_area > 0.).then(|| (density.pixel_area / density.world_area).sqrt());
+    let worst = density.worst.map(|(ratio,face,vertices)| json!({"ratio":ratio,"face":face,"vertices":vertices}));
+    Ok(json!({"revision":revision,"faces":targets.len(),"missing_uv_faces":missing,"degenerate_uv_faces":degenerate,
+        "mirrored_uv_faces":mirrored,"outside_unit_square_faces":outside,"issues":page,"total":issues.len(),
+        "offset":offset,"next_offset":if next < issues.len() {Some(next)} else {None},
+        "density":{"resolution":resolution,"texels_per_unit":texels,"worst_stretch":worst,"measured_triangles":density.measured,
+            "singular_triangles":density.singular,"unscaled_faces":unsized_faces,"complete":missing + unsized_faces + density.singular == 0},
+        "notes":"Density uses specified dimensions or assigned texture sizes. Mirroring and tiling can be intentional. Overlap is not classified."}))
 }
 
 pub(super) fn reconcile(mesh: &mut Mesh) {
@@ -438,7 +507,20 @@ pub(super) fn validate(mesh: &Mesh) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_opacity(value: Option<f64>, cutoff: Option<f64>) -> Result<(), String> {
+    if let Some(opacity) = value {
+        if !(0.0..=1.0).contains(&opacity) {
+            return Err("opacity must be between 0 and 1".into());
+        }
+        if cutoff.is_some() {
+            return Err("choose opacity or alpha_cutoff".into());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn pixels(texture: &Texture) -> Result<Vec<u8>, String> {
+    validate_opacity(texture.opacity, texture.alpha_cutoff)?;
     if texture.alpha_cutoff.is_some_and(|cutoff| !(0.0..=1.0).contains(&cutoff)) {
         return Err("alpha_cutoff must be between 0 and 1".into());
     }
@@ -492,6 +574,7 @@ pub(super) fn import_png(bytes: &[u8]) -> Result<Texture, String> {
         width,
         height,
         rgba_base64: base64::encode(&rgba),
+        opacity: None,
         alpha_cutoff: None,
         maps: BTreeMap::new(),
         paint: None,

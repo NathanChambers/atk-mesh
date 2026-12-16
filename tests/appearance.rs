@@ -1,5 +1,8 @@
 mod common;
 
+#[path = "support/texture_mesh.rs"]
+mod texture_mesh;
+
 use atk_mesh::{Document, base64, session::Session};
 use serde_json::{Value, json};
 
@@ -351,7 +354,7 @@ fn exported_material(document: &mut Document) -> (Value, Value) {
 
 #[test]
 fn material_settings_preserve_legacy_filter_and_control_back_face_culling() {
-    let project: Value = serde_json::from_str(include_str!("fixtures/texturing/panel/project.json")).unwrap();
+    let project = texture_mesh::project(include_str!("fixtures/panel-geometry.json"));
     let mut panel = Document::empty();
     panel.execute(json!({"command":"load","project":project})).unwrap();
     let create = json!({"command":"texture_create","texture":"leaf","width":2,"height":2,"color":[1,1,1,1]});
@@ -390,7 +393,7 @@ fn material_settings_preserve_legacy_filter_and_control_back_face_culling() {
 
 #[test]
 fn capture_reports_depth_visible_orientation_and_projected_feature_width() {
-    let project: Value = serde_json::from_str(include_str!("fixtures/texturing/panel/project.json")).unwrap();
+    let project = texture_mesh::project(include_str!("fixtures/panel-geometry.json"));
     let mut document = Document::empty();
     document.execute(json!({"command":"load","project":project})).unwrap();
     let capture = |document: &mut Document, yaw, threshold| {
@@ -427,4 +430,22 @@ fn minified_linear_material_matches_the_average_of_a_repeating_checker() {
     document.execute(json!({"command":"texture_define","name":"pattern","width":1,"height":1,"rgba_base64":base64::encode(&[128,0,128,255])})).unwrap();
     let average = image(&document.execute(camera).unwrap()).1;
     assert_eq!(linear,average);
+}
+
+#[test]
+fn uniform_blend_composites_over_the_surface_behind_it() {
+    let mut doc = Document::default();
+    front_uvs(&mut doc);
+    doc.execute(json!({"command":"texture_define","name":"cover","width":1,"height":1,"rgba_base64":"/wAA/w=="})).unwrap();
+    doc.execute(json!({"command":"texture_assign","faces":[2],"texture":"cover"})).unwrap();
+    let mut pixel = |opacity: f64| {
+        doc.execute(json!({"command":"texture_settings","texture":"cover","opacity":opacity})).unwrap();
+        let frame = doc.execute(json!({"command":"capture","mode":"textured","width":128,"height":128,"yaw":0,"pitch":0,"zoom":50})).unwrap();
+        let (width, pixels) = image(&frame);
+        pixels[(64 * width + 64) * 3 + 2]
+    };
+    let behind = pixel(0.0);
+    let front = pixel(1.0);
+    assert_ne!(front, behind);
+    assert_eq!(pixel(0.5), ((u16::from(front) + u16::from(behind) + 1) / 2) as u8);
 }

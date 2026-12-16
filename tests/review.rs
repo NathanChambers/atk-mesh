@@ -10,6 +10,39 @@ fn send(session: &mut Session, request: Value) -> Value {
 }
 
 #[test]
+fn saved_shading_checks_distinguish_intentional_and_unexpected_splits() {
+    let root = std::env::temp_dir().join(format!("mesh-shading-review-{}", std::process::id()));
+    common::write_cube_project(&root);
+    let mut session = Session::open_workspace(root.clone()).unwrap();
+    let shading = json!({"object":1,"edge_checks":[{"edge":[1,2]},{"edge":[2,3],"expected":"split"}]});
+    let views = json!([
+        {"name":"Clay","mode":"shaded","view":{"yaw":30,"pitch":15,"width":128,"height":128}},
+        {"name":"Wire","mode":"topology","view":{"yaw":30,"pitch":15,"width":128,"height":128}},
+        {"name":"Colour","mode":"textured","view":{"yaw":30,"pitch":15,"width":128,"height":128}}
+    ]);
+    send(&mut session, json!({"command":"review_define","name":"fold","views":views,"shading":shading}));
+    let run = |session: &mut Session| {
+        let reply = send(session, json!({"command":"review_run","name":"fold"}));
+        let path = reply["result"]["artifacts"]["report"]["path"].as_str().unwrap();
+        serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()
+    };
+    let before = run(&mut session);
+    let checks = &before["shading"]["edge_checks"];
+    assert_eq!(checks[0]["actual"], "split");
+    assert_eq!(checks[0]["normal_gap_degrees"], json!([90.0,90.0]));
+    assert_eq!(checks[0]["passes"], false);
+    assert_eq!(checks[1]["passes"], true);
+    send(&mut session, json!({"command":"shade_smooth","object":1,"angle":120}));
+    let stale = session.execute(json!({"command":"review_run","name":"fold","revision":before["revision"]}));
+    assert_eq!(stale["ok"], false);
+    let after = run(&mut session);
+    assert_eq!(after["shading"]["edge_checks"][0]["actual"], "smooth");
+    assert_eq!(after["views"]["view_1"]["camera"], before["views"]["view_1"]["camera"]);
+    drop(session);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn named_perspective_views_repeat_at_the_same_cameras() {
     let root = std::env::temp_dir().join(format!("mesh-named-views-{}", std::process::id()));
     common::write_cube_project(&root);
@@ -18,6 +51,7 @@ fn named_perspective_views_repeat_at_the_same_cameras() {
     for (name, position) in [("Outer side",[4,0,0]),("Front quarter",[3,1,4]),("Rear quarter",[3,1,-4])] {
         views.push(json!({"name":name,"view":{"projection":"perspective","position":position,"target":[0,0,0],"width":160,"height":120}}));
     }
+    views[2]["mode"] = json!("lit_vertex_colors");
     views[1]["mode"] = json!("reflection_stripes");
     views[1]["visibility"] = json!({"solo_objects":[1]});
     send(&mut session, json!({"command":"review_define","name":"boot","views":views}));
@@ -78,6 +112,7 @@ fn named_anatomy_views_share_fixed_targets_and_report_depth_changes() {
     };
     let initial = read_report(&mut session);
     assert!(initial["views"]["view_1"]["landmark_pairs"][0]["actual_pixel"].is_null());
+    assert_eq!(initial["views"]["view_1"]["landmark_pairs"][0]["status"], "unbound");
     assert_eq!(initial["views"]["view_2"]["form_guides"][0]["name"], "profile");
 
     send(&mut session, json!({"command":"landmark_set","name":"nose mesh","vertices":[1,2,3,4,5,6,7,8]}));
@@ -88,6 +123,7 @@ fn named_anatomy_views_share_fixed_targets_and_report_depth_changes() {
     let after = read_report(&mut session);
     let before_front = &before["views"]["view_1"]["landmark_pairs"][0];
     let after_front = &after["views"]["view_1"]["landmark_pairs"][0];
+    assert_eq!(after_front["status"], "resolved");
     let before_profile = &before["views"]["view_2"]["landmark_pairs"][0];
     let after_profile = &after["views"]["view_2"]["landmark_pairs"][0];
     assert_eq!(after_front["pixel_delta"], before_front["pixel_delta"]);

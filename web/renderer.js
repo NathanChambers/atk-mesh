@@ -417,7 +417,7 @@ export class ModelViewer {
                 const pixels = Uint8Array.from(atob(texture.maps[channel]), character => character.charCodeAt(0));
                 maps[channel] = this.createTexture(texture.width, texture.height, pixels, texture.filter);
             }
-            this.textures.set(name, { handle, maps, singleSided: texture.double_sided === false, alphaCutoff: texture.alpha_cutoff ?? -1, key: JSON.stringify(texture) });
+            this.textures.set(name, { handle, maps, singleSided: texture.double_sided === false, opacity: texture.opacity ?? 1, alphaCutoff: texture.alpha_cutoff ?? -1, key: JSON.stringify(texture) });
         }
     }
 
@@ -875,6 +875,24 @@ export class ModelViewer {
                 addVertex(samples[i]);
                 addVertex(samples[(i + 1) % samples.length]);
             }
+            if (guide.thickness) {
+                const { direction, widths } = guide.thickness;
+                const steps = count / (guide.closed ? guide.points.length : guide.points.length - 1);
+                const unit = direction.map(value => value / Math.hypot(...direction));
+                for (const sign of [-1, 1]) {
+                    const side = samples.map((point, index) => {
+                        const span = Math.floor(index / steps);
+                        const start = widths[span % widths.length];
+                        const end = widths[(span + 1) % widths.length];
+                        const width = start + (end - start) * (index % steps) / steps;
+                        return point.map((value, axis) => value + sign * unit[axis] * width / (2 * this.scale));
+                    });
+                    for (let i = 0; i < count; i++) {
+                        addVertex(side[i]);
+                        addVertex(side[(i + 1) % side.length]);
+                    }
+                }
+            }
             for (const [i, frame] of (guide.joints ?? []).entries()) {
                 const pivot = samples[i];
                 const endpoint = (vector, sign) => pivot.map((value, axis) => value + sign * vector[axis] / this.scale);
@@ -905,26 +923,47 @@ export class ModelViewer {
             return;
         }
 
+        const translucent = [];
         for (const group of this.groups) {
             if (this.isObjectVisible(group.object) === false) { continue; }
-            if (edges === false) {
-                const texture = this.textures.get(group.texture);
-                this.gl.activeTexture(this.gl.TEXTURE0);
-                this.gl.bindTexture(this.gl.TEXTURE_2D, texture?.handle || this.fallbackTexture);
-                this.gl.uniform1i(this.locations.hasTexture, texture !== undefined);
-                this.gl.uniform1i(this.locations.singleSided, texture?.singleSided === true);
-                this.gl.uniform1f(this.locations.alphaCutoff, texture?.alphaCutoff ?? -1);
-                for (const [index, channel] of ['normal', 'roughness', 'metallic', 'specular'].entries()) {
-                    const handle = texture?.maps?.[channel];
-                    const title = channel[0].toUpperCase() + channel.slice(1);
-                    this.gl.activeTexture(this.gl.TEXTURE0 + index + 1);
-                    this.gl.bindTexture(this.gl.TEXTURE_2D, handle || this.fallbackTexture);
-                    this.gl.uniform1i(this.locations[channel + 'Image'], index + 1);
-                    this.gl.uniform1i(this.locations['has' + title], handle !== undefined);
-                }
-                this.gl.activeTexture(this.gl.TEXTURE0);
+            const opacity = this.textures.get(group.texture)?.opacity ?? 1;
+            if (edges === false && opacity < 1) {
+                if (opacity > 0) { translucent.push(group); }
+                continue;
             }
-            this.gl.drawArrays(mode, edges === true ? group.edgeFirst : group.first, edges === true ? group.edgeCount : group.count);
+            this.drawGroup(mode, edges, group);
         }
+        if (translucent.length === 0) { return; }
+        const gl = this.gl;
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+        gl.depthMask(false);
+        for (const group of translucent) {
+            gl.blendColor(0, 0, 0, this.textures.get(group.texture).opacity);
+            this.drawGroup(mode, edges, group);
+        }
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+    }
+
+    drawGroup(mode, edges, group) {
+        if (edges === false) {
+            const texture = this.textures.get(group.texture);
+            this.gl.activeTexture(this.gl.TEXTURE0);
+            this.gl.bindTexture(this.gl.TEXTURE_2D, texture?.handle || this.fallbackTexture);
+            this.gl.uniform1i(this.locations.hasTexture, texture !== undefined);
+            this.gl.uniform1i(this.locations.singleSided, texture?.singleSided === true);
+            this.gl.uniform1f(this.locations.alphaCutoff, texture?.alphaCutoff ?? -1);
+            for (const [index, channel] of ['normal', 'roughness', 'metallic', 'specular'].entries()) {
+                const handle = texture?.maps?.[channel];
+                const title = channel[0].toUpperCase() + channel.slice(1);
+                this.gl.activeTexture(this.gl.TEXTURE0 + index + 1);
+                this.gl.bindTexture(this.gl.TEXTURE_2D, handle || this.fallbackTexture);
+                this.gl.uniform1i(this.locations[channel + 'Image'], index + 1);
+                this.gl.uniform1i(this.locations['has' + title], handle !== undefined);
+            }
+            this.gl.activeTexture(this.gl.TEXTURE0);
+        }
+        this.gl.drawArrays(mode, edges === true ? group.edgeFirst : group.first, edges === true ? group.edgeCount : group.count);
     }
 }

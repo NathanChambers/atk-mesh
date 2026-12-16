@@ -41,6 +41,9 @@ pub(super) fn validate(mesh: &Mesh) -> Result<(), String> {
 
 pub(super) fn resolve_request(mesh: &Mesh, mut request: Value) -> Result<Value, String> {
     let command = request["command"].as_str().unwrap_or("");
+    if matches!(command, "extract_surface" | "profile_perimeter") && request["region"].is_object() {
+        return Ok(request);
+    }
     if construction::generator(command)
         || command.starts_with("region_")
         || command == "select_region"
@@ -62,7 +65,8 @@ pub(super) fn resolve_request(mesh: &Mesh, mut request: Value) -> Result<Value, 
         let id = construction::named(mesh, name)?;
         if !matches!(
             command,
-            "delete_faces"
+            "extract_surface" | "extrude" | "extrude_cage" | "thicken" | "reroute_edge_flow" | "preview_patch"
+                | "delete_faces"
                 | "dissolve_region"
                 | "shade_region"
                 | "inspect_region"
@@ -77,6 +81,7 @@ pub(super) fn resolve_request(mesh: &Mesh, mut request: Value) -> Result<Value, 
                 | "uv_unwrap"
                 | "uv_pack"
                 | "query_uv"
+                | "material_handoff"
                 | "inspect_uv"
                 | "capture_uv"
                 | "texture_assign"

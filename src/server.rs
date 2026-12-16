@@ -1,3 +1,5 @@
+#[path = "../web/explorer.rs"]
+mod explorer;
 mod build_identity;
 #[allow(dead_code)]
 mod mcp;
@@ -131,6 +133,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bind_ip = if lan { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
     let listener = TcpListener::bind((bind_ip, port))?;
     let jobs = workspace.as_deref().map(|path| batch_jobs::Jobs::new(Path::new(path)));
+    let editor_path = workspace.as_ref().map(PathBuf::from);
     let host = if let Some(workspace) = workspace {
         WorkspaceHost::open_editor(PathBuf::from(workspace), debug_session || compress_recordings, true)?
     } else {
@@ -153,10 +156,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let host = Arc::new(Mutex::new(host));
     let mut lease = jobs.as_ref().map(|_| EditorLease::new(Duration::from_secs(idle_seconds), keep_open));
     listener.set_nonblocking(lease.is_some())?;
+    if let (Some(lease), Some(path)) = (&mut lease, editor_path) {
+        let path = path.canonicalize()?;
+        let endpoint = path.join(".mesh-editor.port");
+        if endpoint.try_exists()? {
+            std::fs::remove_file(&endpoint)?;
+        }
+        let mut file = std::fs::File::create_new(endpoint)?;
+        write!(file, "{port}")?;
+        lease.workspace = Some(path);
+    }
     loop {
         if let (Some(lease), Some(jobs)) = (&mut lease, &jobs)
             && lease.should_exit(jobs.activity())
         {
+            if let Some(path) = &lease.workspace {
+                let _ = std::fs::remove_file(path.join(".mesh-editor.port"));
+            }
             return Ok(());
         }
         match listener.accept() {
@@ -446,6 +462,19 @@ fn handle(
                 ),
             }
         }
+        ["GET", "/explorer.js", _] if matches!(&host, WorkspaceHost::Viewer { .. }) =>
+            (200, "text/javascript", include_str!("../web/explorer.js").to_owned()),
+        ["GET", "/api/techniques", _] if matches!(&host, WorkspaceHost::Viewer { .. }) => {
+            let result = query.strip_prefix("intent=").ok_or_else(|| "expected intent".to_owned())
+                .and_then(|value| decode_query(value, "intent"))
+                .and_then(|intent| atk_mesh::discover_techniques(&json!({"intent":intent})));
+            match result {
+                Ok(result) => (200, "application/json", json!({"ok":true,"result":result}).to_string()),
+                Err(error) => (400, "application/json", json!({"ok":false,"error":error}).to_string()),
+            }
+        }
+        ["GET", "/api/explorer", _] if matches!(&host, WorkspaceHost::Viewer { .. }) =>
+            (200, "application/json", explorer::snapshot(capture_root(host).unwrap(), "mesh")),
         ["GET", path, _] if matches!(&host, WorkspaceHost::Viewer { .. }) => viewer_asset(path),
         _ => (404, "text/plain", "Not found".into()),
     };
@@ -600,6 +629,10 @@ fn parse_workspace_query(query: &str) -> Result<Option<String>, String> {
     let value = query
         .strip_prefix("workspace=")
         .ok_or("expected a workspace query parameter")?;
+    decode_query(value, "workspace path").map(Some)
+}
+
+fn decode_query(value: &str, field: &str) -> Result<String, String> {
     let mut bytes = value.bytes();
     let mut decoded = Vec::with_capacity(value.len());
     while let Some(byte) = bytes.next() {
@@ -617,13 +650,12 @@ fn parse_workspace_query(query: &str) -> Result<Option<String>, String> {
             byte => byte,
         };
         if byte.is_ascii_control() {
-            return Err("workspace path must not contain control characters".into());
+            return Err(format!("{field} must not contain control characters"));
         }
         decoded.push(byte);
     }
     String::from_utf8(decoded)
-        .map(Some)
-        .map_err(|_| "workspace path must be UTF-8".into())
+        .map_err(|_| format!("{field} must be UTF-8"))
 }
 
 fn execute_command(session: &mut Session, command: Value, snapshot: bool) -> Value {
@@ -640,8 +672,12 @@ fn execute_batch(session: &mut Session, commands: Vec<Value>, snapshots: bool) -
     }
 
     let mut replies = Vec::with_capacity(commands.len());
+    let mut bindings = atk_mesh::composition::Bindings::default();
     for command in commands {
-        let reply = execute_command(session, command, snapshots);
+        let mut reply = session.execute_step(command, &mut bindings);
+        if snapshots {
+            reply["debug_state"] = session.state();
+        }
         let failed = reply["ok"] != true || reply["recording_error"].is_string();
         replies.push(reply);
         if failed {

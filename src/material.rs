@@ -172,6 +172,36 @@ pub(super) fn frame(points: [[f64; 3]; 3], uvs: [[f64; 2]; 3]) -> Option<[[f64; 
     ])
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Studio {
+    yaw: (f64, f64),
+    gain: f64,
+}
+
+impl Studio {
+    // Two broad light panels for reading the curvature of clear skins in tint previews.
+    pub(super) fn clear_surface(self, normal: [f64; 3], view: [f64; 3], tint: [u8; 3]) -> [u8; 3] {
+        let view = unit(view);
+        let alignment = dot(normal, view);
+        let [x, y, z]: [f64; 3] = std::array::from_fn(|i| 2.0 * alignment * normal[i] - view[i]);
+        let (sin, cos) = self.yaw;
+        let horizontal = x * cos - z * sin;
+        let overhead = 1.0 - smoothstep(0.045, 0.095, (y - 0.78).abs());
+        let side = 1.0 - smoothstep(0.025, 0.055, (horizontal + 0.44).abs());
+        let light = (overhead + side * 0.7 + (1.0 - alignment.abs()).powi(5)).clamp(0.0, 1.0);
+        tint.map(|channel| {
+            let base = f64::from(channel) * 0.42;
+            (base + (255.0 - base) * light).round() as u8
+        })
+    }
+
+    pub(super) fn parse(request: &serde_json::Value) -> Result<Self, String> {
+        let angle = request.get("light_yaw").map_or(Ok(0.0), |v| v.as_f64().ok_or("expected light_yaw in degrees"))?;
+        let stops = request.get("exposure").map_or(Ok(0.0), |v| v.as_f64().filter(|x| x.abs() <= 6.).ok_or("exposure must be -6..6 stops"))?;
+        Ok(Self { yaw: angle.to_radians().sin_cos(), gain: stops.exp2() })
+    }
+}
+
 pub(super) fn shade(
     material: Option<&Prepared>,
     uv: [f64; 2],
@@ -181,6 +211,7 @@ pub(super) fn shade(
     frame: Option<[[f64; 3]; 2]>,
     view: [f64; 3],
     back_facing: bool,
+    studio: Studio,
 ) -> [u8; 3] {
     let sample = |name: &str, default: [f64; 3]| {
         material.map_or(default, |material| {
@@ -226,7 +257,9 @@ pub(super) fn shade(
         ([4.0, 2.0, 1.0], 0.27),
         ([1.0, 3.0, -4.0], 0.38),
     ] {
-        let light = unit(direction);
+        let (s, c) = studio.yaw;
+        let [x, y, z] = direction;
+        let light = unit([x*c + z*s, y, z*c - x*s]);
         let light_facing = dot(n, light);
         if light_facing <= 0.0 {
             continue;
@@ -273,7 +306,7 @@ pub(super) fn shade(
             + radiance * environment_specular
     });
 
-    let mut mapped = linear;
+    let mut mapped = linear.map(|c| c * studio.gain);
     let peak = mapped.into_iter().fold(f64::NEG_INFINITY, f64::max);
     if peak >= 0.76 {
         let compressed_peak = 1.0 - 0.0576 / (peak - 0.52);

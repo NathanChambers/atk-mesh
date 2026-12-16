@@ -1,0 +1,43 @@
+[
+  {
+    "command": "texture_define",
+    "name": "safety-amber",
+    "width": 1,
+    "height": 1,
+    "rgba_base64": "1YAh/w=="
+  },
+  {
+    "command": "texture_define",
+    "name": "primer-roughness",
+    "width": 1,
+    "height": 1,
+    "rgba_base64": "fHx8/w=="
+  },
+  {
+    "command": "texture_define",
+    "name": "primer-metallic",
+    "width": 1,
+    "height": 1,
+    "rgba_base64": "AAAA/w=="
+  },
+  {
+    "command": "texture_map_set",
+    "texture": "safety-amber",
+    "channel": "roughness",
+    "source_texture": "primer-roughness"
+  },
+  {
+    "command": "texture_remove",
+    "texture": "primer-roughness"
+  },
+  {
+    "command": "texture_map_set",
+    "texture": "safety-amber",
+    "channel": "metallic",
+    "source_texture": "primer-metallic"
+  },
+  {
+    "command": "texture_remove",
+    "texture": "primer-metallic"
+  }
+]

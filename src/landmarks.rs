@@ -105,6 +105,68 @@ fn describe(mesh: &Mesh, name: &str, landmark: &Landmark) -> Value {
     result
 }
 
+pub(super) fn binding_audit(before: &Mesh, after: &Mesh) -> Vec<Value> {
+    let mut rows = Vec::new();
+    let mut replacements = std::collections::BTreeMap::new();
+    for landmark in before.landmarks.values() {
+        let Landmark::Bound { vertices } = landmark else { continue };
+        for id in vertices {
+            if !after.vertices.contains_key(id) && let Some(point) = before.vertices.get(id) {
+                replacements.entry(point.map(f64::to_bits)).or_insert_with(Vec::new);
+            }
+        }
+    }
+    if !replacements.is_empty() {
+        for (id, point) in &after.vertices {
+            if !before.vertices.contains_key(id) && let Some(ids) = replacements.get_mut(&point.map(f64::to_bits)) {
+                ids.push(*id);
+            }
+        }
+    }
+
+    for (name, landmark) in &before.landmarks {
+        let Landmark::Bound { vertices } = landmark else { continue };
+        let current = after.landmarks.get(name);
+        let mut row = json!({"name":name,"before":vertices});
+        let Some(Landmark::Bound { vertices: next }) = current else {
+            row["status"] = json!(if current.is_some() { "detached" } else { "removed" });
+            rows.push(row);
+            continue;
+        };
+
+        let mut missing = Vec::new();
+        let mut ambiguous = false;
+        for id in next {
+            if after.vertices.contains_key(id) {
+                continue;
+            }
+            let mut loss = json!({"vertex":id});
+            if let Some(point) = before.vertices.get(id)
+                && let Some(candidates) = replacements.get(&point.map(f64::to_bits))
+            {
+                ambiguous |= candidates.len() > 1;
+                loss["coincident_candidates"] = json!(candidates.iter().take(8).collect::<Vec<_>>());
+                loss["candidate_count"] = json!(candidates.len());
+            }
+            missing.push(loss);
+        }
+        let status = if ambiguous {
+            "ambiguous"
+        } else if !missing.is_empty() {
+            "missing"
+        } else if next != vertices {
+            "rebound"
+        } else {
+            "retained"
+        };
+        row["status"] = json!(status);
+        row["after"] = json!(next);
+        row["missing"] = json!(missing);
+        rows.push(row);
+    }
+    rows
+}
+
 pub(super) fn query(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value, String> {
     let mut landmarks = Vec::new();
     if let Some(value) = request.get("names") {
@@ -175,12 +237,20 @@ pub(super) fn overlay(mesh: &Mesh, request: &Value, camera: &Camera, result: &mu
             Some(Landmark::Fixed { position }) => *position,
             _ => return Err(format!("landmark target {:?} must be a fixed landmark", pair.target)),
         };
-        let actual = match mesh.landmarks.get(&pair.actual) {
+        let mut missing = Vec::new();
+        let (actual, status) = match mesh.landmarks.get(&pair.actual) {
             Some(bound @ Landmark::Bound { vertices }) => {
-                bound.position(mesh).filter(|_| vertices.iter().all(|id| visibility.includes_vertex(id)))
+                missing.extend(vertices.iter().copied().filter(|id| !mesh.vertices.contains_key(id)));
+                if !missing.is_empty() {
+                    (None, "missing")
+                } else if vertices.iter().any(|id| !visibility.includes_vertex(id)) {
+                    (None, "hidden")
+                } else {
+                    (bound.position(mesh), "resolved")
+                }
             }
             Some(Landmark::Fixed { .. }) => return Err(format!("landmark actual {:?} must be bound to vertices", pair.actual)),
-            None => None,
+            None => (None, "unbound"),
         };
         let target_pixel = projector(target);
         let actual_pixel = actual.and_then(projector);
@@ -199,7 +269,7 @@ pub(super) fn overlay(mesh: &Mesh, request: &Value, camera: &Camera, result: &mu
             comparison::line(&mut pixels, width, [x - 2.0, y + 2.0], [x + 2.0, y - 2.0], [204, 75, 0]);
         }
 
-        report.push(json!({"target":pair.target,"actual":pair.actual,"target_pixel":target_pixel,"actual_pixel":actual_pixel,"world_delta":world_delta,"pixel_delta":pixel_delta}));
+        report.push(json!({"target":pair.target,"actual":pair.actual,"status":status,"missing_vertices":missing,"target_pixel":target_pixel,"actual_pixel":actual_pixel,"world_delta":world_delta,"pixel_delta":pixel_delta}));
     }
     result["png_base64"] = json!(base64::encode(&comparison::encode(width, height, &pixels)?));
     result["landmark_pairs"] = json!(report);

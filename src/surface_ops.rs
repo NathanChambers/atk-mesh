@@ -98,7 +98,7 @@ pub(super) fn query_boundaries(
     Ok(result)
 }
 
-fn read_loop(mesh: &Mesh, id: u64, value: &Value) -> Result<Vec<u64>, String> {
+pub(super) fn read_loop(mesh: &Mesh, id: u64, value: &Value) -> Result<Vec<u64>, String> {
     let vertices: Vec<u64> = serde_json::from_value(value.clone())
         .map_err(|_| "loop must be an ordered array of vertex IDs")?;
     let unique: BTreeSet<_> = vertices.iter().copied().collect();
@@ -232,11 +232,8 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
             let mut cost = f64::INFINITY;
             for offset in offsets {
                 let aligned: Vec<_> = (0..count).map(|i| b[(i + offset) % count]).collect();
-                let quads: Vec<_> = (0..count)
-                    .map(|i| {
-                        let j = (i + 1) % count;
-                        vec![a[i], a[j], aligned[j], aligned[i]]
-                    })
+                let quads: Vec<_> = crate::layout::row_quads(count, true, |i| a[i], |i| aligned[i])
+                    .map(Vec::from)
                     .collect();
                 let score: f64 = a
                     .iter()

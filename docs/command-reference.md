@@ -1,6 +1,136 @@
 # atk-mesh command reference
 
+## Modeling families
+
+Use a family as command and a single action. Put the action's fields at the top level. Ask `{"command":"help","family":"connect","action":"strip"}` for a focused schema. Omit action from help to compare routes.
+
+| Family | Actions |
+|---|---|
+| `deform` | region, section, grab, stroke, profile, offset, radial, taper, stretch, pivot |
+| `connect` | strip, loft, loops, faces, extend |
+| `fit` | clearance, guides, chain, reference |
+| `retopologize` | preview, patch, reroute, triangulate |
+| `refine` | optimize, relax, triangles, subdivide |
+
+For a fixed cage use deform for intentional shape changes, fit for external constraints and refine with optimize for bounded redistribution. The offset, radial and taper actions read the active selection. Use connect with strip and ID loops for an existing seam. Coordinate sections create new points. Retopologize replaces connectivity inside an explicit disk. Subdivide creates a separate object. Whole-object remesh_surface stays separate because it discards IDs.
+
+Use preview:true on edits to inspect impact on a copy before applying. Read faces_added, faces_removed, faces_rewired, vertices_added, vertices_removed, vertices_moved and max_move (surviving vertices in model units). Retopologize with action preview already previews guided patches. Use that action with feature, fit_sheet:true and ridge_patch.sheet.charts for an attached fold. Review impact, sections and the returned apply. Execute apply verbatim at the same revision. Preview an entire transaction at the transaction level.
+
+```json
+{"command":"connect","action":"strip","name":"Panel","sections":[[[0,0,0],[1,0,0]],[[0,1,0],[1,1,0]]],"preview":true}
+{"command":"refine","action":"subdivide","source":1,"levels":1,"name":"Check","preview":true}
+```
+
+Existing recordings and examples using the earlier single-command spelling still run. In public calls translate the operation using the table below and retain its arguments.
+
+- deform — `shape_region` → `region`, `shape_section` → `section`, `sculpt_grab` → `grab`, `sculpt_stroke` → `stroke`, `sculpt_profile` → `profile`, `radial_offset` → `offset`, `radial_profile` → `radial`, `taper` → `taper`, `stretch_band` → `stretch`, `rake_opening` → `pivot`
+- connect — `quad_strip` → `strip`, `loft` → `loft`, `bridge_loops` → `loops`, `bridge_faces` → `faces`, `extend_boundary` → `extend`
+- fit — `fit_surface` → `clearance`, `fit_form_guides` → `guides`, `align_to_guide` → `chain`, `conform_surface` → `reference`
+- retopologize — `preview_patch` → `preview`, `replace_patch` → `patch`, `reroute_edge_flow` → `reroute`, `retriangulate_region` → `triangulate`
+- refine — `optimize_surface` → `optimize`, `relax_surface` → `relax`, `improve_triangulation` → `triangles`, `subdivision_surface` → `subdivide`
+
+## Structural modeling
+
+Define an editable continuous field independently of the polygon budget. Inspect sections first. Preview a cage, review its fit, then submit the returned apply unchanged. A preview never edits the document.
+
+```json
+{"command":"define_structure","name":"shell","recipe":{"bounds":[[-1.5,-1.5,-1.5],[1.5,1.5,1.5]],"parts":[{"id":"body","kind":"box","center":[0,0,0],"radii":[1,0.8,0.45],"radius":0.15},{"id":"bowl","kind":"depression","center":[0,0,0.45],"radii":[0.65,0.55,0.65],"blend":0.05}],"constraints":[{"kind":"wall","start":[0,0,-0.22],"end":[0,0,-0.41],"margin":0.01}]}}
+{"command":"inspect_structure","name":"shell","probes":[[0,0,-0.2]],"sections":[[[0,0,-1],[0,0,1]]],"slice":{"center":[0,0,0],"normal":[0,1,0],"up":[0,0,1],"width":2.8}}
+{"command":"preview_structure","name":"shell","options":{"spacing":0.085,"fit":2,"redistribute":true}}
+```
+
+**Shape.** Bounds are [minimum,maximum] with room around the solid. Parts combine in order. Each needs a unique id and kind. Use blend for a smooth join, subtract:true for a cutter and offset for translation. All lengths are in model units.
+
+- volume and depression use center and three positive radii. A depression cuts the preceding solid. box uses half extents in radii and optional fillet radius.
+- ridge, roll and attachment sweep a round section along a path or a named form guide in guide. Set radius or give full widths at every sample. Use closed:true for a loop. Branch by joining paths with blend. An attachment bridges existing parts. Place the roll along a free sheet boundary.
+- sheet and fold thicken equal-length rows of 3D points around their middle surface. Use at least two rows, positive thickness and closed:true to wrap the columns. Trace a fold from the root through its bend to the return. Keep gaps wider than the local sampling step. Geometry is a union of thick surfaces. Check separation after meshing.
+
+**Constraints.** Each wall requires solid material over start to end, while clearance and depth require empty space. Specify margin, priority 0 (highest) to 3, adjust as a list of part IDs and travel as a maximum displacement vector. A locked part never moves. For a deep recess lock the cutter, reserve the void and move a backing part under a wall constraint. The bounded search tries translations along permitted vectors and reports the best sampled margins, moves, shortfalls and conflict locations. Each segment has 33 constraint samples. Add lines at likely thin spots. The field value is an approximate distance. Use section interval lengths to check wall thickness. A failed recipe preview returns no apply. For example, one constraint can be {"kind":"wall","start":[0,0,-0.22],"end":[0,0,-0.5],"adjust":["body"],"travel":[0,0,-0.15]}.
+
+**Review.** inspect_structure lists names when name is omitted. For a saved name, read probes for normals, principal directions and nearby parts. Sections return alternating solid and open intervals in start-to-end order. Save svg from slice as text to see the reference with scale and numbered probes. For a shaded image before any topology exists pass view with the same center, normal, up, width and optional pixel size (32..512). Decode view.png_base64. Probe crosses include hidden points. This view samples the field, so check narrow gaps with sections. A preview with recipe only evaluates define_structure. Add options to preview building the first cage or regenerating the bound one. include_geometry:true returns positions and zero-based quads. The fit report measures sampled field residuals at one Catmull–Clark subdivision and the angle of the closest incident edge to a principal direction. Check base and subdivided wire and silhouette as well. A small residual can miss an entire feature.
+
+**Production.** build_structure uses the saved name and options. Set spacing to a positive length and fit to 0..8 correction steps. Every accepted output passes base and one-level intersection checks. Choose one layout.
+
+- Automatic closed surface cells. Use density entries with center, radius and factor 1..5 to refine coordinate bands. redistribute:true attempts valence-reducing quad rotations and surface relaxation. Inspect ambiguous_samples for sign changes needed to resolve diagonal contacts. Reduce spacing when thin features disappear. This mode can have many poles.
+- A network object with normal and guides (form guide names) produces an open chart on the first surface visible along the normal. Use projected polylines, closed loops and branch lines ending on other routes. The graph splits crossings, solves integer counts and shares edge vertices. Supply counts keyed by guide for minimum divisions per segment. Four-sided cells match opposite counts. Large loops divisible by four default to a grid cap with a configurable corner sample offset. Other regions use even counts and spokes to a pole. Supply poles as an ordered array of 3D locations for non-four-sided regions or accept their centers. Inspect layout.regions and layout.junctions. Use relax_depth 0..12 for abrupt changes of height. A single chart cannot see around an undercut.
+- A seed object with object, faces, origin, normal, up, scale, max_move and optional falloff fits an existing quad disk in place. The local z axis points along normal, y along projected up. Scale is world units per model unit. The perimeter is fixed and falloff is a number of edge rings. max_move is a world distance. The seed fit compares the isolated disk subdivision while validation checks the whole object.
+
+**Editing.** Redefine by name to replace the recipe. The existing cage remains until regenerate_structure. That command resolves live guide dependencies, reuses options by default, and accepts pinned vertex IDs or a world center and radius. Partial changes leave dirty set. Use retopology:true for a full standalone layout replacement with new IDs. External edits to a bound cage block regeneration. Inspect guides_changed and externally_edited before rebuilding. forget_structure leaves the mesh and detaches its recipe. Treat guide snapshots, solved field and output as a unit when saving the project.
+
+## Surface references and local regeneration
+
+For structural modeling, trace the fixed attachment and the free return separately. Use form_guide_set roles, a weighted sheet outline and variable sections. Preview a ridge_patch with a unique feature name and commit via replace_patch. Change guides and regenerate_feature locally with center, radius and pinned vertex IDs. Check the underside and wire before detailing. Freeze accepted faces with freeze_surface before changing connectivity. Compare matching faces with inspect_topology and a reference, then try bounded conform_surface or optimize_surface. Inspect the worst pair, poles and a subdivided view. A low distance alone cannot certify edge flow.
+
+- form_guide_set accepts role boundary, ridge, valley, fold, attachment, free_edge, flow or landmark. A parent names an existing guide and restricts joined relief routes. Valley heights become negative and flow routes have zero height. Clear metadata with null. A weighted sheet outline accepts sections ordered by at (0..1 around the sampled outline). Supply thickness, release (0 attached to 1 free), projection, roll_degrees (±75), curvature (0.25..2), clearance (nominal minimum) and inset (0.2..0.8). Repeat the first key at 1 for a smooth wrap. Use [] to clear.
+- Omit sheet.release when every section supplies release. For broad relief use ridge_patch.guide_fields with names of open three-control ridge or valley guides. In the patch frame the first point sets horizontal radius and baseline depth, the second sets peak position and absolute depth relative to baseline, and the third sets vertical radius and horizontal shear above the peak. The role determines the sign.
+- replace_patch with feature and ridge_patch stores the original disk interior and recipe. query_surfaces lists names, recipes, face IDs and stale connectivity. regenerate_feature takes name and optionally a full ridge_patch override. The default keeps connectivity and IDs. Local masks affect this edit only. Use retopology:true to replace the full interior with new IDs. Rebuilds use the original host and current boundary in world coordinates. forget_surface removes a named record.
+- freeze_surface takes name, object and optional faces. Use matching object and faces on inspect_topology with reference and optional guide. Upper bounds in targets apply to poles, faces, aspect_p95, aspect_max, angle_error_p95, density_p95, normal_jump_p95, smoothing_p95 (estimated one-step subdivision motion), alignment_p95, guide_gap_p95, deviation_p95 and deviation_max. Distances sample triangle corners, midpoints and centroid in both directions. Inspect failed and worst pairs. Edits reject failed targets.
+- conform_surface requires reference. optimize_surface uses the starting region by default and scores aspect, angles and density over 1..12 iterations. Both require object and positive max_move and keep the perimeter fixed. Supply pinned IDs and optional center plus radius for a smooth local falloff. A zero changed count means no movement was accepted.
+
+Ask `{"command":"help","intent":"build a creature with six eyes and a split jaw"}` for modeling techniques, pitfalls and relevant commands. Search uses local keyword matches. Use `"intent":"*"` for the full list, or an exact technique name to narrow the results. Read the returned help topics for the command contracts.
+
 A local mesh workspace for iterative AI editing. Rust owns the document; the plain JavaScript browser and JSON CLI use the same command endpoint. No Node build step is needed.
+
+## Composition
+
+In batch, batch_submit and transaction, bind a step with "as" and reuse its full result via {"ref":"name.path"} inside later arguments. Use zero-based indices, e.g. "rim.items.0.vertices" or "band.rings.1". Edit outputs such as "rise.cap_faces" are shorthand for "rise.operation.cap_faces". Inspect returned fields when unsure. Names are local to one list. Batch supports reads and writes and keeps successful edits on failure. Transaction is atomic and edits only. Use wait:true for a synchronous transaction.
+
+```json
+{"command":"batch","commands":[{"command":"query_boundaries","object":1,"as":"rim"},{"command":"selection_define","name":"hem","kind":"path","closed":true,"vertices":{"ref":"rim.items.0.vertices"}},{"command":"inspect_loop","closed":true,"path":{"selection":"hem"}}]}
+```
+
+For a mesh with one connected face region named panel:
+
+```json
+{"command":"transaction","commit":true,"wait":true,"commands":[{"command":"extrude","object":1,"region":"panel","distance":0.1,"as":"rise"},{"command":"selection_define","kind":"faces","name":"top","faces":{"ref":"rise.cap_faces"}},{"command":"inset_region","object":1,"faces":{"selection":"top"},"distance":0.02}]}
+```
+
+selection_define stores exact IDs on the mesh and replaces a same-name selection. Use kind faces with faces, vertices with vertices, or path with ordered vertices and closed true or false. A closed path omits the repeated endpoint. Use query_selections with optional name, or selection_remove with name. Unlike a growing region, a selection keeps exact membership. Losing a member or breaking a path invalidates it. Undo restores it.
+
+Use {"selection":"name"} in faces, vertices, pinned, path, boundary, edge, or as an entry in loops or guides. Use {"region":"name"} for faces or the corresponding unordered vertices and pins. Move, scale and rotate accept explicit vertices without changing the active selection. The vertices in a sculpt_profile stroke can use a named path. Ordered selections are useful for extending an existing boundary with quad_strip and using its returned rings in subsequent edits.
+
+## Fitting and finishing a skinned asset
+
+Query object IDs first. Lengths are scene units. Inspect a single pair of layers before and after an edit. The following examples use Sentinel IDs.
+
+```json
+{"command":"inspect_fit","object":22,"against":[20],"clearance":0.001,"poses":[{"clip":"crouch","time":1}]}
+{"command":"fit_surface","object":22,"against":[20],"axis":[0,0,-1],"clearance":0.001,"max_move":0.06}
+```
+
+For an unrigged stress check, supply a named proxy and `move_vertices` offsets in place of a clip sample. Each starts from an independent temporary rest copy. For example, `"poses":[{"proxy":"press","offsets":[{"vertex":7,"delta":[0,-0.002,0]}]}]`. A proxy tests geometry only. Inspect `rest.passes` separately. The zero-based `first_failed_pose` follows request order. Any intersection or insufficient signed gap fails a sample. Check `example_faces` and up to 64 `short_vertex_ids`. With no samples, motion is untested. A missing target or clip is an error and supplies no motion evidence.
+
+Fit edits the rest mesh. An axis separates projected bounds for rigid parts and may leave excess space. Omit it for local displacement along the nearest target normals. Open boundaries and pinned vertex IDs stay fixed in local mode. The signed vertex gap depends on winding. Check intersecting face pairs separately because edges can cross even when vertices clear. Neither measure establishes visibility. Inspect sampled poses again after fitting.
+
+**Modular seams.** Supply two ordered paths of corresponding boundary IDs from separate objects. The paths must have equal counts. Set `closed:true` for rings without a repeated endpoint. Read the gaps, shading-normal angles and exact bone-weight matches in `mating.samples`. A null weight result means the check lacks skin data. The angle uses the next boundary edge's face at each sample and the preceding one at an open end. Inspect sharp corners separately. Only triangle contacts confined to matched positions and declared spans within tolerance are excluded. Overlaps and crossings away from the seam remain findings. This allowance applies to the current inspection only.
+
+```json
+{"command":"inspect_defects","mating":{"paths":[[1,2,3],[9,10,11]]},"tolerance":0.000001,"response":"full"}
+{"command":"inspect_uv","object":1,"resolution":[2048,1024]}
+```
+
+Compare UVs at delivery resolution or omit `resolution` to use each assigned texture's size. Density is the square root of total mapped pixel area divided by total measured surface area. The worst triangle's stretch ratio compares the largest and smallest directional scales. A ratio of one is isotropic. Check `density.complete` for missing, singular or unscaled inputs. Repeated tiles contribute to density. A unique paint atlas still needs an independent overlap check.
+
+Before assigning UVs, use one of these alternatives on a closed object.
+
+```json
+{"command":"remesh_surface","object":21,"method":"simplify","tolerance":0.002}
+{"command":"remesh_surface","object":24,"method":"voxel","spacing":0.0045}
+```
+
+Simplification checks sampled distances in both directions. Voxel fusion can bridge neighbouring fingers and increase density. Inspect the result before keeping it. Both replace topology and interpolate colours and skin influences from the source surface. Refresh component IDs afterwards. For edits preserving topology, relax_surface also accepts tangential and pinned.
+
+```json
+{"command":"bake_materials","clear_tint":true,"layers":[{"name":"Canvas","objects":[22],"pattern":"weave","color":[0.32,0.28,0.18],"roughness":0.82,"tile":0.075,"size":256}]}
+```
+
+For a transparent shell, assign a UV-mapped texture with `opacity` between 0 and 1. Use `texture_settings` with null to restore opaque rendering. Choose either opacity or alpha_cutoff. Material, textured and lit_vertex_colors captures composite the nearest transparent surface over opaque geometry. Inspection modes show solid geometry. The viewer blends translucent groups in draw order. GLB uses BLEND and uniform base colour alpha. Neither preview models refraction.
+
+Layers apply in order to objects or faces. Omit tile to use existing UVs. Setting tile projects box UVs for repeating maps. Use replace to intentionally overwrite named textures. Inspect material captures with light_yaw in degrees and exposure in stops. These controls affect the preview only.
+
+## Discovering saved shape information
+
+Start with `{"command":"query_mesh","kind":"objects"}`. When present, an object's `available_context` lists bound landmarks and regions touching the object. Fixed landmarks and form guides are listed once in `workspace_context` because they use world coordinates. Each group has a count, up to eight names and a runnable detail query. For further landmarks use `query_landmarks` without a names filter. Check the returned vertex IDs against the intended object before editing a shared binding.
 
 ## Install and use in a project
 
@@ -212,6 +342,18 @@ Save relevant images or URLs with `resource_add` and retrieve them with `query_r
 
 See `editable-solids-and-subdivision` for direct construction, and `depth-reconstruction` and `full-volume-reconstruction` for reconstruction inputs.
 
+## Physical construction
+
+An editor may return a single optional `suggestion` with a reason and a runnable read-only `request`. A section may help when component bounds overlap. A reported contact may point to a local neighbourhood. Treat these as leads only. No extra inspection runs automatically. The editor shows each type at most once per session. Pass `"suggestions":false` on a request to skip it.
+
+For an unfamiliar feature, imagine a cut through it. What supports the shape? What moves, folds, compresses or continues out of sight? A dark contour might be a joint, a return or a reflection. Use a second angle or construction reference when the answer changes the silhouette, contact, or visible depth. Keep the simplest representation that reads at the intended distance.
+
+- For a continuous form, follow its ridge or opening. If the edge flow fights it, change the patch. For separate parts, consider a seat or a return. For a soft layer, vary the shape near contact.
+- Try `help` with an intent like "compressed layered padding" or "swivel joint". These are starting points. No checklist, saved brief or per-edit validation is needed.
+- Find nearby authored geometry without knowing IDs. `{"command":"query_neighborhood","center":[0,0,0],"radius":0.025,"limit":12}` returns nearest triangle points, face ownership, indexed polygons, vertex positions and edge incidence. Optional object, offset and limit narrow results. Dihedral bend_degrees is the unsigned angle between adjacent cage face normals, not smooth curvature. Use reflection_stripes for the subdivided surface.
+- `{"command":"inspect_section","object":1,"neighbors":[2],"origin":[0,0,0],"normal":[0,0,1],"width_axis":[1,0,0],"probe":0,"explode":0.015,"svg":true,"response":"full"}` cuts both parts. Probe measures ordered depth crossings at a section width. Spacing is along that line. Infer wall thickness or a gap only after checking ownership and closed contours. Move a probe off coincident edges or tangencies. Use measure_clearance for closest surface distance.
+- Explode shifts each successive object along the SVG depth axis by the requested step. Coordinates and readings remain assembled. Omit response full when saving SVG with CLI --output. For a 3D reveal, use capture hide_objects or solo_objects. All are read-only.
+
 ## Anatomy sections
 
 Use a form guide to trace a desired contour and a section measurement to inspect the current surface. Compare measurements at the same locations after an edit.
@@ -226,6 +368,60 @@ Use `form_guide_set` to save a named world-space polyline. A guide may sit on, i
 {"command":"form_guide_set","name":"lower pec","points":[[0.02,1.34,0.11],[0.10,1.31,0.12],[0.19,1.35,0.09]]}
 {"command":"capture","yaw":35,"pitch":0,"form_guides":["lower pec"]}
 ```
+
+For a lobe or padded edge, specify physical thickness along a nonzero world direction. Supply one full width in model units or one per control point. Widths interpolate linearly across each span, including the closing span.
+
+```json
+{"command":"form_guide_set","name":"lower outline","points":[[0,0,0],[0,-0.01,0.01],[0,0,0.02]],"thickness":{"direction":[1,0,0],"widths":[0.002,0.008,0.004]}}
+{"command":"query_form_guides","names":["lower outline"],"samples":true}
+```
+
+Compare the front and underside with `capture.form_guides`. The query returns `envelope` in negative then positive direction at the same indices as `samples`. Each side is half the width from the outline. Ordinary guide strips and fitting use the centre curve. Omit thickness to retain it or pass `thickness:null` to clear it. Update per-point widths when changing the control count.
+
+#### Weighted ribbons and attached folds
+
+For attached folds or ears start with preview_patch and top-level "fit_sheet":true alongside ridge_patch.sheet and feature. Use a closed weighted outline, release zero along the attachment and one on the free return with gradual transitions. Supply normal, up, spacing, sheet center, inset and columns. Start with the outline alone. Read fit.trials and use the returned apply verbatim. To add internal details, retain fit.correction as the full ridge_patch and add ridge or valley guide_fields or relief paths. Check the underside, silhouette, internal landmarks and wire. A successful fit only validates the cage.
+
+Fit tries the original first. On geometric failure it measures the projected outline and height above the selected host. It tries alternate spacing, broad raised fields and a reduced sheet.thickness_scale (allowed range 0.7 to 1.3) with the original release and protected boundary. It stops at the first valid section, then ranks nearby grid column counts and corner rotations by aspect, angles and density. The returned apply stores explicit parameters and can be replayed without searching. If no candidate passes there is no apply. Inspect the first and last error and adjust the guide. Leave fit_sheet off for exact authored parameters.
+
+A free edge needs a front high enough to clear the return. Start with a broad ridge in ridge_patch.guide_fields. Give the open guide three controls for side, peak and top. Preview that support before adding valleys. If quads fail near the attachment or fold, adjust spacing, release or thickness. Changing corner only affects the central grid.
+
+For a folded sheet continuous with the host, add this option inside `ridge_patch` on `preview_patch`. Use a closed weighted outline with one release factor per control. This six-control example uses world units.
+
+```json
+{"sheet":{"outline":"flap edge","center":[0,0,0],"release":[0,0,0.5,1,1,0.5],"inset":0.45,"columns":6,"corner":0}}
+```
+
+The outline marks the middle of the edge thickness. Place released portions above the host, with positive full widths along the patch normal. Release 0 blends into the host, 1 folds back underneath. The inset fraction (0.2–0.8) sets how far the root sits toward the center. Keep the outline star-shaped around that center in projection. Allow up to seven spacings of surrounding skin on the attached side. The paths array is optional for a sheet. Use an even disk perimeter of 12–128 edges. Columns and half the perimeter count minus columns give the two grid dimensions, each at least two. Corner selects the first grid corner by boundary index.
+
+The sheet uses continuous quad strips around the contour with a grid inside. Open paths control surface relief only. Omit curl and join flags in this mode. Inspect returned sheet.root, rear, edge, front and poles IDs and verify section clearance after smoothing. If the return crosses the bowl, reduce inset or recess depth, or raise the outline. Widths describe the construction before fairing.
+
+`{"command":"quad_strip","name":"edge","envelope_guide":"lower outline"}` joins the two envelope sides exactly at stored sample positions. Use a positive width throughout and a direction transverse to the path. The returned rings follow authored order. Use a transaction preview for a separate strip.
+
+For a continuous surface, select a disk with an even perimeter and one depth per projected point. Use open weighted guides whose thickness direction parallels the outward normal. For example, with two such guides on a panel facing +Z, substitute the panel's face IDs and dimensions below.
+
+```json
+{"command":"preview_patch","object":1,"faces":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16],"ridge_patch":{"normal":[0,0,1],"up":[0,1,0],"spacing":0.0025,"fairing":2,"paths":[{"guide":"rim","height":1.4,"curl":0.7},{"guide":"branch","height":0.8,"join_start":true}],"fields":[{"center":[0.02,0.02,0],"radii":[0.008,0.01],"depth":-0.004}]}}
+```
+
+Inspect `routes` for ordered shared edge IDs. Submit the returned `apply` with its revision, or discard it. Rebuild from the original disk after editing guides. The resulting mesh is independent of subsequent guide edits.
+
+- `spacing` controls station distance in world units. Start near half the thickest width. The patch keeps its perimeter fixed. Pairing every second boundary vertex works best with even edge counts between sharp corners. Move the selection out one row if a corner clips the projection.
+- `height` scales full local width along the normal (absolute maximum 5). `curl` shifts the crest across the tangent (signed, absolute maximum 1.5). Reverse its sign when reversing the path to retain the fold direction. Taper width to zero at free ends. Verify actual return clearance on sections. A nonzero curl alone does not ensure an undercut.
+- Use `join_start` or `join_end` within one spacing of an earlier route. The endpoint snaps to its nearest station. Unmarked crossings are invalid. The strongest relief wins where paths overlap. Up to 16 paths and 32 optional Gaussian fields are supported. Field radii follow projected right and up, tilt shears right per unit up, and negative depth recesses the surface.
+- Optional `fairing` runs 0–8 smoothing passes on the interior. Increase spacing for the 4096-face budget. Reduce curl or height on collision and inspect the host for folds. Check nearby objects separately. Preview rejects incomplete host collision checks.
+
+**Check anchors before replacing topology.** A transaction with existing bound landmarks reports `binding_audit` and `unresolved_bindings`. Use `response:"full"` for the old and new IDs. Retained IDs follow the edit. Rebound IDs reflect an explicit change. Missing IDs can have up to eight coincident new candidates per vertex, with the total in `candidate_count`. Even a single match requires confirmation. Ambiguous, missing, removed and detached bindings fail the optional `guards.preserve_bindings:true` check, including pre-existing losses.
+
+Add `landmark_pairs` and `form_guides` inside `preview` to compare before and after. A pair can be `resolved`, `hidden` by a visibility filter, `unbound` when the actual name is absent, or `missing` with deleted vertex IDs. Check path membership and side before rebinding with `landmark_set`. Preview again and commit the returned preview ID against its revision.
+
+**Verify a crease.** Compare fixed shaded, topology and unlit `textured` captures. Add `edge_checks` to `inspect_shading`, or save the same options under `shading` in `review_define` or `review_update`. An open edge has one face. A missing edge has none. A shared edge reports its face turn and the normal gap at each endpoint in degrees.
+
+```json
+{"command":"inspect_shading","object":1,"edge_checks":[{"edge":[1,2],"expected":"smooth"},{"edge":[2,3],"expected":"split"},{"edge":[3,4],"expected":"open"}]}
+```
+
+Read `edge_checks[].passes` separately from per-face quality. Rerun at the current revision and compare the preset version. Read `row_warnings` on `inspect_loop` or each `inspect_edge_flow` candidate. Each warning identifies three consecutive IDs around a turn over 90 degrees, a spacing change greater than 3 to 1 or a collapsed span. Sharp corners and reductions can be intentional.
 
 To trace in a camera view, replace `points` with `trace:{camera:{...},samples:[[pixel_x,pixel_y,depth],...]}`. Depth is measured along the camera ray. Positive depth goes into the view. For an orthographic camera, the ray starts on the camera's center plane, so points toward the viewer have negative depth. Use `form_guides:true` to include every guide in a PNG capture, or use **Settings â†’ Form guides** to show or hide the overlay while orbiting in the project viewer.
 
@@ -305,7 +501,7 @@ To inspect an area before choosing edit faces, use
 The rectangle is half-open in the source image's pixels and inherits that view's camera and object visibility.
 It returns a clean shaded crop: amber marks selected visible shared edges of at least 20 degrees; dashed blue shows where separate objects meet in the image, not proof of 3D contact. At most four numbered badges refer to `objects[].label`; vertex IDs stay out of the image. The report ranks objects and faces by visible pixels and lists other faces that share vertices with the listed faces. Face lists are capped at 128 per object. A box can cross objects, holes or disconnected parts; it is context, not an automatic valid replacement selection. Recapture after the mesh revision changes. This mode does not change the selection or mesh.
 
-Use `replace_patch` with the same selection and exact `boundary` returned by inspection. Pick either of these fills:
+Use `replace_patch` with the same selection and exact `boundary` returned by inspection. For organic surfaces, `curved_quads:true` accepts nonplanar quads that are convex in projection in either fill. See `reworking-a-blockout` when the perimeter itself needs to move. Pick either of these fills:
 
 - Supply `grid_corners:[id0,id1,id2,id3]` in boundary winding order. Opposing sides must have equal edge counts. The tool interpolates the interior from the perimeter. Supply `grid_interior` to place every interior point explicitly in world space, in row-major order starting near the first corner. Columns follow the first side from corner 0 to corner 1, and rows advance toward the opposite side. For a grid with `columns Ã— rows` cells, supply `(columns - 1) Ã— (rows - 1)` points. Use `grid_faces:"triangles"` when the target surface warps the cells. Each cell splits along the diagonal from its lower row and column index to its higher row and column index, and counts as two faces against the 4,096-face limit. The default `grid_faces:"quads"` requires planar convex cells. Use explicit polygons when the region needs a different layout or diagonal.
 - Supply `polygons` and optional `interior:[[x,y,z],...]`. Polygon corner indices are zero-based into the ordered boundary followed by the new interior points. Every point must be used, and the polygons must reproduce the same directed perimeter. Use planar convex faces, with triangles available where a patch changes depth.
@@ -430,9 +626,43 @@ For a review run, use its trace to retain the complete set of outputs, or supply
 
 See `saved-reference-reviews` for repeatable captures and measurements.
 
+## Reworking a blockout
+
+See `guide-directed-editing` to measure a band, align a chain or preview a new grid along a guide.
+
+Compare the current outline to the target from the defining view and a second angle. Identify which interfaces or features the user needs protected. A draft's perimeter, loop direction and face count are editable design choices unless explicitly constrained.
+
+For example, follow the intended jaw from the ear root through the jaw angle to the chin. Sketch that path with an open `form_guide_set` marked `edge_flow` and inspect a topology capture with `form_guides`. Trace where the existing edges actually go.
+
+- If a chain already follows the path, shape it and its neighbours with `move_vertices`. Inspect the subdivided result.
+- If the path repeatedly crosses rows, route new edges along it. Select a disk extending past the incorrect transition. Move any incorrect outer landmarks before calling `inspect_patch`. Reuse the returned boundary in `replace_patch` with explicit polygons for changed connectivity and `curved_quads:true` for curved strips. Restore affected UVs and materials when requested by the edit result.
+- Check both the outline and the highlight across the transition with the original cameras. A thin crease drawn across a broad plane often indicates that the volume still needs work.
+
+## Guide directed editing
+
+For an open ridge that dies into another surface, trace only the raised span. Use the candidate's `tapered_align` to pin both endpoints and fade over the first and last edges. Adjust `fade_start` and `fade_end` independently in metres along the original chain. A zero or missing width leaves that end free. The smoothstep weights multiply after the movement cap. A fade preserves the original endpoint, so reshape an incorrect base first. Closed loops have no ends.
+
+To carry part of a displacement into a bank, choose only the desired side from `blend_candidates` and pass the IDs as `blend_vertices`. Each follows half the mean displacement of its edge-adjacent chain vertices. Omit the opposite bank to preserve a crease. Use response full for the returned changed_vertices and inspect the result from a grazing angle.
+
+Read `candidates` with response full. Paths follow edges weighted by length, distance and tangent alignment. A second search penalizes reused edges. Candidates share endpoints or quarter-loop anchors. An empty list means no simple path was found within the radius. Widen the radius or split the guide. Check the proposed IDs visually, especially near folded surfaces. Mean distance measures vertex proximity to the guide, while max_target_move estimates the largest uncapped arc-length correspondence displacement. Inspect neighbors and incident_faces before choosing a request.
+
+The align request uses the query radius as its cap. Reduce max_move or strength if needed. Closed guides return ordered loops without repeating the first vertex. Their disk request inspects the smaller valid enclosed patch when available. Use its directed boundary with replace_patch for custom folds. For open guides, preview is offered only when the generated grid passes patch validation. Run it to see the polygons. Check anchors and shading before committing a reroute. No candidates are applied automatically.
+
+Add `"response":"full"` for complete arrays, for example `{"command":"inspect_edge_flow","object":1,"guide":"jawline","radius":0.009,"response":"full"}`. Edge inclusion uses midpoint distance. Face inclusion uses incident vertices inside the band. A long edge may appear even if its endpoints are outside.
+
+Use a named open form guide in object coordinates. `{"command":"inspect_edge_flow","object":1,"guide":"jawline","radius":0.008}` returns nearby vertex IDs and positions, incident faces and nearby edge angles. Zero degrees is parallel, 90 crosses the tangent. Compare a connected path, since a quad grid normally contains both orientations. Use `select_guide_band` with the same inputs to omit angles. These queries leave selection untouched. Check nearby surfaces before using the faces as a disk.
+
+- `{"command":"align_to_guide","object":1,"guide":"jawline","vertices":[12,18,24],"max_move":0.004,"strength":0.7,"revision":4}` follows the supplied chain in order, retaining relative arc spacing. Include endpoints in guide order. Check for folding after large edits.
+- `{"command":"preview_patch","object":1,"guide":"jawline","faces":[1,2,3,4],"rows":2}` validates a proposed grid on a copy and returns proposed IDs, positions and polygons. Pick an even-perimeter disk with opposite boundary vertices near the guide ends. The closest opposing pair anchors the middle row. The optional even rows count controls the number of faces across the strip. Columns equal half the perimeter edge count minus rows, minimum two. Intermediate rows interpolate toward the two fixed sides.
+- To commit, change command to `reroute_edge_flow` and add the preview revision. Perimeter vertices remain fixed. Check `needs_uv_remap` and restore UVs and material assignments if needed. For non-opposing anchors or custom layouts use `replace_patch`.
+
 ## Silhouette and finish pass
 
+For a join or layer, imagine the hidden side before copying the outline. What holds it up or keeps it apart? If a second angle leaves that unclear, try `query_neighborhood` near the contact or `inspect_section` across it. See `physical-construction` for examples. Skip extra checks when the answer will not change the model.
+
 Treat an existing blockout as a draft unless the user explicitly approved that shape. Keep user-set dimensions, approved features, and functional interfaces; do not lock geometry merely because it already exists.
+
+When the intended feature crosses the existing edge flow, see `reworking-a-blockout` for deciding between reshaping and rebuilding.
 
 1. Before building, name the features that make the asset recognizable: its outline and openings, a few constructed details, and the intended viewing distance. If the brief is underspecified, state a reasonable assumption and proceed. Mark views or depths inferred from a single image.
 2. Check the outline in neutral shading from the defining views. For a registered image use `compare_reference` with `layout:"overlay"`. After calibrating the saved camera on trusted anchors, use `project_reference` with independent landmark names, `order:"largest_error"`, and a small limit. Treat unbound points and invisible or uncertain geometry as unverified, not a match. With a written brief, check fixed front and side views, dimensions and named features instead.
@@ -527,6 +757,7 @@ To recover an exact array or object from a previous compact reply, send `query_r
 | `select_box` | `min: [x,y,z]`, `max: [x,y,z]`, optional `mode` | Inclusive spatial selection. Use `replace` (default), `add`, `subtract`, or `intersect` to combine the box matches with the current selection. |
 | `select_image` | `view_id`, `rect: [left,top,right,bottom]`, optional `through` | Select vertices using capture pixel coordinates; defaults to visible only |
 | `move` | `value: [x,y,z]` | Translate selected vertices |
+| `sculpt_grab` | `object`, `dabs:[{center:[x,y,z],radii:[rx,ry,rz],delta:[dx,dy,dz],mirror_x:true}]` | Move quad or triangle vertices in world units. Each dab has a smooth ellipsoidal falloff. Up to 256 dabs add from the original positions in one undo step. Optional symmetry uses the nearer of the two mirrored centres and fixes midline X. Includes disconnected layers within range on the same object. Limit 16,384 displaced vertices. |
 | `move_vertices` | `object`, `offsets:[{vertex,delta:[x,y,z]},...]` | Apply distinct vertex offsets in one edit. See `local-sculpting` |
 | `sculpt_stroke` | `object`, `mode`, `radius`, `strength`, `samples:[{face,barycentric},...]`, optional `max_displacement`, `direction:[x,y,z]`, `continuous:true` | Raise or lower a connected neighborhood on a triangulated surface. See `local-sculpting` |
 | `scale` | `value: [x,y,z]` | Scale about selection center |
@@ -569,6 +800,16 @@ Set `$env:MESH_PORT = "7879"` before starting a server and invoking the CLI to w
 `{"command":"object_separate_faces","object":2,"parts":[{"name":"Hatch","faces":[123,124]}]}` transfers named, disjoint face sets to new independent objects. Some faces must remain on the source. Face IDs and surface coordinates remain unchanged. Shared cut vertices are duplicated, including disconnected fans at a boundary; interior vertex IDs survive. Source shading and collection memberships are copied; pivots default to the source origin or each part's optional `origin`. Make linked objects unique before separation. Matching borders remain open, without artificial caps. Both commands use native atomic edits, save/replay and undo/redo.
 
 ### Local sculpting
+
+For folds, embossed lines or tapered creases, `sculpt_profile` displaces existing vertices along their averaged normals. Order anchors along the ridge. Use `vertices` or a named form `guide` with a `seed` vertex inside the band. A flood through edges inside the band excludes disconnected layers. The distance to the path is measured in 3D. A connected surface folded back into the band can still be affected. Pin a boundary to stop propagation.
+
+```json
+{"command":"sculpt_profile","object":1,"smooth_passes":1,"strokes":[{"vertices":[11,12,13,14,15],"width":0.035,"profile":[[-1,0],[0,0.004],[0.5,-0.002],[1,0]],"fade_start":0.03,"fade_end":0.02}]}
+```
+
+Use your own IDs. Width is the half-width in metres. Profile pairs are signed fractions and normal displacements in metres. The positive side follows path tangent crossed with surface normal. The profile interpolates linearly between increasing fractions and returns to zero at both ends. Optional start and end taper distances are in metres on open paths. Up to 64 strokes add from one starting pose. Top-level `pinned` IDs block traversal. Optional `smooth_passes` (0–8, default 0) softens the combined displacement while keeping unaffected points fixed. Face validation runs before commit.
+
+Read `operation.profiles` in full responses. A coarse flag indicates the median projected cross-edge step exceeds the narrowest profile interval or there is no measurable cross step. Widen sparse folds or simplify the profile. For broader changes, `shape_region` offers connected proportional movement and pinned relaxation on quads as well as triangles.
 
 Open this topic with `{"command":"help","topic":"sculpt"}` or `topic:"local-sculpting"`.
 
@@ -929,6 +1170,12 @@ Request `response:"full"` when you need the complete point-to-vertex mapping for
 
 ### Build and revise an eyelid strip
 
+For box modelling on an unpainted, unrigged cage without UVs or face overrides, use `insert_edge_loop` with object and edge [a,b]. The cut follows opposite quad edges and stops at open boundaries. Factor defaults to 0.5 from a to b. Use `extrude_cage` with object, faces, delta and/or positive XYZ scale to add walls while retaining the selected cap face IDs. Optional center sets the pivot. Set seam_x on an open half to keep the X=0 seam open. A fixed_edge hinges a nose extrusion and leaves triangular ends. Use `mirror_weld` with object to reflect a half cage through X=0 and share seam vertices. Capture the result and undo to continue working on one half. Check the result for intersections.
+
+On an existing surface use `inspect_patch` on a disk of faces or a named region. Pass the same selection and ordered boundary to `replace_patch` with `"opening_guides":["socket","fold","rim"]`. Use closed curves ordered outside in. Each perimeter vertex maps to a point on each guide along a ray in the average boundary plane from the innermost guide centre. All loops must be visible radially from that centre. Keep each sampled row strictly inside the previous row. Each guide adds one quad per boundary edge, up to 4096 quads. The outer edges stay shared. The result includes ordered `rings` and the final open `opening_boundary`. Check the result obliquely for folds and remap replaced UVs before finishing.
+
+When the rim, thickness, fold and socket rows are known together, pass all four in one `quad_strip` request with `sections`. Use 2–256 equal-length rows with at most 16,384 points total. The result returns one ring per row. Intermediate rings belong to both adjacent strips. Set `closed:true` to wrap each row around the eye. For separate edits, reuse the last returned ring as shown below.
+
 Establish the canthi (inner and outer corners), aperture, and eye depth in front and profile. Author the rim and surrounding lid fold around that aperture before building the brow or cheek. The small upper-lid sample below uses +X across the lid, +Y up, and +Z toward the viewer. It demonstrates a strip join, with proportions to adapt to your own head.
 
 ```json
@@ -951,6 +1198,16 @@ To build the strip directly from two Form Guides, give the guides matching direc
 ```json
 {"command":"quad_strip","name":"Orbital transition","guides":["socket","cheek"],"segments":[16,12],"reductions":[2,10],"response":"full"}
 ```
+
+With two compatible guide rows, omit `segments` to reuse a supplied boundary count or estimate a low-density strip from 3D length and row separation. The estimate uses up to 64 spans. The first guide or existing boundary stays ordered. The other uniform row can reverse or rotate to reduce connector length. Read `correspondence`, `rings` and open-row `endpoint_pairs` from a transaction preview. To resolve a tie, align starts and directions and give explicit counts. Landmark sampling always keeps authored order. A measuring section or separable contact must stay out of the strip.
+
+On an existing disk use `preview_patch` with `object`, `faces` and nested closed `opening_guides` in outside-in order. Inspect the proposed polygons and radial correspondence. The first ring is the fixed perimeter. Each successive ring shares its sample indices. The inner ring stays open. The returned `apply` request includes the revision and boundary. A radial opening requires all loops to be visible from the inner perimeter's length-weighted centre.
+
+Each correspondence row measures the greatest distance from a guide sample to its generated ring in model units. A deviation above 5% of the maximum sample radius triggers a warning. Check your own tolerance even without a warning. For a sharp aperture use `guide_sampling:"landmarks"` with one control per boundary vertex in matching order and winding. A shifted start can fold the connecting quads and is rejected when a projected corner turns back. The operation opens the selected patch only.
+
+For a later local correction, preview an open steering guide on an even disk. Inspect `anchor_distances` and supply `anchors:[start,end]` for an ambiguous pair of opposite perimeter vertices. Commit `reroute_edge_flow` through a transaction with `guards.preserve_openings:true` to reject changes to any open edge, direction or endpoint position. This strict guard also rejects deliberate extensions. Use it after building the opening.
+
+For unequal spacing around a corner, set `guide_sampling:"landmarks"`. This uses each named guide's authored points in order, including for splines, before optional snapping. Provide one point per segment on closed guides, one more on open guides. The default `uniform` distributes vertices by arc length. Existing boundary IDs always retain their positions.
 
 To extend the strip, pass `operation.rings[1]` as the first entry in `guides`, followed by the next guide name, and append to the same object. Optional `snap_object` projects new vertices onto the nearest surface of a blockout and preserves the shared row. For patch replacement on curved surfaces, set `curved_quads:true` to allow quads that are convex in projection while keeping the perimeter fixed.
 
@@ -1133,6 +1390,7 @@ The browser's mode menu and CLI `capture` provide complementary inspection views
 | `shaded` (default) | Shape, ledges, proportion and reference comparison | Neutral-gray material and fixed white lights; light-gray capture background |
 | `topology` | Connectivity and identifying vertices/faces | Gray shading with visible polygon edges; vertex and face IDs by default |
 | `tessellation` | Inspect renderer triangulation | Gray shading with visible triangle edges, including internal diagonals; counts and nonplanar face sample |
+| `lit_vertex_colors` | Inspect painted cages under studio lighting without UVs | Uses the neutral grey material with vertex tint, light_yaw and exposure. Use vertex_colors for raw values. |
 | `reflection_stripes` | Inspect the continuity of curved surfaces | Bands from a virtual striped environment reflected by the geometry's shading normals |
 | `face_ids` | Distinguishing and querying individual faces | Vivid unique flat colors, no lighting; exact `face_id_colors` map in capture metadata |
 | `object_ids` | Identifying separate mesh objects | One vivid flat color per object; exact `object_id_colors` hex-color-to-object-ID map in capture metadata |
@@ -1171,8 +1429,9 @@ This toolset exposes explicit values. An agent chooses coordinates, colors, seam
 | `query_uv` | Optional `object`, `faces`, `revision`, `offset`, `limit` (1â€“256, default 32). Exact face records in ID order, with each corner's vertex and UV (null if unmapped), completeness and texture name. `kind:"textures"` instead pages texture names/dimensions without pixel payloads. |
 | `inspect_uv` | Optional `object`, `faces`, `offset`, `limit`. Counts incomplete, degenerate, mirrored and outside-0â€“1 faces; pages the issues. Mirroring, tiling and overlap can be intentional. Does not automatically classify overlap/distortion or repair anything. |
 | `capture_uv` | Optional `object`, `faces`, `texture`, `size` (64â€“2048, default 512), `bounds:[min_u,min_v,max_u,max_v]` (default `[0,0,1,1]`). PNG/SVG layout with pink mapped edges over the named texture or checker. Missing endpoints leave gaps. Includes revision, inspection summary and a query template for exact corner IDs/values. |
-| `texture_import` | `name`, `path` to a PNG inside the model workspace. Normalizes to embedded RGBA pixels; redefining a name updates every face using it. |
+| `texture_import` | `name`, `path` to a PNG inside the model workspace. Reimport updates base colour beneath editable layers on every assigned face. Existing maps and layers require matching dimensions. Use a new name for another size or explicitly discard maps and layers with `replace_stack:true`. |
 | `texture_define` | `name`, `width`, `height`, `rgba_base64`: direct pixel assignment for experiments. RGBA8 bytes, top-to-bottom rows, four bytes per pixel. |
+| `material_handoff` | Optional `object`, `faces` or `region`, `offset`, `limit`, `revision`. [Read-only material coverage](material-handoff.md), GLB channel packing and losses for face-averaged colour pipelines. |
 | `texture_settings` | `texture:"name"`, optional `filter:"linear"|"nearest"`, `double_sided:true|false`. Updates the shared material used by every face assigned to that texture. Creation and import commands accept both settings. Query them with `query_uv {kind:"textures"}`. Its sidedness suggestion records open boundary edges on assigned faces. |
 | `texture_assign` | `texture:"name"`, optional `object`, `faces`. Assigns an existing image to faces; `texture:null` clears bindings. UVs may be assigned before or after the image. |
 | `texture_remove` | `texture:"name"`. Removes an unassigned image; clear face bindings first. |
@@ -1383,8 +1642,6 @@ Set the optional `marking` field on `form_guide_set`. Omit it to retain the exis
 | `crisp_transition` / `blended_transition` | Trace the intended corner or center of a gradual turn. | Red / amber path |
 | `attachment_footprint` / `attachment_axis` | Use a closed perimeter for the seat and a two-point open axis from base to tip for direction. Use either independently. | Green perimeter and arrow |
 
-[Example meshes and evaluation](../examples/model-markings/README.md)
-
 ### Joint guides
 
 Use a joint guide to lay out articulated forms before adding skin or rigging. Place one world-space point at each pivot and a final point at the tip. Each consecutive pair forms a straight segment. Give each segment a frame at its starting pivot. The cyan `axis` crosses the knuckle. The optional amber `pad` points toward the pad surface and makes thumb roll visible. Both are world-space offsets whose magnitudes control their displayed lengths.
@@ -1421,17 +1678,98 @@ Invoke `rake_opening` with the inspected `object`, `corners`, `revision`, `blend
 
 ## Agent-authored visual brief
 
-Write the quality checks for the specific asset in the workspace. The tool owns the format, not the criteria. Use one requirement per important shape or join and include a view or measurement that could show a mismatch. Distinguish reference evidence from your own assumptions.
+Optionally save a specific shape or fit check for handoff or later review. For routine iteration, the current brief and a relevant view usually suffice. Distinguish reference evidence from your own assumptions.
 
 ```json
 {"command":"visual_brief","action":"set","id":"lid-meets-body","requirement":{"subject":"Front lid join","target":"The lip runs straight and meets both side returns without a step","basis":"Front reference and oblique design sketch","check":"Compare the front silhouette and an oblique close-up"}}
 {"command":"visual_brief","action":"status"}
 ```
 
-After checking an actual workspace capture, comparison, or review run, copy its response trace (session and event) into an observation. The agent writes the result and the evidence note:
+When keeping a review record, use the session and event of the relevant capture, comparison or review run.
 
 ```json
 {"command":"visual_brief","action":"review","id":"lid-meets-body","observation":{"finding":"differs","note":"The right end stands proud in the oblique view. Reshape the return instead of adding a trim strip.","evidence":{"session":"CAPTURE_SESSION","event":12}}}
 ```
 
 The first mesh change each editor session and the inspect, review, and export commands can include advisory notes for an empty brief, unchecked or stale evidence, and observed differences or uncertainties. No aesthetic judgment is inferred. Accepted observations must reference the current mesh revision; later edits can stale them. Changing a requirement clears its observation. Use action "remove" to delete a requirement by ID. No brief, finding, or advisory ever blocks modeling or export, and there is no score or approval stage.
+### Measure and fit a guide surface
+
+Use `form_guide_set` to author at least two corresponding sections in the same direction. Match sample counts, closure and starting points. The guide order defines a temporary triangulated strip, including the closing edge of closed sections. Ends remain uncapped.
+
+`{"command":"query_surface_deviation","object":1,"guides":["jaw","cheek","brow"],"vertices":[4,5,6],"limit":3}`
+
+Returns unsigned mean and maximum distances in mesh units and worst vertex IDs with vectors toward the closest point. This measures selected cage vertices, not face interiors or a subdivided preview. Omit vertices for the whole object. Limit controls reported rows only.
+
+`{"command":"fit_form_guides","object":1,"guides":["jaw","cheek","brow"],"vertices":[4,5,6],"max_move":0.002,"strength":0.5}`
+
+Moves each selected vertex by the requested fraction (default 1) capped by max_move. Returns before and after measurements. Set `seam_x:true` to keep vertices on the X=0 mirror plane. Exclude openings from the selection to protect them. Check folds visually. Nearest points can cross between nearby sheets.
+## Panel joints and clear covers
+
+Explain how the parts meet before following a visible contour. Which pieces can move independently? Which surfaces should continue smoothly? What occupies the space behind the opening? Treat inferred clearances as design choices until measured.
+
+- Compare opposing edge paths in section. Give separate panels a consistent reveal and a return or recessed backing where the interior should be hidden. Inspect the corner where three boundaries converge.
+- For a transparent cover, fit the cavity, seat, seal and interior first. Check that the cover clears the highest internal feature. Keep its curved skin separately addressable through its face assignment.
+- Use `uv_project` on cover faces, `texture_define` with uniform `opacity`, then `texture_assign`. Capture `lit_vertex_colors` from two angles to check parallax and inspect the solid outer surface with `reflection_stripes`. Check the subdivided result as well as the cage when clearances are tight.
+
+## Fitted layers
+
+For a rounded fastening tab, flap, pocket or curved panel independent of the host grid, use extract_surface directly. No vertex arrays needed. This creates a separate object. The anchor is the center of the projection plane outside the source. Rays travel along direction to the first surface. The local Y axis follows up, X points right. Width, height and spacing use mesh units.
+
+```json
+{"command":"extract_surface","object":1,"name":"Rounded overlay","anchor":{"position":[0,0,60],"direction":[0,0,-1]},"up":[0,1,0],"outline":{"type":"rounded_rectangle","size":[24,16],"radii":[3,4,4,3]},"spacing":2,"profile":[[0.6,0.25],[0,0.45],[0,0.9],[0.4,1.2],[1,1.2],[1.2,1.1],[1.5,1.2]]}
+```
+
+Profile rows are absolute [inset from outline, height toward viewer along reverse ray] from underside to top. A dip forms a seam. Keep insets below each rounded corner radius. For simpler skins replace profile with offset and optional positive thickness. Radii start bottom left, then bottom right, top right, top left. A single radius also works. Alternatively outline type polygon accepts strictly convex CCW points in local XY. Reduce spacing on tight bends. Check for collisions and avoid folded profiles that cross themselves.
+
+To preview, pass object, anchor, up, outline and spacing to surface_region. Bind as patch in a transaction and pass "region":{"ref":"patch.region"} to profile_perimeter with profile or to extract_surface. Both create a new layer. Returned base, boundary, rings and bands identify perimeter rows and connecting faces. Use full responses for long arrays.
+
+To follow existing faces instead, after extend_boundary bound as lip use {"command":"surface_region","object":1,"bands":{"ref":"lip.bands"},"rows":[1,4],"columns":[21,2],"wrap":true,"as":"area"} then {"command":"extract_surface","region":{"ref":"area.region"},"offset":0.4,"thickness":1}. Ranges are zero-based, end exclusive, wrapping columns only. Returns faces and ordered boundary IDs for one disk.
+
+## Boundary extension
+
+For an overlapping fitted tab or panel use extract_surface with anchor, rounded outline and profile. See fitted-layers for the complete example.
+
+Use a free closed rim to make a rolled edge, hem or flange. Supply the object and ordered boundary vertex IDs from query_boundaries (or a closed path selection). Either winding works. Each profile pair is an absolute distance along the continuing surface and a signed offset along the source normal in mesh units. Start at [0,0] (implicit). Reverse the first coordinate to turn back.
+
+```json
+{"command":"extend_boundary","object":1,"boundary":{"selection":"hem"},"frame":"surface","profile":[[0,0],[12,0],[13,-1],[12,-2],[2,-2]],"as":"lip"}
+```
+
+rings includes the original row. end is the final open row. bands[i][j] is the face between rows i and i+1 at boundary edge j to j+1 wrapping around. For a separate fitted layer take a connected disk of face IDs from the outside bands. extract_surface copies geometry into a new object along averaged patch normals. Offset is the inner clearance. Positive thickness adds an outer skin and closes the sides. Zero makes a single skin. Check tight bends for intersections.
+
+```json
+{"command":"extract_surface","object":1,"faces":{"selection":"fastening_area"},"name":"Flap","offset":0.8,"thickness":1.2}
+```
+
+## Attached folds
+
+For an existing open rim see boundary-extension (extend_boundary and extract_surface).
+
+For a continuous ear, fin or curled leaf, distinguish the attachment perimeter from the silhouette and internal ridges. A section through an ear might follow this shape.
+
+```text
+                  outer rim       inner ridge
+                     /\              /\
+                    /  \____________/  \___ bowl
+    host ____root__/
+```
+
+Use `inspect_patch` on the intended disk of host faces. For a simple nested opening, see `boundary-preserving-patch-edits`. For an overhanging rim, save a checkpoint and keep the ordered perimeter before removing the disk with `delete_faces`. Keep those perimeter vertices in the host. Match a closed guide's first point and winding to that row.
+
+`{"command":"quad_strip","object":1,"mode":"append","guides":[[21,22,23,24,25,26,27,28],"root"],"segments":8,"guide_sampling":"landmarks","response":"full"}`
+
+Use actual boundary IDs and a matching guide. Reuse the returned second ring as the next strip's first row. Give the outer rim, groove and inner ridge independent turning points. Where the fold branches, span the interior with a small grid using `surface_add` and raise only the intended arcs. Check the rear silhouette and the attachment edges. Use `inspect_defects` on the edited object if the ridge folds tightly into the bowl. A clean shaded view can conceal intersecting faces.
+
+### Surface queries and binding compatibility
+
+Use `probe_surface` with point and optional end (model coordinates) and exactly one of object (optional faces), reference (frozen), or structure. Read nearest separately from ordered hits. Multiple hits return ambiguous. Check normals and distances before choosing a side. A field ray samples 1024 intervals and can miss tangencies and thinner features. Triangle queries rebuild from current geometry. Compare frozen geometry in both directions with inspect_topology. Use a separate subdivided copy for final inspection.
+
+Existing projects require no conversion. Network sampling defaults to controls, or set sampling to samples to follow the interpolated guide. Saved guide data determines staleness. Rebinding an owned disk requires forget_structure or forget_surface first. Save a checkpoint before detaching, which retains geometry and removes the recipe.
+
+### Retopology across turns
+
+For a folded disk on an existing object, use preview_patch with feature, fit_sheet:true and ridge_patch.sheet.charts. Start with `"charts":{"attachment":7,"rear":5,"rim":4,"front":6}` inside sheet. Keep outline, center, columns, inset and release as usual. Each count controls rows across a strip. Keep a close roll at four rows, increase by twos when needed. Ranges are 2–20 for attachment, 3–16 for rear/front and even 4–16 for rim. Sheet returns shared entry and exit IDs and half-open face ranges into created_faces. The cap uses columns and corner. Use regenerate_feature with charts such as ["front","cap"] to preserve the exterior of that edit. Count changes need full retopology. Release describes physical separation. Keep flush sections at zero, taper over several controls and reserve full release for the free edge. Check the underside, silhouette and subdivision before accepting.
+
+For a separate cage over a structure, supply options.spacing and options.network like
+`{"charts":[{"id":"left","edges":["base","join","-upper","-west"],"normal":[0,0,1],"hit":0},{"id":"right","edges":["eastBase","east","-eastTop","-join"],"normal":[1,0,0],"hit":0}],"counts":{"join":6}}`.
+Edges are open form guides in winding order with coincident endpoints. Prefix minus to reverse. Place guides directly on the surface. Their arc-length samples are fixed during fitting. Set sampling to samples for spline interpolation. Counts lock entire opposite-edge chains. Each interior ray starts outside along positive normal and travels inward. Set zero-based hit explicitly, check probe_surface, and split where the order changes. Default max_jump is twice spacing from the interpolated point. A single row has no interior rays. Use locked:true for stationary charts. Inspect_structure with chart gives its range and frame. Preview_structure with charts selects a fixed-layout edit. Changed guide users are included automatically, outside faces remain fixed. Read layout.affected, seam vertices and normal_jump_max_degrees. Selection masks writes after recomputing the layout. Seed and network remain mutually exclusive.

@@ -1,4 +1,4 @@
-use crate::{ViewerUpdates, WorkspaceHost, execute_command, validate_batch};
+use crate::{ViewerUpdates, WorkspaceHost, validate_batch};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -119,13 +119,14 @@ fn run(
     status["state"] = json!("running");
     status["saved_revision"] = json!(session.revision());
 
+    let mut bindings = atk_mesh::composition::Bindings::default();
     for (index, command) in commands.into_iter().enumerate() {
         let index = index + 1;
         status["current_command"] = json!(index);
         write(&status_path, &status)?;
 
         let previous_revision = session.revision();
-        let reply = execute_command(session, command, false);
+        let reply = session.execute_step(command, &mut bindings);
         let recording_failed = reply["recording_error"].is_string();
         let failed = reply["ok"] != true || recording_failed;
         if session.revision() != previous_revision {

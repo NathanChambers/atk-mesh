@@ -12,6 +12,8 @@ pub mod base64;
 mod camera_fit;
 mod cleanup;
 pub mod command_catalog;
+mod families;
+pub mod composition;
 mod collections;
 mod comparison;
 mod connected;
@@ -21,12 +23,27 @@ mod export_groups;
 mod fbx;
 mod fbx_import;
 mod form_guides;
+mod surface_intent;
+mod surface_query;
+mod layout;
+mod structure;
+mod guide_fit;
+mod edge_flow;
+pub use techniques::search as discover_techniques;
+pub use suggestions::Construction;
+mod techniques;
 mod geometry;
 mod guide_strips;
 mod glb;
 mod help;
 mod inspection;
 mod instances;
+mod material_handoff;
+mod material_bake;
+mod cage;
+mod fitting;
+mod grab;
+mod remesh;
 mod material;
 mod modeling;
 mod normals;
@@ -43,12 +60,14 @@ mod rig;
 pub mod responses;
 pub mod reconstruction;
 pub mod session;
+mod suggestions;
 mod shaping;
 mod stl;
 mod stretch;
 mod solid;
 mod subdivision;
 mod landmarks;
+mod selections;
 mod sections;
 mod surface;
 mod surface_ops;
@@ -58,6 +77,8 @@ mod sweep;
 mod topology;
 mod transactions;
 mod patches;
+mod surface_build;
+mod surface_region;
 pub mod feedback;
 mod uv;
 mod vertex_colors;
@@ -93,7 +114,13 @@ pub struct Mesh {
     pub faces: BTreeMap<u64, Vec<u64>>,
     pub selection: BTreeSet<u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    named_selections: BTreeMap<String, selections::Selection>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     form_guides: BTreeMap<String, form_guides::FormGuide>,
+    #[serde(default, skip_serializing_if = "surface_intent::Library::empty")]
+    surfaces: surface_intent::Library,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    structures: BTreeMap<String, structure::Model>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     landmarks: BTreeMap<String, landmarks::Landmark>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -231,10 +258,15 @@ impl Document {
         if no_appearance { 2 } else { 3 }
     }
 
-    pub fn execute(&mut self, request: Value) -> Result<Value, String> {
+    pub fn execute(&mut self, mut request: Value) -> Result<Value, String> {
+        if families::is_family(&request) {
+            return families::execute(self, request);
+        }
+        selections::expand(&self.mesh, &mut request)?;
         let request = modeling::resolve_request(&self.mesh, request)?;
         let request = self.collection_request(request)?;
         let command = request["command"].as_str().ok_or("command is required")?;
+        command_catalog::validate_chart_selector(command, &request)?;
         if let Some(expected) = request["revision"].as_u64()
             && expected != self.revision
         {
@@ -242,6 +274,7 @@ impl Document {
         }
 
         match command {
+            help::COMMAND => help::execute(&request, &self.mesh, self.revision),
             "transaction" => transactions::execute(self, &request),
             "inspect" => {
                 let mut result = self.inspect();
@@ -258,11 +291,13 @@ impl Document {
             }
             "query_components" => construction::query(&self.mesh, &request, self.revision),
             "query_constructions" => responses::slice(&json!(self.mesh.constructions), &request),
+            "surface_region" => surface_region::inspect(&self.mesh, &request, self.revision),
             "query_boundaries" => {
                 surface_ops::query_boundaries(&self.mesh, &request, self.revision)
             }
             "inspect_defects" => diagnostics::inspect(&self.mesh, &request, self.revision),
             "measure_clearance" => diagnostics::clearance(&self.mesh, &request),
+            "inspect_fit" => fitting::inspect(&self.mesh, &request, self.revision),
             "inspect_volume" => diagnostics::volume(&self.mesh, &request),
             "query_uv" => uv::query(&self.mesh, &request, self.revision),
             "query_texture_faces" => surface_paint::query(&self.mesh, &request, self.revision),
@@ -271,6 +306,7 @@ impl Document {
             "texture_mask_capture" => painting::capture(&self.mesh, &request),
             "texture_layer_capture" => painting::capture(&self.mesh, &request),
             "query_vertex_colors" => vertex_colors::query(&self.mesh, &request, self.revision),
+            "material_handoff" => material_handoff::query(&self.mesh, &request, self.revision),
             "inspect_uv" => uv::inspect(&self.mesh, &request, self.revision),
             "capture_uv" => uv::capture(&self.mesh, &request, self.revision),
             "texture_export" => uv::export_texture(&self.mesh, &request),
@@ -280,10 +316,39 @@ impl Document {
             "query_animation" => rig::query_animation(&self.mesh, &request, self.revision),
             "animation_sample" => rig::sample_query(&self.mesh, &request, self.revision),
             "query_instance" => instances::query(&self.mesh, &request, self.revision),
+            "query_neighborhood" => inspection::nearby(&self.mesh, &request, self.revision),
             "inspect_region" => objects::region(&self.mesh, &request, self.revision),
             "inspect_profile" => profiles::inspect(&self.mesh, &request, self.revision),
             "inspect_loop" => shaping::inspect_loop(&self.mesh, &request),
             "query_form_guides" => form_guides::query(&self.mesh, &request, self.revision),
+            "probe_surface" => surface_query::query(&self.mesh,&request,self.revision),
+            "inspect_structure" | "preview_structure" => structure::query(&self.mesh, &request, self.revision),
+            "inspect_topology" | "query_surfaces" => surface_intent::query(&self.mesh,&request,self.revision),
+            "query_surface_deviation" => guide_fit::query(&self.mesh, &request, self.revision),
+            "inspect_edge_flow" | "select_guide_band" => edge_flow::inspect(&self.mesh, &request, self.revision),
+            "remesh_surface" if request.get("preview").is_some() => {
+                let preview = request["preview"].as_bool().ok_or("preview must be boolean")?;
+                let mut apply = request.clone();
+                apply.as_object_mut().unwrap().remove("preview");
+                if !preview {
+                    return self.execute(apply);
+                }
+                apply["revision"] = json!(self.revision);
+                let mut scratch = Self { mesh: self.mesh.clone(), revision: self.revision, ..Self::empty() };
+                let mut report = scratch.execute(apply.clone())?;
+                report["revision"] = json!(self.revision);
+                report["apply"] = apply;
+                Ok(report)
+            }
+            "preview_patch" => {
+                let mut preview = edge_flow::route(&mut self.mesh.clone(), &request)?;
+                preview["revision"] = json!(self.revision);
+                if let Some(apply) = preview.get_mut("apply") {
+                    apply["revision"] = json!(self.revision);
+                }
+                Ok(preview)
+            }
+            "query_selections" => selections::query(&self.mesh, &request, self.revision),
             "query_landmarks" => landmarks::query(&self.mesh, &request, self.revision),
             "inspect_section" => sections::inspect(&self.mesh, &request, self.revision),
             "inspect_shading" => regions::inspect(&self.mesh, &request, self.revision),
@@ -409,11 +474,12 @@ impl Document {
                 }
                 if command != "load" {
                     uv::reconcile(&mut self.mesh);
-                    if command != "replace_patch" {
+                    if !matches!(command, "replace_patch" | "regenerate_feature" | "reroute_edge_flow") {
                         construction::inherit(&previous, &mut self.mesh);
                     }
                     construction::reconcile(&mut self.mesh);
                 }
+                let mut invalidated = Vec::new();
                 let validation = objects::reconcile(&mut self.mesh)
                     .and_then(|()| objects::check_scope(&previous, &self.mesh, &request))
                     .and_then(|()| instances::finish(&previous, &mut self.mesh, &request))
@@ -428,8 +494,15 @@ impl Document {
                     .and_then(|()| collections::validate(&self.mesh))
                     .and_then(|()| construction::validate(&self.mesh))
                     .and_then(|()| modeling::validate(&self.mesh))
+                    .and_then(|()| {
+                        let strict = matches!(command, "load" | "selection_define");
+                        invalidated = selections::reconcile(&mut self.mesh, strict)?;
+                        Ok(())
+                    })
                     .and_then(|()| landmarks::validate(&self.mesh))
                     .and_then(|()| form_guides::validate(&self.mesh))
+                    .and_then(|()| self.mesh.surfaces.validate())
+                    .and_then(|()| structure::validate(&self.mesh))
                     .and_then(|()| validate(&self.mesh));
                 if let Err(error) = validation {
                     self.mesh = previous;
@@ -443,9 +516,19 @@ impl Document {
                 self.transaction_preview = None;
                 self.revision += 1;
                 // A transaction reports its final inspection and only consumes each step's operation.
-                let mut result = if self.mesh.defer_validation { json!({}) } else { self.inspect() };
+                let mut result = if self.mesh.defer_validation {
+                    json!({})
+                } else if request["suggestions"] != false && matches!(command, "surface_add" | "object_create_box" | "object_add_box" | "quad_strip") {
+                    let object = operation.as_ref().and_then(|op| op["object"].as_u64());
+                    self.inspect_with_joint(object)
+                } else {
+                    self.inspect()
+                };
                 if let Some(operation) = operation {
                     result["operation"] = operation;
+                }
+                if !invalidated.is_empty() {
+                    result["operation"]["invalidated_selections"] = json!(invalidated);
                 }
                 Ok(result)
             }
@@ -511,6 +594,9 @@ impl Document {
                 | "regenerate_component"
         ) {
             return modeling::edit(&mut self.mesh, command, request).map(Some);
+        }
+        if matches!(command, "selection_define" | "selection_remove") {
+            return selections::edit(&mut self.mesh, command, request).map(Some);
         }
         if matches!(command, "form_guide_set" | "form_guide_remove") {
             return form_guides::edit(&mut self.mesh, command, request).map(Some);
@@ -638,6 +724,16 @@ impl Document {
                 return surface_ops::edit(&mut self.mesh, command, request).map(Some);
             }
             "bevel_edges" => return connected::bevel(&mut self.mesh, request).map(Some),
+            "bake_materials" => return material_bake::bake(&mut self.mesh, request).map(Some),
+            "remesh_surface" => return remesh::remesh(&mut self.mesh, request).map(Some),
+            "fit_surface" => return fitting::fit(&mut self.mesh, request).map(Some),
+            "define_structure" | "build_structure" | "regenerate_structure" | "forget_structure" => return structure::edit(&mut self.mesh, command, request).map(Some),
+            "freeze_surface" | "conform_surface" | "optimize_surface" | "regenerate_feature" | "forget_surface" => return surface_intent::edit(&mut self.mesh,command,request).map(Some),
+            "fit_form_guides" => return guide_fit::fit(&mut self.mesh, request).map(Some),
+            "align_to_guide" => return edge_flow::align(&mut self.mesh, request).map(Some),
+            "reroute_edge_flow" => return edge_flow::route(&mut self.mesh, request).map(Some),
+            "sculpt_profile" => return edge_flow::profile::apply(&mut self.mesh, request).map(Some),
+            "sculpt_grab" => return grab::apply(&mut self.mesh, request).map(Some),
             "move_vertices" => return surface::move_vertices(&mut self.mesh, request).map(Some),
             "rake_opening" => return opening_feature::rake(&mut self.mesh, request).map(Some),
             "shape_region" => return surface::shape_region(&mut self.mesh, request).map(Some),
@@ -795,17 +891,22 @@ impl Document {
                     .collect();
             }
             "move" | "scale" | "rotate" => {
-                if self.mesh.selection.is_empty() {
+                let explicit: Option<BTreeSet<u64>> = request.get("vertices").cloned().map(serde_json::from_value).transpose().map_err(|_| "vertices must be vertex IDs")?;
+                let selection = explicit.as_ref().unwrap_or(&self.mesh.selection);
+                if selection.is_empty() {
                     return Err("selection is empty".into());
+                }
+                if selection.iter().any(|id| !self.mesh.vertices.contains_key(id)) {
+                    return Err("unknown vertex".into());
                 }
                 let amount = vector(&request["value"])?;
                 let mut center = [0.0; 3];
-                for id in &self.mesh.selection {
+                for id in selection {
                     for (i, value) in center.iter_mut().enumerate() {
-                        *value += self.mesh.vertices[id][i] / self.mesh.selection.len() as f64;
+                        *value += self.mesh.vertices[id][i] / selection.len() as f64;
                     }
                 }
-                for id in &self.mesh.selection {
+                for id in selection {
                     let point = self.mesh.vertices.get_mut(id).unwrap();
                     if command == "move" {
                         for i in 0..3 {
@@ -836,6 +937,9 @@ impl Document {
                         }
                     }
                 }
+            }
+            "insert_edge_loop" | "extrude_cage" | "mirror_weld" => {
+                return cage::edit(&mut self.mesh, request, command).map(Some);
             }
             "extrude" => {
                 if request.get("faces").is_some() {
@@ -896,6 +1000,10 @@ impl Document {
                 return objects::edit(&mut self.mesh, command, request).map(Some);
             }
             "object_profile" => return profiles::create(&mut self.mesh, request).map(Some),
+            "extend_boundary" => return surface_build::extend(&mut self.mesh, request).map(Some),
+            "profile_perimeter" => return surface_region::build(&mut self.mesh, request).map(Some),
+            "extract_surface" if request["region"].is_object() || request.get("outline").is_some() => return surface_region::build(&mut self.mesh, request).map(Some),
+            "extract_surface" => return surface_build::extract(&mut self.mesh, request).map(Some),
             "surface_add" => return patches::add_surface(&mut self.mesh, request).map(Some),
             "replace_patch" => return patches::replace(&mut self.mesh, request).map(Some),
             "shade_region" | "retriangulate_region" | "inset_region" => {
@@ -911,6 +1019,10 @@ impl Document {
     }
 
     fn inspect(&self) -> Value {
+        self.inspect_with_joint(None)
+    }
+
+    fn inspect_with_joint(&self, object: Option<u64>) -> Value {
         let mut adjacency: BTreeMap<u64, BTreeSet<u64>> = self
             .mesh
             .vertices
@@ -928,6 +1040,7 @@ impl Document {
             }
         }
         let mut topology = diagnostics::topology(&self.mesh);
+        let suggestion = object.and_then(|id| suggestions::joint(&topology, id));
         topology.as_object_mut().unwrap().remove("components");
         topology.as_object_mut().unwrap().remove("edge_findings");
         let branching_count = topology["branching_boundary_vertices"]
@@ -939,7 +1052,11 @@ impl Document {
             .as_object_mut()
             .unwrap()
             .remove("branching_boundary_vertices");
-        json!({"topology":topology,"geometry":{"self_intersections":"not_checked","inter_object_intersections":"not_checked","duplicate_surfaces":"not_checked","coplanar_overlaps":"not_checked"},"revision": self.revision, "mesh": self.mesh, "adjacency": adjacency, "edges": edges.keys().collect::<Vec<_>>(), "validation": {"boundary_edges": edges.values().filter(|n| **n == 1).count(), "non_manifold_edges": edges.values().filter(|n| **n > 2).count(), "self_intersections_checked": false}, "history": {"undo": self.undo.len(), "redo": self.redo.len()}})
+        let mut result = json!({"topology":topology,"geometry":{"self_intersections":"not_checked","inter_object_intersections":"not_checked","duplicate_surfaces":"not_checked","coplanar_overlaps":"not_checked"},"revision": self.revision, "mesh": self.mesh, "adjacency": adjacency, "edges": edges.keys().collect::<Vec<_>>(), "validation": {"boundary_edges": edges.values().filter(|n| **n == 1).count(), "non_manifold_edges": edges.values().filter(|n| **n > 2).count(), "self_intersections_checked": false}, "history": {"undo": self.undo.len(), "redo": self.redo.len()}});
+        if let Some(value) = suggestion {
+            result["suggestion"] = value;
+        }
+        result
     }
 
     fn render_view(&self, request: &Value) -> Result<(Value, View), String> {
@@ -1139,8 +1256,11 @@ fn cube() -> Mesh {
         modern_material_defaults: true,
         rig: None,
         constructions: BTreeMap::new(),
+        named_selections: BTreeMap::new(),
         landmarks: BTreeMap::new(),
         form_guides: BTreeMap::new(),
+        surfaces: Default::default(),
+        structures: Default::default(),
         intersection_allowances: vec![],
         defer_validation: false,
         components: BTreeMap::new(),

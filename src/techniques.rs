@@ -1,0 +1,326 @@
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+struct Technique {
+    name: &'static str,
+    terms: &'static str,
+    approach: &'static str,
+    avoid: &'static str,
+    commands: &'static [&'static str],
+    topic: &'static str,
+}
+
+const CARDS: &[Technique] = &[
+    Technique {
+        name: "Bend existing geometry",
+        terms: "bend deform reshape existing attached vertices edit preserve connectivity resolution positions pinned",
+        approach: "Use deform region for a falloff edit or deform grab for a sequence of pulls. Keep anchors pinned. Compare the same faces with a frozen reference and inspect the folded side.",
+        avoid: "Coordinate strips create new geometry. Remeshing replaces IDs and changes resolution.",
+        commands: &["freeze_surface","shape_region","sculpt_grab","inspect_topology"],
+        topic: "attached-folds",
+    },
+    Technique {
+        name: "Bridge existing edges",
+        terms: "join bridge connect existing edges strip loops attach boundary gap rows seam ids",
+        approach: "Inspect free edges. Pass two open ID rows to connect strip loops, or one existing row and one guide to guides. Use connect loops to align closed boundaries. For occupied faces preview a patch replacement.",
+        avoid: "Coincident points in sections do not share IDs. Verify both seams and winding.",
+        commands: &["query_boundaries","quad_strip","bridge_loops","preview_patch"],
+        topic: "attached-folds",
+    },
+    Technique {
+        name: "Whole object remeshing",
+        terms: "remesh voxel simplify reduction solid budget triangles fusion",
+        approach: "On an unbound closed solid use remesh_surface with preview:true and max_faces. Compare operation.old_faces and triangles before applying. To keep quad connectivity use refine optimize on selected faces instead.",
+        avoid: "Low sampled drift does not imply preserved edge flow, openings or density.",
+        commands: &["remesh_surface","inspect_topology","optimize_surface"],
+        topic: "attached-folds",
+    },
+    Technique {
+        name: "Structural modeling",
+        terms: "volume structural implicit constraints clearance cavity branching hand ear face sheet fold boot topology guide network patch partition retopology housing",
+        approach: "Define volumes, thick folds and depressions with define_structure. Check sections before preview_structure. Choose automatic cells, an explicit flow network or an existing seed disk. Inspect the fitted subdivision.",
+        avoid: "A single chart cannot follow a hidden return. Check sampled wall margins and pole locations.",
+        commands: &["define_structure","inspect_structure","preview_structure","build_structure","regenerate_structure","forget_structure"],
+        topic: "structural-modeling",
+    },
+    Technique {
+        name: "Shape-preserving retopology",
+        terms: "retopology topology reference preserve deviation poles distortion guide regenerate optimize pin attachment",
+        approach: "freeze_surface before replacing a disk. Save a named feature on retopologize patch for regeneration. Use inspect_topology on matching faces, fit reference then refine optimize with a movement budget. Check both sides of the fold.",
+        avoid: "Nearest points can switch sheets. Pin the return and check worst pairs and wire views.",
+        commands: &["freeze_surface","query_surfaces","inspect_topology","conform_surface","optimize_surface","regenerate_feature","forget_surface"],
+        topic: "attached-folds",
+    },
+    Technique {
+        name: "Rim extension and fitted layers",
+        terms: "extend boundary sleeve wrist cuffs cuff fabric shirt return hem tab flap flange fastening overlap overlapping pocket curved layer",
+        approach: "Use query_boundaries then connect extend with a [forward, normal] profile to turn a continuous lip. For a rounded overlap independent of the grid, project an outline with extract_surface and a profile (help fitted-layers).",
+        avoid: "A return can run into its source. Check underneath and at the overlap.",
+        commands: &["query_boundaries","extend_boundary","surface_region","extract_surface","profile_perimeter"],
+        topic: "boundary-extension",
+    },
+    Technique {
+        name: "Fitted surface layers",
+        terms: "project curved panel attachment conforming fitted layer overlay perimeter fastening tab rounded overlap patch flap seam pocket padding fabric",
+        approach: "For a shared rim continue its boundary. To reuse faces slice bands via surface_region. For an independent silhouette use extract_surface with a projected outline and an inset-height profile.",
+        avoid: "Place the projection outside the support. Check clearance at bends and corners.",
+        commands: &["surface_region","extract_surface","profile_perimeter"],
+        topic: "fitted-layers",
+    },
+    Technique {
+        name: "Rework a blockout",
+        terms: "blockout silhouette profile reshape rework revise rebuild draft incorrect wrong orientation reroute retopology retopologize jawline mandible",
+        approach: "Mark the target outline or ridge independently of existing edges. If rows follow it, reposition them. If they cross it, rebuild the strip between stable landmarks. Move a wrong perimeter first or include it inside the edit.",
+        avoid: "A smaller displacement or unchanged face count says nothing about likeness. Compare the subdivided profile and an oblique view against the target.",
+        commands: &[
+            "capture",
+            "form_guide_set",
+            "inspect_edge_flow",
+            "select_guide_band",
+            "align_to_guide",
+            "preview_patch",
+            "reroute_edge_flow",
+            "move_vertices",
+            "inspect_patch",
+            "replace_patch",
+        ],
+        topic: "reworking-a-blockout",
+    },
+    Technique {
+        name: "Shared attachment",
+        terms: "ear ears attach attached attachment root join merge seamless integrated fin fins wing horn skull graft stalk",
+        approach: "For a free return use retopologize preview with fit_sheet:true and ridge_patch.sheet.charts on the host disk. Establish the weighted outline and separate internal ridge guides. Measure the host with probe_surface before setting relief. Inspect the fitted support against negative depths, then section the underside after subdivision. Keep the attached side flush.",
+        avoid: "Overlapping shells can look joined in one view. Check the rear and verify edge ownership.",
+        commands: &[
+            "preview_patch",
+            "inspect_edge_flow",
+            "inspect_patch",
+            "delete_faces",
+            "query_boundaries",
+            "quad_strip",
+        ],
+        topic: "attached-folds",
+    },
+    Technique {
+        name: "Folded relief",
+        terms: "ear ears folded fold helix antihelix concha cartilage rim bowl lobe ridge fin membrane pleat wrinkles fade taper terminate termination blend",
+        approach: "Use retopologize preview with ridge_patch on a disk for weighted open folds. Set normal, up, spacing and paths with guide, height and curl. Join a branch with join_start. For a partially attached flap use ridge_patch.sheet with a closed weighted outline, release values, center, inset and columns. Check the underside before applying. Use connect strip with envelope_guide for a separate ribbon. For matched rows use guide_sampling=landmarks.",
+        avoid: "Uniform scaling loses local anatomy. Inspect for self-intersections where a ridge turns into a recess.",
+        commands: &[
+            "inspect_edge_flow",
+            "form_guide_set",
+            "align_to_guide",
+            "preview_patch",
+            "replace_patch",
+            "quad_strip",
+            "surface_add",
+            "inspect_defects",
+        ],
+        topic: "attached-folds",
+    },
+    Technique {
+        name: "Feature-first construction",
+        terms: "anatomy organic character creature alien eyes eye face facial head cheek mouth lips jaw brow topology flow",
+        approach: "Separate measurements, preferred directions and required edges. Preview two compatible guides with connect strip in a transaction. Omit segments for inferred spacing, or supply counts for authored order. Keep moving contacts separate and reuse shared row IDs only for continuous skin.",
+        avoid: "A uniform cross-section grid carries every local cut around the body.",
+        commands: &["form_guide_set", "quad_strip", "surface_add"],
+        topic: "build-and-revise-an-eyelid-strip",
+    },
+    Technique {
+        name: "Nested openings",
+        terms: "eye eyes eyelid mouth lips nostril vent socket opening openings hole holes iris",
+        approach: "On an existing disk use retopologize preview with opening_guides ordered outside in. Inspect ring correspondence, then use the returned apply request. Extend the last ring inward for thickness. Guard later edits with preserve_openings and compare fixed clay and wire views.",
+        avoid: "Crossed guide starts twist the rim. Check corners before smoothing.",
+        commands: &["inspect_patch", "preview_patch", "replace_patch", "quad_strip"],
+        topic: "boundary-preserving-patch-edits",
+    },
+    Technique {
+        name: "Branch junction",
+        terms: "branch branching split fork forked mandibles jaw fingers toes antler tentacles roots horns",
+        approach: "Place separate root loops and connect their facing arcs with a saddle. Continue the free arcs into the trunk.",
+        avoid: "Joining two branches at a single vertex creates disconnected face fans.",
+        commands: &["surface_add", "quad_strip", "query_boundaries"],
+        topic: "junction-review",
+    },
+    Technique {
+        name: "Panel joints and clear covers",
+        terms: "assembly housing recess recessed gasket lens lenses glass transparent headlight headlights lamp bezel seam gap gaps panels bonnet fender guard enclosure",
+        approach: "Sketch a cross-section in words. Identify the outer skin, its edge return, the clearance, the seat and what the viewer should see behind the seam. Fit the inner components before adding the cover.",
+        avoid: "A dark line can be a gap, a seal or a reflection. Check another angle and the uncovered assembly before deciding which geometry belongs there.",
+        commands: &["inspect_section", "query_neighborhood", "query_boundaries", "inspect_edge_flow", "measure_clearance", "surface_add", "texture_define", "texture_assign", "capture"],
+        topic: "panel-joints-and-clear-covers",
+    },
+    Technique {
+        name: "Layered contact",
+        terms: "layers layered layering garment garments gear uniform cloth fit equipment fabric padding soft cushion upholstery compressed clothing shell wrap lining thickness supported contact construction",
+        approach: "Picture a cut across the layers. Find what holds the shape, where it compresses, and how the visible skin returns around the edge. Keep detail where the silhouette or contact shadow needs it.",
+        avoid: "Two parallel sheets can look convincing head-on and float apart in profile. Probe a contact and a free edge if the distinction matters.",
+        commands: &["inspect_section", "query_neighborhood", "inspect_fit", "fit_surface", "quad_strip"],
+        topic: "physical-construction",
+    },
+    Technique {
+        name: "Moving assemblies",
+        terms: "joint hinge swivel socket pivot articulated assembly mechanical slider telescoping adjustable mount linkage clearance overlap lever",
+        approach: "Locate the support, the moving part and the axis or travel path. Define the shared center and keep mating pieces separate where relative motion would show.",
+        avoid: "A convincing overlap in one view can hide disconnected parts. Check an off-axis section or measure the relevant clearances.",
+        commands: &["query_neighborhood", "inspect_section", "measure_clearance", "inspect_fit", "capture"],
+        topic: "physical-construction",
+    },
+    Technique {
+        name: "Boundary correspondence",
+        terms: "bridge bridging connect connecting loops boundaries stitch seam gap matching join",
+        approach: "Trace both open perimeters. Align a distinctive corner and compare traversal direction. Bridge equal closed loops or build partial strips from shared IDs.",
+        avoid: "A shortest bridge can still rotate the landmarks.",
+        commands: &["query_boundaries", "bridge_loops", "quad_strip"],
+        topic: "command-api",
+    },
+    Technique {
+        name: "Density transition",
+        terms: "density reduce reduction redirect poles unequal uneven counts coarse fine transition",
+        approach: "Place reductions on a flatter segment. Each disjoint three-span group becomes one span on the coarse row.",
+        avoid: "Keep the resulting three- and five-edge junctions off the strongest bend.",
+        commands: &["quad_strip", "select_related"],
+        topic: "form-guides",
+    },
+    Technique {
+        name: "Volume first",
+        terms: "body proportions full figure volume blockout torso silhouette hull shell smooth bulk profile sections",
+        approach: "Fit sparse sections to the main silhouette. Check a second view before adding local features.",
+        avoid: "A good front contour does not constrain depth.",
+        commands: &[
+            "form_guide_set",
+            "loft",
+            "query_surface_deviation",
+            "fit_form_guides",
+        ],
+        topic: "form-guides",
+    },
+    Technique {
+        name: "Surface-integrated detail",
+        terms: "integrate integrated raised padded panels panel pocket pockets ribbing ridges seam inset curved support conforming embossed relief",
+        approach: "Trace the footprint on the support. Route rows around the perimeter and lift the inside. For a free flap attach only its hinge. Shape ribs by displacing rows of the base surface.",
+        avoid: "A tangent plate can float at its corners and intersect the middle. Check the return and a grazing view.",
+        commands: &["inspect_patch", "replace_patch", "surface_add", "move_vertices", "inspect_section"],
+        topic: "boundary-preserving-patch-edits",
+    },
+    Technique {
+        name: "Material variation",
+        terms: "finish materials textures material texture realistic realism weathering wear roughness pbr weave",
+        approach: "Separate relief from reflectance. Compare texture scale and highlights across adjacent parts at the intended distance.",
+        avoid: "Flat colour changes alone can make different materials look identical.",
+        commands: &["uv_project", "texture_define", "texture_map_set", "capture"],
+        topic: "layered-textures-and-material-previews",
+    },
+    Technique {
+        name: "Guided surface relief",
+        terms: "cloth fabric crease creases folds wrinkles tension compression gathered gather drape pleats ridge valleys stamp emboss upholstery",
+        approach: "Trace a path between supports. Taper a signed ridge and valley across it. Check profile spacing and use deform region with pinned edges to relax neighbouring rows.",
+        avoid: "Closely spaced ridges alias on sparse edges. Widen the profile or choose a broader fold when topology is fixed.",
+        commands: &["inspect_edge_flow", "sculpt_profile", "shape_region"],
+        topic: "local-sculpting",
+    },
+    Technique {
+        name: "Surface refinement",
+        terms: "lofts refinement local relax relaxation smoothing smooth pinch pinching sculpt shading subdivision refine dent",
+        approach: "Compare the control cage and subdivision. Move a small neighborhood with protected rim points. Use deform region for connected falloff and pinned relaxation on quads or triangles.",
+        avoid: "Broad smoothing can erase a fold or shrink an opening.",
+        commands: &["capture", "move_vertices", "shape_region", "sculpt_grab", "relax_surface"],
+        topic: "local-sculpting",
+    },
+];
+pub(super) fn regional(mesh: &crate::Mesh, request: &Value, revision: u64) -> Result<Value, String> {
+    let mut result = search(request)?;
+    let mut scope = request.clone();
+    if let Some(region) = request.get("region") {
+        if region != "selection" || request.get("vertices").is_some() || request.get("faces").is_some() {
+            return Err("use region: selection or explicit face/vertex IDs".into());
+        }
+        if mesh.selection.is_empty() {
+            return Err("select vertices first or supply explicit face/vertex IDs".into());
+        }
+        scope["vertices"] = json!(mesh.selection);
+    }
+    let data = crate::objects::region(mesh, &scope, revision)?;
+    let faces = data["faces"].as_object().unwrap();
+    let components = data["topology"]["disconnected_components"].as_u64().unwrap();
+    let perimeter = data["boundary_edges"].as_array().unwrap().len();
+    let open = data["edge_incidence"].as_array().unwrap().iter()
+        .filter(|row| row["faces"].as_array().unwrap().len() == 1).count();
+    let (advice, fallback) = if faces.is_empty() {
+        ("No faces touch these vertices. Establish a surface before fitting details.", "volume first")
+    } else if components > 1 {
+        ("The sampled faces are disconnected. Check a section for contact. For a continuous feature, share a rim with its support instead of stacking shells.", "layered contact")
+    } else if open > 0 {
+        ("This region reaches an open edge. Reuse its vertex IDs when extending the surface. Keep intentional openings clear.", "boundary correspondence")
+    } else if perimeter > 0 {
+        ("The perimeter continues into surrounding faces. Keep a transition row for a local patch, or widen the region if the perimeter itself needs to move.", "rework a blockout")
+    } else {
+        ("This is a closed component. Choose local feature paths before cutting a patch or changing its silhouette.", "feature-first construction")
+    };
+    let cards = result["techniques"].as_array_mut().unwrap();
+    // A lone shared term is weak evidence beside a specific multi-term match.
+    if cards.first().is_some_and(|c| c["matched"].as_array().is_some_and(|hits| hits.len() >= 3)) {
+        cards.retain(|c| c["matched"].as_array().is_some_and(|hits| hits.len() > 1));
+    }
+    let mut related = search(&json!({"intent":fallback}))?;
+    let extra = related["techniques"][0].take();
+    if !cards.iter().any(|card| card["technique"] == extra["technique"]) {
+        cards.truncate(2);
+        cards.push(extra);
+    }
+    result["region"] = json!({
+        "revision":revision, "bounds":data["bounds"], "faces":faces.len(),
+        "quads":faces.values().filter(|face| face.as_array().unwrap().len()==4).count(),
+        "components":components,"perimeter_edges":perimeter,"open_edges":open,
+        "advice":advice
+    });
+    Ok(result)
+}
+
+fn words(s: &str) -> BTreeSet<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+pub fn search(r: &Value) -> Result<Value, String> {
+    let intent = r["intent"]
+        .as_str()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .ok_or("intent must be a nonempty string")?;
+    if r.get("topic").is_some() || r.get("all").is_some() {
+        return Err("use intent separately from topic or all".into());
+    }
+    let query = words(intent);
+    let mut matches = Vec::new();
+    for card in CARDS {
+        let terms = words(&format!("{} {}", card.name, card.terms));
+        let hits: Vec<_> = query.intersection(&terms).collect();
+        if hits.is_empty() && intent != "*" {
+            continue;
+        }
+        let exact = card.name.eq_ignore_ascii_case(intent);
+        let (commands, actions) = crate::families::guidance(card.commands);
+        let suggestion = json!({
+            "technique": card.name,
+            "matched": hits,
+            "approach": card.approach,
+            "pitfall": card.avoid,
+            "commands": commands,
+            "actions": actions,
+            "read": {"command":"help","topic":card.topic}
+        });
+        matches.push((exact, hits.len(), suggestion));
+    }
+    matches.sort_by_key(|(exact, n, _)| std::cmp::Reverse((*exact, *n)));
+    let limit = if intent == "*" {
+        CARDS.len()
+    } else if matches.first().is_some_and(|x| x.0) {
+        1
+    } else {
+        3
+    };
+    let results: Vec<_> = matches.into_iter().take(limit).map(|x| x.2).collect();
+    Ok(json!({"techniques":results,"browse":{"command":"help","intent":"*"}}))
+}

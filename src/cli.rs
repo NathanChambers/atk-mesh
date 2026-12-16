@@ -12,7 +12,54 @@ use atk_mesh::{command_catalog, feedback, viewer_context};
 mod recording;
 mod transaction_jobs;
 
+mod discovery;
+mod managed_editor;
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--editor")) {
+        if let Err(error) = managed_editor::run() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--interfaces")) {
+        if let Err(error) = discovery::interfaces() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if std::env::args_os().skip(1).eq([std::ffi::OsStr::new("--discover")]) {
+        if let Err(error) = discovery::discover() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if std::env::args_os().skip(1).eq([std::ffi::OsStr::new("--manifest")]) {
+        let manifest = serde_json::json!({
+            "editor": {"schema":1,"scope":"session","actions":["status","renew","pin","unpin","close_when_idle"],"transport":"--editor"},
+            "interfaces": {"schema":1,"args":["--interfaces","SESSION"],"root":"cwd"},
+            "exchange": {
+                "schema": 1,
+                "inputs": [{"format":"image/png","command":"texture_import","mode":"file","usage":"Stage a nonanimated PNG inside the Mesh workspace, pass relative path. Maximum 1024x1024 and 8 MiB. Requires editor."},
+                    {"format":"atk/cad-snapshot-v1","command":"import_obj","mode":"adapter","usage":"Use the CAD adapter, not raw JSON. Converts Z-up mm to Y-up metres and retains placement names."},
+                    {"format":"atk/registered-contours-v1","command":"extrude_polygon","mode":"mapping","usage":"Map a simple closed contour to points, use its axis and supply depth in metres. Handle holes separately."}],
+                "outputs": [{"format":"image/png","command":"capture","usage":"Use editor port and --output preview.png"}]
+            },
+            "discovery": {"schema":1,"args":["--discover"],"root":"cwd"},
+            "schema": 1,
+            "id": "mesh",
+            "version": env!("CARGO_PKG_VERSION"),
+            "capabilities": ["mesh.edit", "mesh.import", "mesh.export", "mesh.offline_build"],
+            "produces": ["model/gltf-binary", "model/obj", "model/stl"],
+            "consumes": ["application/json", "model/gltf-binary"],
+            "usage": "atk-mesh-cli --new-workspace .mesh/workspaces/model --file recipes/model.json --output model.glb for offline builds. Use --port PORT for an existing editor."
+        });
+        println!("{manifest}");
+        return;
+    }
+
     let mut replied = false;
     if let Err(error) = run(&mut replied) {
         if !replied {
@@ -23,8 +70,45 @@ fn main() {
     }
 }
 
+fn offline_build(workspace: &Path, output: &Path, request: Value) -> Result<(), Box<dyn std::error::Error>> {
+    let Value::Array(commands) = request else {
+        return Err("--new-workspace requires a JSON array of document commands".into());
+    };
+    if !output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("glb")) {
+        return Err("offline output must end in .glb".into());
+    }
+    if output.try_exists()? || workspace.try_exists()? {
+        return Err("choose a fresh workspace and GLB output".into());
+    }
+
+    let mut document = atk_mesh::Document::empty();
+    let count = commands.len();
+    let mut construction = atk_mesh::Construction::default();
+    for (index, command) in commands.into_iter().enumerate() {
+        construction.observe(&command);
+        document.execute(command).map_err(|error| format!("command {}: {error}", index + 1))?;
+    }
+    let export = document.execute(json!({"command":"export","format":"glb"}))?;
+    let encoded = export["glb_base64"].as_str().ok_or("missing GLB payload")?;
+    let bytes = atk_mesh::base64::decode(encoded)?;
+
+    atk_mesh::session::Session::create_from_document(workspace, &document)?;
+    std::fs::create_dir_all(output.parent().unwrap_or(Path::new(".")))?;
+    let mut file = std::fs::File::create_new(output)?;
+    file.write_all(&bytes)?;
+    let mut result = json!({"commands":count,"revision":document.revision(),"bytes":bytes.len()});
+    construction.suggest(&mut result, &mut Default::default());
+    println!("{}", json!({"ok":true,"result":result}));
+    Ok(())
+}
+
 fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.first().is_some_and(|arg| arg == "discover") {
+        let result = atk_mesh::discover_techniques(&json!({"intent":arguments[1..].join(" ")}))?;
+        println!("{}", json!({"ok":true,"result":result}));
+        return Ok(());
+    }
     if arguments.as_slice() == ["--commands"] {
         println!("{}", json!({"tools":command_catalog::cli_tools()}));
         return Ok(());
@@ -42,7 +126,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     }
     if arguments.len() == 1 && matches!(arguments[0].as_str(), "--help" | "-h") {
         println!(
-            "atk-mesh-cli [--port PORT] [--batch] [--input FILE | JSON | -] [--output FILE]\natk-mesh-cli [--port PORT] --list-workspaces\n\nSend JSON commands to a running mesh editor. The editor's port selects the mesh.\nWith no input, read stdin. The legacy form atk-mesh-cli JSON OUTPUT is supported.\n\n      --list-workspaces  List meshes discovered by the project viewer\n  -i, --input FILE       Read command JSON from a UTF-8 file\n  -o, --output FILE      Save an artifact or result JSON\n      --batch            Send a JSON array in one request\n      --port PORT        Server port printed by atk-mesh (overrides MESH_PORT; legacy default 7878)\n      --timeout SECONDS  Optional socket read timeout for commands\n  -h, --help             Show this help\n  -V, --version          Show version\n\nExit status: 0 for success, 1 for command, input, connection or output errors.\nServer replies are JSON on stdout; diagnostics go to stderr."
+            "atk-mesh-cli discover INTENT  (find modeling techniques before choosing commands, no editor needed)\natk-mesh-cli [--port PORT] [--batch] [--input FILE | JSON | -] [--output FILE]\natk-mesh-cli [--port PORT] --list-workspaces\n\nSend JSON commands to a running mesh editor. The editor's port selects the mesh.\nWith no input, read stdin. The legacy form atk-mesh-cli JSON OUTPUT is supported.\n\n      --list-workspaces  List meshes discovered by the project viewer\n  -i, --input FILE       Read command JSON from a UTF-8 file\n  -o, --output FILE      Save an artifact or result JSON\n      --batch            Send a JSON array in one request\n      --port PORT        Server port printed by atk-mesh (overrides MESH_PORT; legacy default 7878)\n      --timeout SECONDS  Optional socket read timeout for commands\n  -h, --help             Show this help\n  -V, --version          Show version\n\nExit status: 0 for success, 1 for command, input, connection or output errors.\nServer replies are JSON on stdout; diagnostics go to stderr."
         );
         println!(
             "\nDiscover commands: echo '{{\"command\":\"help\"}}' | atk-mesh-cli --port 7879\nRead workflow: echo '{{\"command\":\"help\",\"topic\":\"workflow\"}}' | atk-mesh-cli --port 7879"
@@ -51,6 +135,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
             "\nSend a JSON array to run commands in order. Use --batch to require an array. Stops at the first error; earlier commands remain applied. Each reply is one JSON line. --output is unavailable for arrays."
         );
         println!("Use --file FILE as an alias for --input FILE, or --command JSON for inline input.");
+        println!("Offline build: atk-mesh-cli --new-workspace DIR --file commands.json --output model.glb. Supply a document command array and fresh destinations.");
         println!("Transactions return a job receipt by default. Use --wait for a blocking transaction.");
         println!("Use --debug to record requests, replies, and session state. Use --replay FILE [--frame NUMBER] to read a recording.");
         println!("\nLocal reconstruction commands: reference_guides (JSON/SVG), depth_mesh, fit_depth and reconstruct_volume (project JSON/OBJ). Use --input and --output with no editor required.");
@@ -67,6 +152,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    let mut workspace = None;
     let mut source = None;
     let mut command = None;
     let mut output = None;
@@ -99,7 +185,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 list_workspaces = true;
             }
-            "-i" | "--input" | "--file" | "--command" | "-o" | "--output" | "--port" | "--timeout" | "--project" => {
+            "-i" | "--input" | "--file" | "--command" | "-o" | "--output" | "--port" | "--timeout" | "--project" | "--new-workspace" => {
                 let value = arguments
                     .next()
                     .ok_or_else(|| format!("{argument} requires a value"))?;
@@ -109,6 +195,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
                     "-o" | "--output" => &mut output,
                     "--timeout" => &mut timeout,
                     "--project" => &mut project,
+                    "--new-workspace" => &mut workspace,
                     _ => &mut port,
                 };
                 let previous = target.replace(value.clone());
@@ -152,6 +239,10 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
         })
         .transpose()?;
 
+    let online = mcp_mode || wait || debug || list_workspaces || port.is_some() || timeout.is_some() || project.is_some();
+    if workspace.is_some() && online {
+        return Err("--new-workspace accepts only command input and a GLB output".into());
+    }
     if mcp_mode {
         *replied = true;
         if batch || wait || debug || list_workspaces || explicit_sources > 0 || output.is_some() || !positional.is_empty() {
@@ -202,6 +293,10 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
         std::io::stdin().read_to_string(&mut input)?;
     }
     let mut request: Value = serde_json::from_str(input.trim_start_matches('\u{feff}'))?;
+    if let Some(path) = workspace {
+        let output = output.ok_or("--new-workspace requires --output FILE.glb")?;
+        return offline_build(Path::new(&path), Path::new(&output), request);
+    }
     let transaction = !batch && request["command"] == "transaction";
     if wait && !transaction {
         return Err("--wait applies to a single transaction".into());

@@ -88,7 +88,18 @@ pub(super) fn region(mesh: &Mesh, request: &Value, revision: u64) -> Result<Valu
         .collect();
     let incidence: Vec<_> = region_edges
         .keys()
-        .map(|edge| json!({"edge":[edge.0,edge.1],"faces":edge_incidence[edge]}))
+        .map(|edge| {
+            let owners = &edge_incidence[edge];
+            let mut row = json!({"edge":[edge.0,edge.1],"faces":owners});
+            if request["bend"] == true && let [a,b] = owners.as_slice() {
+                let first = crate::normals::face(mesh, &mesh.faces[a]);
+                let second = crate::normals::face(mesh, &mesh.faces[b]);
+                if first != [0.0;3] && second != [0.0;3] {
+                    row["bend_degrees"] = json!(crate::geometry::dot(first,second).clamp(-1.,1.).acos().to_degrees());
+                }
+            }
+            row
+        })
         .collect();
     let mut region_adjacency: BTreeMap<u64, BTreeSet<u64>> = core_vertices
         .iter().map(|id| (*id, BTreeSet::new())).collect();
@@ -108,4 +119,53 @@ fn read_ids(value: Option<&Value>) -> Result<BTreeSet<u64>, String> {
             .map_err(|_| "region IDs must be arrays of unsigned integers".into()),
         None => Ok(BTreeSet::new()),
     }
+}
+
+pub(super) fn nearby(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value, String> {
+    use crate::geometry::{closest_triangle, length, sub};
+    let center = crate::vector(&request["center"])?;
+    let radius = request["radius"].as_f64().filter(|x| *x > 0.0).ok_or("radius must be positive")?;
+    let (offset, limit) = crate::responses::page(request)?;
+    let filter = request.get("object").map(|v| v.as_u64().ok_or("object must be an ID")).transpose()?;
+    if filter.is_some_and(|id| !mesh.objects.contains_key(&id)) {
+        return Err("unknown object".into());
+    }
+    let mut owners = BTreeMap::new();
+    for (&id, object) in &mesh.objects {
+        if filter.is_none_or(|target| target == id) {
+            owners.extend(object.vertices.iter().map(|v| (*v, id)));
+        }
+    }
+    let mut hits = Vec::new();
+    for (&id, face) in &mesh.faces {
+        let Some(&owner) = owners.get(&face[0]) else { continue };
+        let outside = (0..3).any(|axis| {
+            face.iter().all(|v| mesh.vertices[v][axis] < center[axis] - radius)
+                || face.iter().all(|v| mesh.vertices[v][axis] > center[axis] + radius)
+        });
+        if outside { continue; }
+        let nearest = crate::normals::triangles(mesh, face).into_iter().map(|triangle| {
+            let xyz = triangle.map(|i| mesh.vertices[&face[i]]);
+            let point = closest_triangle(center, xyz);
+            (length(sub(point, center)), point)
+        }).min_by(|a,b| a.0.total_cmp(&b.0));
+        if let Some((distance, point)) = nearest && distance <= radius {
+            hits.push((distance, id, owner, point));
+        }
+    }
+    hits.sort_by(|a,b| a.0.total_cmp(&b.0));
+    let total = hits.len();
+    let next = offset.saturating_add(limit);
+    let items: Vec<_> = hits.into_iter().skip(offset).take(limit).map(|(distance, face, object, point)| {
+        json!({"distance":distance,"face":face,"object":object,"point":point})
+    }).collect();
+    let ids: Vec<_> = items.iter().map(|item| &item["face"]).collect();
+    let mut result = json!({"revision":revision,"total":total,"items":items,"offset":offset,"next_offset":(next < total).then_some(next),"vertices":{},"faces":{},"edges":[]});
+    if !ids.is_empty() {
+        let mut local = region(mesh, &json!({"faces":ids,"bend":true}), revision)?;
+        result["vertices"] = local["vertices"].take();
+        result["faces"] = local["faces"].take();
+        result["edges"] = local["edge_incidence"].take();
+    }
+    Ok(result)
 }

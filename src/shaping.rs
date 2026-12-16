@@ -337,7 +337,8 @@ fn loop_result(mesh: &Mesh, path: &[u64], closed: bool) -> Value {
     if closed {
         edges.push([path[path.len() - 1], path[0]]);
     }
-    json!({"vertices":path,"positions":positions,"edges":edges,"closed":closed,"count":path.len()})
+    let warnings = crate::edge_flow::row_warnings(mesh, path, closed);
+    json!({"vertices":path,"positions":positions,"edges":edges,"closed":closed,"count":path.len(),"row_warnings":warnings})
 }
 
 fn sample_profile(request: &Value) -> Result<Vec<[f64; 2]>, String> {

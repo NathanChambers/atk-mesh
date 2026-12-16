@@ -97,10 +97,12 @@ fn protect(before: &Mesh, after: &Mesh, request: &Value) -> Result<(), String> {
                     | "no_new_components"
                     | "protected_volumes"
                     | "no_new_defects"
+                    | "preserve_bindings"
+                    | "preserve_openings"
             ) {
                 return Err(format!("unknown transaction guard: {key}"));
             }
-            if matches!(key.as_str(), "no_new_components" | "no_new_defects") && !value.is_boolean()
+            if matches!(key.as_str(), "no_new_components" | "no_new_defects" | "preserve_bindings" | "preserve_openings") && !value.is_boolean()
             {
                 return Err(format!("{key} must be boolean"));
             }
@@ -175,6 +177,24 @@ fn protect(before: &Mesh, after: &Mesh, request: &Value) -> Result<(), String> {
             .any(|id| before.faces.get(id) != after.faces.get(id))
     {
         return Err("transaction changes protected geometry".into());
+    }
+    if guards["preserve_openings"] == true {
+        let boundary = |mesh: &Mesh| {
+            crate::surface_ops::edges(mesh, None).into_values()
+                .filter(|uses| uses.len() == 1)
+                .map(|uses| (uses[0].1, uses[0].2))
+                .collect::<BTreeSet<_>>()
+        };
+        let old = boundary(before);
+        let new = boundary(after);
+        if let Some(edge) = old.symmetric_difference(&new).next() {
+            return Err(format!("transaction changes opening edge {edge:?}"));
+        }
+        for (a, _) in old {
+            if before.vertices[&a] != after.vertices[&a] {
+                return Err(format!("transaction moves opening vertex {a}"));
+            }
+        }
     }
     if guards["no_new_components"].as_bool().unwrap_or(false) {
         let old: usize = before
@@ -322,7 +342,10 @@ pub(super) fn execute(document: &mut Document, request: &Value) -> Result<Value,
     };
     temporary.mesh.defer_validation = true;
     let mut operations = vec![];
-    for (index, step) in steps.iter().enumerate() {
+    let mut bindings = crate::composition::Bindings::default();
+    for (index, input) in steps.iter().enumerate() {
+        let mut step = input.clone();
+        let name = bindings.prepare(&mut step).map_err(|error| format!("transaction step {index}: {error}"))?;
         let command = step["command"]
             .as_str()
             .ok_or("each step requires command")?;
@@ -333,6 +356,7 @@ pub(super) fn execute(document: &mut Document, request: &Value) -> Result<Value,
                 | "undo"
                 | "redo"
                 | "transaction"
+                | "help"
                 | "export"
                 | "bake_surface_map"
                 | "save"
@@ -349,6 +373,9 @@ pub(super) fn execute(document: &mut Document, request: &Value) -> Result<Value,
         let result = temporary
             .execute(step.clone())
             .map_err(|error| format!("transaction step {index} ({command}): {error}"))?;
+        if let Some(name) = name {
+            bindings.record(name, &result);
+        }
         operations.push(
             result
                 .get("operation")
@@ -363,6 +390,14 @@ pub(super) fn execute(document: &mut Document, request: &Value) -> Result<Value,
     crate::topology::validate_topology(&temporary.mesh)?;
     crate::construction::validate(&temporary.mesh)?;
     protect(&document.mesh, &temporary.mesh, request)?;
+    let bindings = crate::landmarks::binding_audit(&document.mesh, &temporary.mesh);
+    let unresolved: Vec<_> = bindings.iter()
+        .filter(|row| row["status"] != "retained" && row["status"] != "rebound")
+        .map(|row| &row["name"])
+        .collect();
+    if request["guards"]["preserve_bindings"] == true && !unresolved.is_empty() {
+        return Err(format!("unresolved landmark bindings: {}", json!(unresolved)));
+    }
     let boundaries = boundary_changes(&document.mesh, &temporary.mesh, request)?;
     let before_report = diagnostics::full_report(
         &document.mesh,
@@ -408,16 +443,22 @@ pub(super) fn execute(document: &mut Document, request: &Value) -> Result<Value,
     });
     let face_layout = changed_face_types(&document.mesh, &temporary.mesh);
     let mut result = json!({"committed":commit,"revision":document.revision,"diff":diff,"face_layout":face_layout,"boundary_changes":boundaries,"operations":operations,"new_defects":new_defects,"new_defects_complete":reports_complete,"defects_before":before_report,"defects_after":after_report});
+    if !bindings.is_empty() {
+        result["unresolved_bindings"] = json!(unresolved);
+        result["binding_audit"] = Value::Array(bindings);
+    }
     if request.get("camera").is_some() {
         result["svg"] = json!(svg(&document.mesh, &temporary.mesh, request)?);
     }
     if let Some(options) = preview {
-        let (before, _) = document.render_view(options)?;
-        let (after, _) = temporary.render_view(options)?;
-        result["preview_views"] = json!({
-            "before":{"png_base64":before["png_base64"],"camera":before["camera"],"mode":before["mode"]},
-            "after":{"png_base64":after["png_base64"],"camera":after["camera"],"mode":after["mode"]}
-        });
+        for (label, source) in [("before", &*document), ("after", &temporary)] {
+            let (mut view, projection) = source.render_view(options)?;
+            crate::landmarks::overlay(&source.mesh, options, &projection.camera, &mut view)?;
+            crate::form_guides::overlay(&source.mesh, options, &projection.camera, &mut view)?;
+            view.as_object_mut().unwrap().retain(|key, _| matches!(key.as_str(),
+                "png_base64" | "camera" | "mode" | "landmark_pairs" | "form_guides" | "visibility"));
+            result["preview_views"][label] = view;
+        }
     }
     if commit {
         commit_mesh(document, temporary.mesh);

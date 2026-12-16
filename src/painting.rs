@@ -176,6 +176,23 @@ fn stack(texture: &mut Texture) -> &mut PaintStack {
     })
 }
 
+pub(super) fn replace_base(texture: &mut Texture, previous: &Texture) -> Result<(), String> {
+    if previous.paint.is_none() && previous.maps.is_empty() {
+        return Ok(());
+    }
+    if (texture.width, texture.height) != (previous.width, previous.height) {
+        return Err("import dimensions differ from the existing channels. Import under a new name or use replace_stack:true to discard layers and maps".into());
+    }
+
+    texture.maps.clone_from(&previous.maps);
+    texture.paint.clone_from(&previous.paint);
+    if let Some(paint) = &mut texture.paint {
+        paint.base.insert("base_color".into(), texture.rgba_base64.clone());
+        bake(texture)?;
+    }
+    Ok(())
+}
+
 fn label(request: &Value, field: &str) -> Result<String, String> {
     request[field]
         .as_str()
@@ -838,6 +855,7 @@ fn bake(texture: &mut Texture) -> Result<(), String> {
         width: texture.width,
         height: texture.height,
         rgba_base64: texture.rgba_base64.clone(),
+        opacity: None,
         alpha_cutoff: None,
         maps: BTreeMap::new(),
         paint: None,

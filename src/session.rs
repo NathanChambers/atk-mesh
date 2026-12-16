@@ -8,6 +8,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 mod export_verify;
 mod resources;
 mod inspection_views;
+use crate::suggestions;
 
 pub struct Session {
     debug_session: bool,
@@ -22,6 +23,8 @@ pub struct Session {
     workspace: Option<PathBuf>,
     workflow: crate::workflow::Workflow,
     brief_edit_nudged: bool,
+    construction: suggestions::Construction,
+    suggested: std::collections::BTreeSet<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -40,6 +43,18 @@ struct WorkspaceProject<'a> {
 }
 
 impl Session {
+    pub fn create_from_document(path: &Path, document: &Document) -> std::io::Result<()> {
+        let state = document.inspect();
+        let project = WorkspaceProject {
+            version: document.project_version(),
+            mesh: &state["mesh"],
+            revision: &state["revision"],
+        };
+        fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
+        fs::create_dir(path)?;
+        Self::write_json(path.join("project.json"), &project)
+    }
+
     pub fn new(root: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
         Self::create(root, Document::default(), None, true, false)
     }
@@ -92,6 +107,8 @@ impl Session {
             workspace,
             workflow,
             brief_edit_nudged: false,
+            construction: Default::default(),
+            suggested: Default::default(),
         };
         if session.debug_session {
             session.initialize_recording()?;
@@ -337,6 +354,7 @@ impl Session {
                 "wireframe",
                 "defects",
                 "standard_views",
+                "shading",
                 "sections",
                 "export",
             ] {
@@ -401,6 +419,9 @@ impl Session {
                     .unwrap_or(0)
                     + 1
             );
+            if let Some(shading) = preset.get("shading") {
+                crate::regions::inspect(&self.document.mesh, shading, self.document.revision())?;
+            }
             for key in ["dimensions", "clearances", "protected_volumes", "sections"] {
                 if preset
                     .get(key)
@@ -588,6 +609,9 @@ impl Session {
         let mut report = json!({"name":name,"preset_version":preset["version"],"revision":self.document.revision(),"fixed_view":preset["view"],"reference":preset["reference"],"views":views,"dimensions":dimensions,"clearances":clearances,"protected_volumes":volumes,"defects":defects});
         if preset.get("sections").is_some() {
             report["sections"] = json!(sections);
+        }
+        if let Some(shading) = preset.get("shading") {
+            report["shading"] = crate::regions::inspect(&self.document.mesh, shading, self.document.revision())?;
         }
         report["source_metrics"] = crate::source_metrics::inspect(&self.document.mesh, &json!({}))?;
         if let Some(options) = preset.get("export") {
@@ -995,11 +1019,22 @@ impl Session {
             return Err("texture PNG must not exceed 8 MiB".into());
         }
         let bytes = fs::read(path).map_err(|error| error.to_string())?;
-        let texture = crate::uv::import_png(&bytes)?;
+        let mut texture = crate::uv::import_png(&bytes)?;
+        let replace_stack = request.get("replace_stack").map_or(Ok(false), |v| v.as_bool().ok_or("replace_stack must be boolean"))?;
+        if !replace_stack && let Some(previous) = request["name"].as_str().and_then(|name| self.document.mesh.textures.get(name)) {
+            crate::painting::replace_base(&mut texture, previous)?;
+            if request.get("opacity").is_none() && request.get("alpha_cutoff").is_none() {
+                texture.opacity = previous.opacity;
+                texture.alpha_cutoff = previous.alpha_cutoff;
+            }
+        }
         let mut edit = serde_json::to_value(texture).map_err(|error| error.to_string())?;
         for property in ["filter", "double_sided"] {
             edit.as_object_mut().unwrap().remove(property);
             if let Some(value) = request.get(property) { edit[property] = value.clone(); }
+        }
+        if let Some(opacity) = request.get("opacity") {
+            edit["opacity"] = opacity.clone();
         }
         if let Some(cutoff) = request.get("alpha_cutoff") {
             edit["alpha_cutoff"] = cutoff.clone();
@@ -1067,6 +1102,18 @@ impl Session {
     }
 
     pub fn execute(&mut self, request: Value) -> Value {
+        self.execute_bound(request, None)
+    }
+
+    pub fn execute_step(&mut self, mut request: Value, bindings: &mut crate::composition::Bindings) -> Value {
+        let name = match bindings.prepare(&mut request) {
+            Ok(name) => name,
+            Err(error) => return json!({"ok":false,"error":error}),
+        };
+        self.execute_bound(request, name.map(|name| (bindings, name)))
+    }
+
+    fn execute_bound(&mut self, request: Value, binding: Option<(&mut crate::composition::Bindings, String)>) -> Value {
         let started = Instant::now();
         let before_revision = self.state["revision"].clone();
         let result = if request
@@ -1075,7 +1122,7 @@ impl Session {
         {
             Err("response must be compact or full".into())
         } else if request["command"] == crate::help::COMMAND {
-            crate::help::execute(&request)
+            crate::help::execute(&request, &self.document.mesh, self.document.revision())
         } else if request["command"] == "visual_brief" {
             self.visual_brief(&request)
         } else if request["command"] == "export_verify" {
@@ -1142,6 +1189,9 @@ impl Session {
             Ok(value) => json!({"ok":true,"result":value}),
             Err(error) => json!({"ok":false,"error":error}),
         };
+        if let Some((bindings, name)) = binding && full["ok"] == true {
+            bindings.record(name, &full["result"]);
+        }
         let mut output = full.clone();
         let checkpoint = matches!(request["command"].as_str(), Some("inspect" | "review_run" | "export" | "export_verify"));
         let initial_edit = changed && !self.brief_edit_nudged;
@@ -1163,11 +1213,15 @@ impl Session {
                 || command == "query_texture_masks"
                 || command == "query_texture_faces"
                 || command == "query_vertex_colors"
+                || command == "inspect_fit"
+                || command == "material_handoff"
                 || command == "inspect_uv"
                 || command == crate::help::COMMAND
+                || command == "query_neighborhood"
                 || command == "query_mesh"
                 || command == "query_components"
                 || command == "query_constructions"
+                || command == "surface_region"
                 || command == "query_boundaries"
                 || command == "inspect_defects"
                 || command == "query_reviews"
@@ -1187,6 +1241,22 @@ impl Session {
             if let Some(advice) = self.workflow.visual_brief.advice(self.document.revision()) {
                 output["result"]["brief_advice"] = advice;
             }
+        }
+        if output["ok"] == true && request["suggestions"] != false {
+            if full["result"]["suggestion"].is_object() {
+                if !self.suggested.insert("section") {
+                    output["result"].as_object_mut().unwrap().remove("suggestion");
+                }
+            } else if let Some((kind, suggestion)) = suggestions::for_result(&self.document.mesh, &request, &full["result"], &self.suggested) {
+                self.suggested.insert(kind);
+                output["result"]["suggestion"] = suggestion;
+            }
+        }
+        if output["ok"] == true && request["suggestions"] != false
+            && (request["command"] != "transaction" || full["result"]["committed"] == true)
+            && self.construction.observe(&request)
+        {
+            self.construction.suggest(&mut output["result"], &mut self.suggested);
         }
         let evidence = full["ok"] == true && matches!(request["command"].as_str(), Some("capture" | "compare_reference" | "review_run" | "export_verify" | "export"));
         let mut project_saved = self.workspace.as_ref().filter(|_| state_changed).map(|_| false);

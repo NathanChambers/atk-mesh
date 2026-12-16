@@ -22,6 +22,7 @@ enum Mode {
     Textured,
     Material,
     VertexColors,
+    LitVertexColors,
 }
 
 pub(super) struct Options {
@@ -31,6 +32,7 @@ pub(super) struct Options {
     pub clean: bool,
     depth_range: Option<[f64; 2]>,
     thin_feature_pixels: f64,
+    studio: crate::material::Studio,
 }
 
 impl Options {
@@ -65,8 +67,9 @@ impl Options {
             "uv_checker" => Mode::UvChecker,
             "textured" => Mode::Textured,
             "material" => Mode::Material,
+            "lit_vertex_colors" => Mode::LitVertexColors,
             "vertex_colors" => Mode::VertexColors,
-            _ => return Err("unknown render mode: use shaded, topology, tessellation, normals, reflection_stripes, depth, silhouette, face_ids, object_ids, collection_ids, orientation, uv_checker, textured, material or vertex_colors".into()),
+            _ => return Err("unknown render mode: use shaded, topology, tessellation, normals, reflection_stripes, depth, silhouette, face_ids, object_ids, collection_ids, orientation, uv_checker, textured, material, lit_vertex_colors or vertex_colors".into()),
         };
         if request.get("mode").is_some_and(|value| !value.is_string()) {
             return Err("mode must be a string".into());
@@ -96,6 +99,7 @@ impl Options {
         }).transpose()?.unwrap_or(2.0);
         Ok(Self {
             thin_feature_pixels,
+            studio: crate::material::Studio::parse(request)?,
             width,
             height,
             mode,
@@ -120,11 +124,13 @@ impl Options {
             Mode::UvChecker => "uv_checker",
             Mode::Textured => "textured",
             Mode::Material => "material",
+            Mode::LitVertexColors => "lit_vertex_colors",
             Mode::VertexColors => "vertex_colors",
         }
     }
 }
 
+#[derive(Clone)]
 struct Canvas {
     width: usize,
     height: usize,
@@ -335,6 +341,8 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
         face_ids: vec![0; width * height],
         occupied: vec![false; width * height],
     };
+    let mut transparent: Option<Canvas> = None;
+    let blend = matches!(options.mode, Mode::Material | Mode::LitVertexColors | Mode::Textured);
     let minimum = view
         .points
         .values()
@@ -471,6 +479,15 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                 }
             }
         }
+        let opacity = mesh.face_textures.get(id).and_then(|name| mesh.textures[name].opacity);
+        let target = if blend && opacity.is_some() {
+            if opacity == Some(0.0) {
+                continue;
+            }
+            transparent.get_or_insert_with(|| canvas.clone())
+        } else {
+            &mut canvas
+        };
         for [i0, i1, i2] in crate::normals::triangles(mesh, face) {
             if options.mode == Mode::Tessellation {
                 triangle_count += 1;
@@ -484,7 +501,7 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                     }
                 }
             }
-            let triangle_normal = if matches!(options.mode, Mode::Material | Mode::Orientation) {
+            let triangle_normal = if matches!(options.mode, Mode::Material | Mode::LitVertexColors | Mode::Orientation) {
                 crate::normals::face(mesh, &[face[i0], face[i1], face[i2]])
             } else { normal };
             let back_facing = dot(triangle_normal, view.camera.toward(mesh.vertices[&face[i0]])) < 0.0;
@@ -523,7 +540,7 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                     let uv = triangle.map(|corner| std::array::from_fn(|axis| (0..3).map(|i| mesh.uvs[id][&corners[i]][axis] * corner.weights[i]).sum()));
                     Some(crate::material::Gradients::new(points, uv, view.camera.perspective()))
                 } else { None };
-                canvas.triangle(points, *id, |depth, mut weights| {
+                target.triangle(points, *id, |depth, mut weights| {
                     if view.camera.perspective() {
                         weights =
                             std::array::from_fn(|index| weights[index] * points[index][2] / depth);
@@ -535,7 +552,7 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                     });
                     if matches!(
                         options.mode,
-                        Mode::UvChecker | Mode::Textured | Mode::VertexColors | Mode::Material
+                        Mode::UvChecker | Mode::Textured | Mode::VertexColors | Mode::LitVertexColors | Mode::Material
                     ) {
                         let vertices = [face[i0], face[i1], face[i2]];
                         let paint: [f64; 3] = std::array::from_fn(|axis| {
@@ -552,17 +569,17 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                             return Some(paint
                                 .map(|channel| (channel * 255.0).round().clamp(0.0, 255.0) as u8));
                         }
-                        if !complete_uv {
+                        let lit_paint = options.mode == Mode::LitVertexColors;
+                        let uv = if lit_paint {
+                            [0.0; 2]
+                        } else if complete_uv {
+                            std::array::from_fn(|axis| {
+                                (0..3).map(|corner| mesh.uvs[id][&vertices[corner]][axis] * original_weights[corner]).sum()
+                            })
+                        } else {
                             return Some([255, 0, 255]);
-                        }
-                        let uv = std::array::from_fn(|axis| {
-                            (0..3)
-                                .map(|corner| {
-                                    mesh.uvs[id][&vertices[corner]][axis] * original_weights[corner]
-                                })
-                                .sum()
-                        });
-                        if options.mode == Mode::Material {
+                        };
+                        if options.mode == Mode::Material || lit_paint {
                             let q = if view.camera.perspective() { depth } else { 1.0 };
                             let lod = gradients.as_ref().zip(material).map_or(0.0, |(g,m)| g.lod(uv,q,m.dimensions));
                             if material.is_some_and(|material| material.masked(uv,lod)) {
@@ -582,7 +599,7 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                                     .sum()
                             });
                             let toward = view.camera.toward(position);
-                            return Some(crate::material::shade(
+                            let shaded = crate::material::shade(
                                 material,
                                 uv,
                                 lod,
@@ -591,7 +608,12 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                                 tangent_frame,
                                 toward,
                                 back_facing,
-                            ));
+                                options.studio,
+                            );
+                            if lit_paint && opacity.is_some_and(|value| value < 1.0) {
+                                return Some(options.studio.clear_surface(smooth, toward, shaded));
+                            }
+                            return Some(shaded);
                         }
                         return Some(if options.mode == Mode::UvChecker {
                             crate::uv::checker(uv)
@@ -643,6 +665,24 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
     }
     if let Some((rect, plane)) = context {
         return patch_context::render(&canvas, mesh, view, rect, plane);
+    }
+    // Resolve the nearest transparent skin against the final opaque depth buffer.
+    if let Some(layer) = transparent {
+        for (index, depth) in layer.depths.into_iter().enumerate() {
+            if depth <= canvas.depths[index] {
+                continue;
+            }
+            let face = layer.face_ids[index];
+            let opacity = mesh.textures[&mesh.face_textures[&face]].opacity.unwrap();
+            for channel in index * 3..index * 3 + 3 {
+                let behind = f64::from(canvas.pixels[channel]);
+                let front = f64::from(layer.pixels[channel]);
+                canvas.pixels[channel] = (behind + opacity * (front - behind)).round() as u8;
+            }
+            canvas.depths[index] = depth;
+            canvas.face_ids[index] = face;
+            canvas.occupied[index] = true;
+        }
     }
     if let Some(depths) = depths {
         *depths = canvas.depths;
@@ -796,7 +836,7 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
     Ok(result)
 }
 
-fn encode_png(width: usize, height: usize, color: png::ColorType, pixels: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_png(width: usize, height: usize, color: png::ColorType, pixels: &[u8]) -> Result<Vec<u8>, String> {
     let mut png = Vec::new();
     let mut encoder = png::Encoder::new(&mut png, width as u32, height as u32);
     encoder.set_color(color);
@@ -967,7 +1007,7 @@ fn shade(
             [value; 3]
         }
         Mode::Silhouette => [0, 0, 0],
-        Mode::UvChecker | Mode::Textured | Mode::VertexColors | Mode::Material | Mode::ReflectionStripes => [255, 0, 255],
+        Mode::UvChecker | Mode::Textured | Mode::VertexColors | Mode::LitVertexColors | Mode::Material | Mode::ReflectionStripes => [255, 0, 255],
         Mode::FaceIds | Mode::ObjectIds | Mode::CollectionIds => face_color,
         Mode::Orientation => {
             if front {

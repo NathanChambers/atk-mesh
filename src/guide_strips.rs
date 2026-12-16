@@ -4,6 +4,32 @@ use std::collections::BTreeSet;
 
 type Point = [f64; 3];
 
+pub(super) fn envelope(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
+    for key in ["guides", "sections", "contours", "loops", "segments", "closed", "snap_object", "reductions", "guide_sampling"] {
+        if request.get(key).is_some() {
+            return Err(format!("envelope_guide uses the stored samples and cannot take {key}"));
+        }
+    }
+    let name = request["envelope_guide"].as_str().ok_or("expected envelope guide name")?;
+    let guide = mesh.form_guides.get(name).ok_or("unknown envelope guide")?;
+    let [a, b] = guide.envelope()?;
+    let n = a.len();
+    let closed = guide.closed;
+    if a.iter().zip(&b).any(|(&p, &q)| length(sub(p, q)) == 0.) {
+        return Err("a ribbon needs positive widths; use a ridge patch for a zero-width termination".into());
+    }
+    let points: Vec<_> = a.into_iter().chain(b).collect();
+    let polygons: Vec<_> = crate::layout::row_quads(n, closed, |i| i, |i| i+n).collect();
+    let mut plan = request.clone();
+    plan["points"] = json!(points);
+    plan["polygons"] = json!(polygons);
+    let mut result = patches::add_surface(mesh, &plan)?;
+    let ids = result["created_vertices"].as_array().ok_or("missing ribbon vertices")?;
+    result["rings"] = json!([&ids[..n], &ids[n..]]);
+    result["closed"] = json!(closed);
+    Ok(result)
+}
+
 fn sample_row(mut path: Vec<Point>, segments: usize, closed: bool) -> Result<Vec<Value>, String> {
     if closed {
         path.push(path[0]);
@@ -75,6 +101,69 @@ fn project(mesh: &Mesh, target: u64, points: &mut [Value]) -> Result<(), String>
     Ok(())
 }
 
+fn inferred_segments(mesh: &Mesh, guides: &[Value], closed: bool, landmarks: bool) -> Result<usize, String> {
+    if let Some(ids) = guides.iter().find_map(Value::as_array) {
+        return Ok(ids.len().saturating_sub(usize::from(!closed)));
+    }
+    let mut paths = Vec::new();
+    let mut longest = 0_f64;
+    for input in guides {
+        let name = input.as_str().ok_or("expected a form guide name")?;
+        let guide = mesh.form_guides.get(name).ok_or_else(|| format!("unknown guide {name}"))?;
+        if landmarks {
+            return Ok(guide.points.len() - usize::from(!closed));
+        }
+        let path = guide.samples();
+        let count = path.len() - usize::from(!closed);
+        let distance: f64 = path.iter().zip(path.iter().cycle().skip(1)).take(count)
+            .map(|(a, b)| length(sub(*a, *b))).sum();
+        longest = longest.max(distance);
+        let samples = sample_row(path, 16, closed)?;
+        paths.push(samples.iter().map(vector).collect::<Result<Vec<_>, _>>()?);
+    }
+
+    // Measure separation in 3D independently of the authored point density.
+    let mut gap = 0.;
+    for point in &paths[0] {
+        gap += paths[1].iter().map(|other| length(sub(*point, *other))).fold(f64::INFINITY, f64::min);
+    }
+    gap /= paths[0].len() as f64;
+    if gap <= longest * 1e-10 {
+        return Err("indistinguishable rows. Keep contacts separate or specify distinct strip guides".into());
+    }
+    let minimum = if closed { 8 } else { 1 };
+    Ok(((longest / gap).round() as usize).clamp(minimum, 64))
+}
+
+fn pair_rows(mesh: &Mesh, rows: &mut [Vec<Value>], moving: usize, closed: bool) -> Result<Value, String> {
+    let positions = |row: &[Value]| row.iter().map(|p| position(mesh, p)).collect::<Result<Vec<_>, _>>();
+    let fixed = positions(&rows[1 - moving])?;
+    let other = positions(&rows[moving])?;
+    let count = fixed.len();
+    let mut choices = Vec::new();
+    for reverse in [false, true] {
+        for start in 0..if closed { count } else { 1 } {
+            let offset = if reverse && !closed { count - 1 } else { start };
+            let mut cost = 0.;
+            for (i, point) in fixed.iter().enumerate().step_by(count.div_ceil(64)) {
+                let j = if reverse { offset + count - i } else { offset + i };
+                cost += length(sub(*point, other[j % count]));
+            }
+            choices.push((cost, offset, reverse));
+        }
+    }
+    choices.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (cost, offset, reverse) = choices[0];
+    if choices[1].0 <= cost * (1. + 1e-9) {
+        return Err("ambiguous guide correspondence. Align starts and directions and supply segments to keep authored order".into());
+    }
+    rows[moving].rotate_left(offset);
+    if reverse {
+        rows[moving][1..].reverse();
+    }
+    Ok(json!({"row":moving,"start_sample":offset,"reversed":reverse}))
+}
+
 pub(super) fn build(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
     for key in [
         "sections",
@@ -94,12 +183,6 @@ pub(super) fn build(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
         .as_array()
         .filter(|v| v.len() == 2)
         .ok_or("guides needs two named guides or a guide and an existing row")?;
-    let segments: [usize; 2] = if let Some(n) = request["segments"].as_u64() {
-        [usize::try_from(n).map_err(|_| "invalid segments")?; 2]
-    } else {
-        serde_json::from_value(request["segments"].clone())
-            .map_err(|_| "segments must be a count or a pair of counts")?
-    };
     let guide_name = guides
         .iter()
         .find_map(Value::as_str)
@@ -115,6 +198,16 @@ pub(super) fn build(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
     {
         return Err("closed must match the form guide".into());
     }
+    let inferred = request.get("segments").is_none();
+    let landmarks = request["guide_sampling"] == "landmarks";
+    let segments: [usize; 2] = if inferred {
+        [inferred_segments(mesh, guides, closed, landmarks)?; 2]
+    } else if let Some(n) = request["segments"].as_u64() {
+        [usize::try_from(n).map_err(|_| "invalid segments")?; 2]
+    } else {
+        serde_json::from_value(request["segments"].clone())
+            .map_err(|_| "segments must be a count or a pair of counts")?
+    };
     let mut rows = Vec::new();
     for (guide, n) in guides.iter().zip(segments) {
         let min_segments = if closed { 3 } else { 1 };
@@ -129,7 +222,17 @@ pub(super) fn build(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
             if guide.closed != closed {
                 return Err("guide closure must match".into());
             }
-            rows.push(sample_row(guide.samples(), n, closed)?);
+            let row = match request.get("guide_sampling").map(Value::as_str) {
+                None | Some(Some("uniform")) => sample_row(guide.samples(), n, closed)?,
+                Some(Some("landmarks")) => {
+                    if guide.points.len() != n + usize::from(!closed) {
+                        return Err(format!("guide {name} has {} landmarks, expected {}", guide.points.len(), n + usize::from(!closed)));
+                    }
+                    guide.points.iter().map(|point| json!(point)).collect()
+                }
+                _ => return Err("guide_sampling must be uniform or landmarks".into()),
+            };
+            rows.push(row);
         } else {
             let ids = guide
                 .as_array()
@@ -155,6 +258,12 @@ pub(super) fn build(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
             rows.push(ids.clone());
         }
     }
+    let pairing = if inferred && !landmarks {
+        let moving = usize::from(guides[1].is_string());
+        pair_rows(mesh, &mut rows, moving, closed)?
+    } else {
+        json!({"order":"authored"})
+    };
     let starts: Vec<usize> =
         serde_json::from_value(request.get("reductions").cloned().unwrap_or(json!([])))
             .map_err(|_| "reductions must contain dense-row span indices")?;
@@ -180,9 +289,7 @@ pub(super) fn build(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
     let id = |row: usize, i: usize| offsets[row] + i % rows[row].len();
     let mut polygons = Vec::new();
     if reductions.is_empty() {
-        for i in 0..fine {
-            polygons.push(vec![id(0, i), id(0, i + 1), id(1, i + 1), id(1, i)]);
-        }
+        polygons.extend(crate::layout::row_quads(rows[0].len(), closed, |i| id(0,i), |i| id(1,i)).map(Vec::from));
     } else {
         let middle = points.len();
         let mid = |i: usize| middle + i % rows[dense].len();
@@ -247,5 +354,11 @@ pub(super) fn build(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
         &vertices[offsets[1]..offsets[1] + rows[1].len()]
     ]);
     result["closed"] = json!(closed);
+    result["correspondence"] = json!({"segments":segments,"inferred":inferred,"pairing":pairing,
+        "sampling":if landmarks {"landmarks"} else {"arc_length"},"reductions":starts});
+    if !closed {
+        let rings = &result["rings"];
+        result["endpoint_pairs"] = json!([[rings[0][0],rings[1][0]],[rings[0][segments[0]],rings[1][segments[1]]]]);
+    }
     Ok(result)
 }

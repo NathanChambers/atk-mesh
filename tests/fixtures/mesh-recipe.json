@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "parameters": {
+    "width": 0.36, "height": 0.16, "depth": 0.058, "land": 0.019,
+    "cut": 0.024, "floor": "depth-cut", "clear": "width-2*land",
+    "bore": "height-2*land", "sealCorner":"0.022-0.58578643763*land", "seed": 12, "drift": 0.1
+  },
+  "fits": [
+    {"label":"Room for liner and lip setback", "available":"cut", "required":0.009},
+    {"label":"Trim inside front land", "available":"land", "required":0.011}
+  ],
+  "materials": {
+    "enamel": {"rgb":"cb732a","roughness":0.43,"metallic":0.06},
+    "steel": {"rgb":"adb6bd","roughness":0.32,"metallic":0.86},
+    "rubber": {"rgb":"1d242b","roughness":0.88},
+    "insert": {"rgb":"225058","roughness":0.52}
+  },
+  "parts": [
+    {"kind":"panel","name":"backplate","width":"width+0.008","height":"height+0.008",
+     "depth":0.018,"corner":0.024,"bevel":0.004,"at":[0,0,-0.018],"material":"steel"},
+    {"kind":"recess","name":"pocket","width":"width","height":"height","depth":"depth",
+     "corner":0.022,"band":"land","cut":"cut","material":"enamel"},
+    {"kind":"trim","name":"bright lip","width":"width-0.008","height":"height-0.008",
+     "depth":0.002,"corner":0.020,"band":0.003,"at":[0,0,"depth"],"material":"steel"},
+    {"kind":"seal","name":"compression ring","width":"clear","height":"bore","depth":"cut-0.003",
+     "corner":"sealCorner","band":0.008,"at":[0,0,"floor"],"material":"rubber"},
+    {"kind":"panel","name":"liner","width":"clear-0.016","height":"bore-0.016","depth":0.006,
+     "corner":"sealCorner-0.004","bevel":0.0015,"at":[0,0,"floor"],"material":"insert"},
+    {"kind":"organic","name":"formed grip","width":"clear*0.64","height":"bore*0.49",
+     "depth":0.064,"at":[0,0,"floor+0.006"],"variation":"drift","seed":"seed","material":"rubber"}
+  ],
+  "views": {
+    "front":{"yaw":0,"pitch":0,"zoom":1300,"center":[0,0,0.038]},
+    "edge":{"yaw":34,"pitch":20,"zoom":1290,"center":[0,0,0.038]}
+  }
+}

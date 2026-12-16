@@ -97,7 +97,7 @@
       },
       {
         "name": "animation_sample",
-        "description": "Animation sample. See atk-mesh help for command details.",
+        "description": "Evaluate a clip at a time for the requested bones or vertices.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -138,7 +138,7 @@
       },
       {
         "name": "animation_set",
-        "description": "Animation set. See atk-mesh help for command details.",
+        "description": "Save a named animation clip with optional shared curve data.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -404,6 +404,8 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "light_yaw": {"type":"number","description":"Material studio lighting rotation in degrees"},
+            "exposure": {"type":"number","description":"Material studio exposure in stops (-6..6)"},
             "form_guides": {"oneOf":[{"type":"boolean"},{"type":"array","items":{"type":"string"}}]},
             "landmark_pairs": {"type":"array","maxItems":32,"items":{"type":"object","required":["target","actual"],"properties":{"target":{"type":"string"},"actual":{"type":"string"}}}},
             "subdivision": {
@@ -542,7 +544,7 @@
       },
       {
         "name": "collection_create",
-        "description": "Collection create. See atk-mesh help for command details.",
+        "description": "Group existing object IDs in a named collection.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -563,7 +565,7 @@
       },
       {
         "name": "collection_delete",
-        "description": "Collection delete. See atk-mesh help for command details.",
+        "description": "Remove a collection by ID.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -700,7 +702,7 @@
       },
       {
         "name": "construction_apply",
-        "description": "Construction apply. See atk-mesh help for command details.",
+        "description": "Execute the steps of a named construction with supplied parameter values.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -718,7 +720,7 @@
       },
       {
         "name": "construction_define",
-        "description": "Construction define. See atk-mesh help for command details.",
+        "description": "Save parameter definitions and ordered steps for a named construction.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -772,7 +774,7 @@
       },
       {
         "name": "delete_faces",
-        "description": "Delete faces. See atk-mesh help for command details.",
+        "description": "Remove specified faces from an object and optionally remove orphan vertices.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -990,11 +992,15 @@
       },
       {
         "name": "form_guide_set",
-        "description": "Save an open or closed 3D form guide from world points or camera trace samples with explicit depth.",
+        "description": "Save a 3D form guide from world points or a camera trace. Optional thickness gives a world direction and one full width or one per control point. Null clears it.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "role": {"enum":[null,"boundary","ridge","valley","fold","attachment","free_edge","flow","landmark"]},
+            "parent": {"type":["string","null"],"description":"Existing guide for joined routes."},
+            "sections": {"type":"array","maxItems":256,"items":{"type":"object","required":["at"],"properties":{"at":{"type":"number","minimum":0,"maximum":1},"thickness":{"type":"number","exclusiveMinimum":0},"projection":{"type":"number"},"roll_degrees":{"type":"number","minimum":-75,"maximum":75},"release":{"type":"number","minimum":0,"maximum":1},"curvature":{"type":"number","minimum":0.25,"maximum":2},"clearance":{"type":"number","minimum":0},"inset":{"type":"number","minimum":0.2,"maximum":0.8}},"additionalProperties":false}},
             "joints": {"type":"array","items":{"type":"object","properties":{"axis":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"pad":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}},"required":["axis"],"additionalProperties":false}},
+            "thickness": {"type":["object","null"],"properties":{"direction":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"widths":{"type":"array","items":{"type":"number","minimum":0},"minItems":1,"maxItems":256}},"required":["direction","widths"],"additionalProperties":false},
             "bend": {"type":"object","properties":{"joint":{"type":"integer","minimum":0},"degrees":{"type":"number"}},"required":["joint","degrees"],"additionalProperties":false},
             "marking": {"enum":[null,"joint","edge_flow","crisp_transition","blended_transition","attachment_footprint","attachment_axis"]},
             "interpolation": {"enum":["polyline","spline"]},
@@ -1061,7 +1067,7 @@
       },
       {
         "name": "query_form_guides",
-        "description": "Read the saved world-space points of named form guides.",
+        "description": "Read saved world-space guides. With samples:true, thickness guides also return negative and positive envelope paths at the sampled points.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1152,7 +1158,7 @@
       },
       {
         "name": "improve_triangulation",
-        "description": "Improve triangulation. See atk-mesh help for command details.",
+        "description": "Improve triangle angles by changing connectivity within a deviation limit. Keep authored edge flow with a position-only edit instead.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1234,10 +1240,11 @@
       },
       {
         "name": "inspect_defects",
-        "description": "Inspect defects. See atk-mesh help for command details.",
+        "description": "Inspect defects. Optional mating.paths compares two ordered open boundaries and excludes contacts confined to matched boundary spans.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "mating":{"type":"object","required":["paths"],"properties":{"paths":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"array","items":{"type":"integer"}}},"closed":{"type":"boolean"}}},
             "limit": {
               "type": "integer"
             },
@@ -1254,7 +1261,7 @@
       },
       {
         "name": "inspect_loop",
-        "description": "Trace a regular quad loop from an edge, or validate an explicit ordered vertex path.",
+        "description": "Trace a regular quad loop or validate an ordered path. Inspect row_warnings for doubled-back edges, spacing jumps and collapsed spans.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1377,8 +1384,24 @@
         }
       },
       {
+        "name": "query_neighborhood",
+        "description": "Find nearby cage surfaces across parts by center and radius in model units. Nearest first, with positions, face IDs, owners and edge bend angles. Optional object filter.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "center": {"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+            "radius": {"type":"number","exclusiveMinimum":0},
+            "object": {"type":"integer"},
+            "limit": {"type":"integer","minimum":1,"maximum":256},
+            "offset": {"type":"integer","minimum":0},
+            "revision": {"type":"integer"}
+          },
+          "required":["center","radius"]
+        }
+      },
+      {
         "name": "inspect_section",
-        "description": "Intersect an object with a plane. Return contours, projected width and depth, and an optional SVG.",
+        "description": "Cut a plane through an object and optional neighbours. Probe depth crossings at a width coordinate. Explode shifts SVG layers only.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1409,6 +1432,9 @@
               "minItems": 3,
               "maxItems": 3
             },
+            "neighbors": {"type":"array","items":{"type":"integer"},"maxItems":31},
+            "probe": {"type":"number"},
+            "explode": {"type":"number","minimum":0},
             "svg": {
               "type": "boolean"
             },
@@ -1425,10 +1451,11 @@
       },
       {
         "name": "inspect_shading",
-        "description": "face, faces, or object; optional coplanar:true grows one seed face across connected, consistently oriented coplanar neighbors. Reports per-face planarity, shading-normal deviation and triangle quality, with offending face/vertex IDs.",
+        "description": "Inspect face, faces or object for planarity, normal deviation and triangle quality. Optional edge_checks compare smooth, split or open edges with actual corner normals and adjacency.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "edge_checks": {"type":"array","maxItems":256,"items":{"type":"object","required":["edge"],"properties":{"edge":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},"expected":{"enum":["smooth","split","open"]}}}},
             "coplanar": {
               "type": "boolean"
             },
@@ -1458,10 +1485,11 @@
       },
       {
         "name": "inspect_uv",
-        "description": "Explicit face/vertex corner values and scope Direct UV editing and validation; read help topic uv-editing-and-vertex-painting",
+        "description": "Inspect UV issues, area-weighted texels per unit and worst triangle stretch at optional [width,height] export resolution.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "resolution":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":1}},
             "faces": {
               "type": "array",
               "items": {
@@ -1482,7 +1510,7 @@
       },
       {
         "name": "inspect_volume",
-        "description": "Inspect volume. See atk-mesh help for command details.",
+        "description": "Inspect objects inside the axis-aligned bounds given by min and max.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1494,7 +1522,7 @@
       },
       {
         "name": "intersection_allow",
-        "description": "Intersection allow. See atk-mesh help for command details.",
+        "description": "Record a reason for intentional intersections between faces or regions.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1634,7 +1662,7 @@
       },
       {
         "name": "measure_clearance",
-        "description": "Measure clearance. See atk-mesh help for command details.",
+        "description": "Measure the gap between two geometry selections.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2013,7 +2041,7 @@
       },
       {
         "name": "object_delete_components",
-        "description": "Object delete components. See atk-mesh help for command details.",
+        "description": "Delete connected components identified by vertices and check the expected vertex count.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2078,7 +2106,7 @@
       },
       {
         "name": "object_join",
-        "description": "Object join. See atk-mesh help for command details.",
+        "description": "Combine objects into a target object. Verify welded edges separately.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2225,7 +2253,7 @@
       },
       {
         "name": "object_scale",
-        "description": "Object scale. See atk-mesh help for command details.",
+        "description": "Scale a whole object by the supplied value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2238,7 +2266,7 @@
       },
       {
         "name": "object_separate_faces",
-        "description": "Object separate faces. See atk-mesh help for command details.",
+        "description": "Separate face groups into objects and duplicate shared boundary vertices.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2305,13 +2333,15 @@
       },
       {
         "name": "quad_strip",
-        "description": "Connect contours, sections, or two guide rows with quad faces. Guide rows accept form-guide names or ordered existing vertex IDs, segment counts, three-to-one reductions and optional snapping.",
+        "description": "Build quad rows. To attach to existing edges use loops of vertex IDs or pair a guide with an existing row. Coordinate sections create new vertices even at coincident positions. Use preview_patch to replace occupied faces. Use envelope_guide for a weighted ribbon. Omit segments to infer spacing and match guide directions or reuse a boundary count. Explicit segments preserve authored order. Supports three-to-one reductions and snapping.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "envelope_guide":{"type":"string","description":"Use both sampled edges of one positive-width guide. Cannot combine with guides or segments."},
             "guides": {"type":"array","minItems":2,"maxItems":2,"items":{"anyOf":[{"type":"string"},{"type":"array","items":{"type":"integer"}}]}},
             "segments": {"anyOf":[{"type":"integer"},{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}}]},
             "reductions": {"type":"array","items":{"type":"integer","minimum":0}},
+            "guide_sampling": {"enum":["uniform","landmarks"],"description":"Use equal arc length or place one vertex per authored guide point, in order, before optional snapping."},
             "snap_object": {"type":"integer"},
             "closed": {},
             "contours": {
@@ -2320,9 +2350,9 @@
             },
             "sections": {
               "type": "array",
-              "description": "Two equal-length arrays of 3D points or vertex IDs owned by the destination object. Existing object requires mode: append.",
+              "description": "2..256 equal-length rows of 3D points or destination vertex IDs, up to 16384 points total. Adjacent rows share vertices. Existing object requires mode: append.",
               "minItems": 2,
-              "maxItems": 2,
+              "maxItems": 256,
               "items": {"type":"array","items":{"anyOf":[{"type":"integer"},{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}]}}
             },
             "mode": {"type":"string","enum":["append","replace_region"]},
@@ -2377,7 +2407,7 @@
       },
       {
         "name": "query_components",
-        "description": "Query components. See atk-mesh help for command details.",
+        "description": "Inspect authored component records for an object or selection.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2941,11 +2971,13 @@
       },
       {
         "name": "relax_surface",
-        "description": "Relax surface. See atk-mesh help for command details.",
+        "description": "Smooth vertices on triangle-only objects with fixed connectivity. For a selected quad patch use optimize_surface with faces and max_move.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "factor": {},
+            "pinned": {"type":"array","items":{"type":"integer"}},
+            "tangential": {"type":"boolean"},
             "feature_angle": {},
             "iterations": {},
             "max_displacement": {},
@@ -2972,10 +3004,14 @@
       },
       {
         "name": "replace_patch",
-        "description": "Replace a connected disk patch while preserving its ordered perimeter. For curved grids, use grid_faces:triangles and optionally supply new grid_interior positions.",
+        "description": "Replace a disk patch preserving its perimeter. Use ridge_patch for weighted open folds or opening_guides for quad rings around an opening. Use preview_patch for boundary IDs.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "feature":{"type":"string","description":"Save ridge recipe and bare host for regenerate_feature."},
+            "ridge_patch":{"type":"object","required":["normal","up","spacing"],"description":"Projected disk. Use paths with guide, height multiplier, optional signed curl and join_start/join_end. For a partially attached flap use sheet with outline, center, release, inset and columns. Fields use center, radii, depth, tilt. guide_fields names open side-peak-top ridge or valley guides."},
+            "opening_guides": {"type":"array","minItems":1,"items":{"type":"string"},"description":"Nested closed guides from outside to inside. Returns rings and opening_boundary."},
+            "guide_sampling": {"enum":["radial","landmarks"],"description":"Default radial. Use landmarks for one aligned control per boundary vertex in perimeter order."},
             "panel_insets": {"type":"array","minItems":1,"maxItems":128,"items":{"type":"object","required":["polygon","margin","depth"],"properties":{"polygon":{"type":"integer","minimum":0},"margin":{"type":"number","exclusiveMinimum":0,"exclusiveMaximum":0.5},"depth":{"type":"number","exclusiveMinimum":0}}},"description":"Optional inward drawn pockets in selected planar replacement quads; polygon indices refer to the unexpanded layout."},
             "boundary": {
               "type": "array",
@@ -3060,10 +3096,11 @@
       },
       {
         "name": "review_define",
-        "description": "Review define. See atk-mesh help for command details.",
+        "description": "Save named review criteria including optional views, dimensions and clearances.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "shading": {"type":"object","description":"Fixed inspect_shading options including edge_checks."},
             "clearances": {},
             "crop": {
               "type": "array",
@@ -3134,7 +3171,7 @@
       },
       {
         "name": "review_run",
-        "description": "Review run. See atk-mesh help for command details.",
+        "description": "Evaluate a saved review by name.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3153,6 +3190,7 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "shading": {"type":"object","description":"Fixed inspect_shading options including edge_checks."},
             "clearances": {
               "type": "array",
               "items": {}
@@ -3256,7 +3294,7 @@
       },
       {
         "name": "rig_display_tails_set",
-        "description": "Rig display tails set. See atk-mesh help for command details.",
+        "description": "Set bone tail positions for rig display.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3268,7 +3306,7 @@
       },
       {
         "name": "rig_rotation_limits_set",
-        "description": "Rig rotation limits set. See atk-mesh help for command details.",
+        "description": "Assign bone rotation limits on the rig.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3280,7 +3318,7 @@
       },
       {
         "name": "rig_set",
-        "description": "Rig set. See atk-mesh help for command details.",
+        "description": "Set the mesh skeleton from a rig definition.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3426,7 +3464,7 @@
       },
       {
         "name": "select_collection",
-        "description": "Select collection. See atk-mesh help for command details.",
+        "description": "Select members of a saved collection.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3601,7 +3639,7 @@
       },
       {
         "name": "skin_weights_set",
-        "description": "Skin weights set. See atk-mesh help for command details.",
+        "description": "Assign bone influence weights to vertices or use a ramp.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3738,7 +3776,7 @@
       },
       {
         "name": "stretch_band",
-        "description": "Stretch band. See atk-mesh help for command details.",
+        "description": "Stretch an axial span across objects with optional rigid groups.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3949,6 +3987,7 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "opacity": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Uniform blend opacity. Mutually exclusive with alpha_cutoff."},
             "alpha_cutoff": {
               "type": "number"
             },
@@ -3999,10 +4038,12 @@
       },
       {
         "name": "texture_import",
-        "description": "Named image resources and face assignments Direct texture mapping and PNG export; see the same appearance help topic",
+        "description": "Import a workspace PNG. Same-name imports update base color beneath existing layers and preserve sibling maps at matching dimensions.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "replace_stack": {"type":"boolean","default":false,"description":"Discard the existing paint stack and sibling maps, allowing a different resolution."},
+            "opacity": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Uniform blend opacity. Mutually exclusive with alpha_cutoff."},
             "alpha_cutoff": {
               "type": "number"
             },
@@ -4381,6 +4422,7 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "opacity": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Uniform blend opacity. Mutually exclusive with alpha_cutoff."},
             "alpha_cutoff": {},
             "double_sided": {
               "type": "boolean"
@@ -4399,7 +4441,7 @@
       },
       {
         "name": "thicken",
-        "description": "Thicken. See atk-mesh help for command details.",
+        "description": "Give faces thickness along a direction, creating new geometry.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -4413,7 +4455,7 @@
       },
       {
         "name": "transaction",
-        "description": "Preview or atomically commit supported editor edits as a background job. Poll batch_status and fetch reply 1. Set wait to true for a blocking reply.",
+        "description": "Preview or atomically commit supported edits. Inspect binding_audit and unresolved_bindings before committing the preview_id at its revision. Poll batch_status and fetch reply 1 or use wait:true.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -4440,13 +4482,17 @@
               "type": "boolean"
             },
             "guards": {
-              "type": "object"
+              "type": "object",
+              "properties": {
+                "preserve_bindings": {"type":"boolean","description":"Require every prior bound landmark to resolve after the transaction."},
+                "preserve_openings": {"type":"boolean","description":"Keep all directed open edges and their vertex positions fixed."}
+              }
             },
             "job_id": {
               "type": "string",
               "description": "Stable ID for this exact transaction. Reuse it after a lost acknowledgement."
             },
-            "preview": {},
+            "preview": {"type":"object","description":"Fixed before and after capture options, including form_guides and landmark_pairs."},
             "preview_id": {},
             "revision": {
               "type": "integer"
@@ -4797,7 +4843,7 @@
       },
       {
         "name": "weld_coincident",
-        "description": "Weld coincident. See atk-mesh help for command details.",
+        "description": "Merge coincident vertices within an object. Use expected_removed_vertices to verify the count.",
         "inputSchema": {
           "type": "object",
           "properties": {

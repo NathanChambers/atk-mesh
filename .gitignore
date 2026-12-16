@@ -1,6 +1,14 @@
 /target/
 /artifacts/
 /workspaces/
+/.workspace/
+/.workspaces/
+/.temp/
+/examples/
+/project.json
+*.stackdump
+/node_modules/
+__pycache__/
 /.mesh/
 /.team/
 /sessions/

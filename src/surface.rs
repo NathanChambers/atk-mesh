@@ -617,7 +617,20 @@ pub(super) fn relax(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
         .collect();
     let edge_faces = edges(mesh, &faces);
     let directions = directions(request)?;
-    let mut fixed = BTreeSet::new();
+    let mut fixed: BTreeSet<u64> = serde_json::from_value(request.get("pinned").cloned().unwrap_or(json!([])))
+        .map_err(|_| "pinned must list vertex IDs")?;
+    if !fixed.is_subset(&vertices) {
+        return Err("pins outside relaxation scope".into());
+    }
+    let mut tangent_normals = BTreeMap::new();
+    if request["tangential"] == true {
+        for (id, normal) in &source_normals {
+            for v in &mesh.faces[id] {
+                let sum = tangent_normals.entry(*v).or_insert([0.; 3]);
+                *sum = crate::geometry::add(*sum, *normal);
+            }
+        }
+    }
     let mut adjacency = BTreeMap::<u64, BTreeSet<u64>>::new();
     for ((a, b), incident) in &edge_faces {
         adjacency.entry(*a).or_default().insert(*b);
@@ -693,6 +706,12 @@ pub(super) fn relax(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
             let candidate: Point = std::array::from_fn(|axis| {
                 previous[id][axis] + factor * (centroid[axis] / total - previous[id][axis])
             });
+            let candidate = if let Some(n) = tangent_normals.get(id) {
+                let n = normals::unit(*n);
+                subtract(candidate, crate::geometry::mul(n, dot(n, subtract(candidate, original[id]))))
+            } else {
+                candidate
+            };
             let delta = subtract(candidate, original[id]);
             let distance = length(delta);
             let candidate = if distance > limit {

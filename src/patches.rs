@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 type PatchLayout = (Vec<[f64; 3]>, Vec<Vec<usize>>);
+mod opening;
+mod ridges;
+pub(crate) use ridges::fit_sheet;
 
 fn boundary<'a>(faces: impl IntoIterator<Item = &'a Vec<u64>>) -> Result<Vec<u64>, String> {
     let mut edges = BTreeMap::<_, Vec<_>>::new();
@@ -348,12 +351,32 @@ fn apply_panel_insets(
     Ok(((interior, result), recess_polygons, skin_polygons))
 }
 pub(super) fn replace(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
+    if request.get("feature").is_some(){return crate::surface_intent::bind(mesh,request);}
+    replace_inner(mesh, request, false)
+}
+
+pub(super) fn replace_inner(mesh: &mut Mesh, request: &Value, sheet: bool) -> Result<Value, String> {
     topology::validate_topology(mesh)?;
     let (object, faces, perimeter) = source(mesh, request)?;
     if request["boundary"] != json!(perimeter) {
         return Err("boundary must match the ordered IDs from inspect_patch".into());
     }
-    let (interior, polygons): PatchLayout = if request.get("grid_corners").is_some() {
+    if let Some(options) = request.get("ridge_patch") {
+        return ridges::build(mesh, request, options, &faces, &perimeter);
+    }
+    let opening = request.get("opening_guides");
+    let mut correspondence = Value::Null;
+    let (interior, polygons): PatchLayout = if let Some(guides) = opening {
+        for key in ["grid_corners", "grid_faces", "grid_interior", "polygons", "interior", "panel_insets"] {
+            if request.get(key).is_some() {
+                return Err(format!("opening_guides cannot be combined with {key}"));
+            }
+        }
+        let sampling = request.get("guide_sampling").map_or(Ok("radial"), |v| v.as_str().ok_or("expected guide_sampling string"))?;
+        let (layout, report) = opening::layout(mesh, &perimeter, guides, sampling)?;
+        correspondence = report;
+        layout
+    } else if request.get("grid_corners").is_some() {
         if request.get("polygons").is_some() || request.get("interior").is_some() {
             return Err("grid_corners cannot be combined with polygons or interior".into());
         }
@@ -407,7 +430,10 @@ pub(super) fn replace(mesh: &mut Mesh, request: &Value) -> Result<Value, String>
                 .ok_or("patch corner index is out of range")?;
             face.push(vertex);
         }
-        if face.len() == 4 && request.get("curved_quads").and_then(Value::as_bool) == Some(true) {
+        if sheet && face.len() == 4 {
+            crate::diagnostics::triangle_indices(mesh, 0, &face)
+                .map_err(|e| format!("sheet quad {}: {e}",replacement.len()))?;
+        } else if face.len() == 4 && (opening.is_some() || request.get("curved_quads").and_then(Value::as_bool) == Some(true)) {
             validate_surface_face(mesh, &face)?;
         } else {
             topology::convex_face(mesh, &face)?;
@@ -415,7 +441,10 @@ pub(super) fn replace(mesh: &mut Mesh, request: &Value) -> Result<Value, String>
         used.extend(face.iter().copied());
         replacement.push(face);
     }
-    if used.len() != corners.len() || boundary(&replacement)? != perimeter {
+    // Close the rim only for the disk connectivity check.
+    let rim = opening.map(|_| corners[corners.len()-perimeter.len()..].to_vec());
+    let checked = boundary(replacement.iter().chain(rim.iter()))?;
+    if used.len() != corners.len() || checked != perimeter {
         return Err("replacement must use every point and preserve the directed boundary".into());
     }
 
@@ -449,6 +478,11 @@ pub(super) fn replace(mesh: &mut Mesh, request: &Value) -> Result<Value, String>
     crate::rig::reconcile(mesh);
     topology::validate_topology(mesh)?;
     let mut result = json!({"object":object,"boundary":perimeter,"boundary_vertices_moved":0,"needs_uv_remap":needs_remap,"created_faces":created,"removed_faces":faces,"created_vertices":&corners[perimeter.len()..],"removed_vertices":retired_vertices});
+    if let Some(rim) = rim {
+        result["correspondence"] = correspondence;
+        result["opening_boundary"] = json!(rim);
+        result["rings"] = json!(corners.chunks_exact(perimeter.len()).collect::<Vec<_>>());
+    }
     if !recess_polygons.is_empty() {
         result["panel_skin_faces"] = json!(skin_polygons.iter().map(|&i| created_in_order[i]).collect::<Vec<_>>());
         result["panel_recess_faces"] = json!(recess_polygons.iter().map(|ring|

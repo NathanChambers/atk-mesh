@@ -106,6 +106,10 @@ fn material(
     }
     let base_color = embed("base color", &base)?;
     let mut material = json!({"name":name,"doubleSided":texture.double_sided,"pbrMetallicRoughness":{"baseColorTexture":base_color}});
+    if let Some(opacity) = texture.opacity {
+        material["alphaMode"] = json!("BLEND");
+        material["pbrMetallicRoughness"]["baseColorFactor"] = json!([1, 1, 1, opacity]);
+    }
     if let Some(cutoff) = texture.alpha_cutoff {
         material["alphaMode"] = json!("MASK");
         material["alphaCutoff"] = json!(cutoff);

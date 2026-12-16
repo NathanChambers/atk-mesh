@@ -100,11 +100,23 @@ fn trace(segments: BTreeSet<Segment>) -> Vec<(Vec<Node>, bool)> {
 
 pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value, String> {
     let id = request["object"].as_u64().ok_or("object must be an ID")?;
-    let object = mesh.objects.get(&id).ok_or("unknown object")?;
     let frame = Frame::parse(mesh, request)?;
-    let distances: BTreeMap<_, _> = object
-        .vertices
-        .iter()
+    let neighbors: Vec<u64> = request.get("neighbors").map(|v| serde_json::from_value(v.clone())).transpose()
+        .map_err(|_| "neighbors must be object IDs")?.unwrap_or_default();
+    if neighbors.len() > 31 {
+        return Err("provide at most 31 neighbors".into());
+    }
+    let explode = request.get("explode").map_or(Ok(0.0), |v| v.as_f64().filter(|x| *x >= 0.0).ok_or("explode must be nonnegative"))?;
+    let mut layers = BTreeMap::new();
+    let mut owners = BTreeMap::new();
+    for (index, part) in std::iter::once(id).chain(neighbors).enumerate() {
+        let object = mesh.objects.get(&part).ok_or("unknown object")?;
+        if layers.insert(part, index).is_some() {
+            return Err("section objects must be distinct".into());
+        }
+        owners.extend(object.vertices.iter().map(|v| (*v, part)));
+    }
+    let distances: BTreeMap<_, _> = owners.keys()
         .map(|&id| {
             let distance = dot(sub(mesh.vertices[&id], frame.origin), frame.normal);
             let snapped = if distance.abs() <= 1e-9 {
@@ -125,7 +137,7 @@ pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Val
     for face in mesh
         .faces
         .values()
-        .filter(|face| object.vertices.contains(&face[0]))
+        .filter(|face| owners.contains_key(&face[0]))
     {
         for triangle in normals::triangles(mesh, face) {
             let vertices = triangle.map(|index| face[index]);
@@ -174,13 +186,14 @@ pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Val
     let paths: Vec<_> = trace(segments)
         .into_iter()
         .map(|(path, closed)| {
+            let owner = owners[&path[0].0];
             let contour: Vec<_> = path.into_iter().map(|key| points[&key]).collect();
-            (contour, closed)
+            (contour, closed, owner)
         })
         .collect();
     let bounds = paths
         .iter()
-        .flat_map(|(path, _)| path.iter().copied())
+        .flat_map(|(path, _, _)| path.iter().copied())
         .fold(None, |bounds, point| {
             let [min, max]: [[f64; 2]; 2] = bounds.unwrap_or([point, point]);
             Some([
@@ -191,8 +204,34 @@ pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Val
     let mut result = json!({
         "object":id,"revision":revision,"origin":frame.origin,"normal":frame.normal,
         "width_axis":frame.width,"depth_axis":frame.depth,"bounds":bounds,
-        "contours":paths.iter().map(|(points, closed)| json!({"points":points,"closed":closed})).collect::<Vec<_>>(),
+        "contours":paths.iter().map(|(points, closed, owner)| json!({"points":points,"closed":closed,"object":owner})).collect::<Vec<_>>(),
     });
+    if let Some(value) = request.get("probe") {
+        let x = value.as_f64().ok_or("probe must be a width coordinate")?;
+        let mut hits = Vec::new();
+        let mut coincident = false;
+        for (index, (path, closed, owner)) in paths.iter().enumerate() {
+            let count = if *closed { path.len() } else { path.len() - 1 };
+            for i in 0..count {
+                let [a, b] = path[i];
+                let [c, d] = path[(i + 1) % path.len()];
+                if a == c {
+                    coincident |= a == x;
+                    continue;
+                }
+                if x >= a.min(c) && x <= a.max(c) {
+                    hits.push((b + (d - b) * ((x - a) / (c - a)), *owner, index));
+                }
+            }
+        }
+        hits.sort_by(|a,b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        hits.dedup_by(|a,b| a.1 == b.1 && a.2 == b.2 && (a.0 - b.0).abs() < 1e-9);
+        let crossings: Vec<_> = hits.iter().enumerate().map(|(i, &(depth, object, contour))| {
+            let spacing = i.checked_sub(1).map(|j| depth - hits[j].0);
+            json!({"object":object,"contour":contour,"depth":depth,"spacing":spacing})
+        }).collect();
+        result["probe"] = json!({"width":x,"crossings":crossings,"coincident_edge":coincident});
+    }
     if let Some([min, max]) = bounds {
         let width = max[0] - min[0];
         let depth = max[1] - min[1];
@@ -200,21 +239,32 @@ pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Val
         result["depth"] = json!(depth);
         if request["svg"].as_bool() == Some(true) {
             let pad = width.max(depth) * 0.05;
+            let spread = explode * (layers.len() - 1) as f64;
+            if !(max[1] + spread + pad).is_finite() {
+                return Err("exploded view exceeds numeric range".into());
+            }
             let mut svg = format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"480\" viewBox=\"{} {} {} {}\" fill=\"none\" stroke=\"black\" stroke-width=\"{}\">",
                 min[0] - pad,
-                -max[1] - pad,
+                -max[1] - pad - spread,
                 width + 2.0 * pad,
-                depth + 2.0 * pad,
+                depth + 2.0 * pad + spread,
                 pad * 0.08
             );
-            for (path, closed) in paths {
+            for (path, closed, owner) in paths {
+                let layer = layers[&owner];
+                let shift = explode * layer as f64;
+                if layers.len() > 1 {
+                    let hue = layer * 137 % 360;
+                    write!(svg, r#"<g stroke="hsl({hue},68%,38%)"><title>Object {owner}</title>"#).unwrap();
+                }
                 let element = if closed { "polygon" } else { "polyline" };
                 write!(svg, "<{element} points=\"").unwrap();
                 for [x, y] in path {
-                    write!(svg, "{x},{} ", -y).unwrap();
+                    write!(svg, "{x},{} ", -y - shift).unwrap();
                 }
                 svg.push_str("\"/>");
+                if layers.len() > 1 { svg.push_str("</g>"); }
             }
             svg.push_str("</svg>");
             result["svg"] = json!(svg);

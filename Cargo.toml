@@ -16,6 +16,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 png = "0.17.16"
 ufbx = "0.11.5"
+spade = "2.15.1"
 
 [[bin]]
 name = "atk-mesh"

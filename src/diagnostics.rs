@@ -203,7 +203,9 @@ fn coplanar_overlap(
         let mut d0 = cross2(p, q, previous) * sign;
         for current in input {
             let d1 = cross2(p, q, current) * sign;
-            if (d0 >= 0.0) != (d1 >= 0.0) {
+            // Endpoints on the clipping line are already retained. Recomputing them
+            // can turn a shared edge into a sliver with nonzero area.
+            if (d0 < 0.0 && d1 > 0.0) || (d0 > 0.0 && d1 < 0.0) {
                 let t = d0 / (d0 - d1);
                 polygon.push([
                     previous[0] + t * (current[0] - previous[0]),
@@ -220,11 +222,8 @@ fn coplanar_overlap(
     if polygon.len() < 3 {
         return None;
     }
-    let area: f64 = (0..polygon.len())
-        .map(|i| {
-            polygon[i][0] * polygon[(i + 1) % polygon.len()][1]
-                - polygon[(i + 1) % polygon.len()][0] * polygon[i][1]
-        })
+    let area: f64 = (1..polygon.len() - 1)
+        .map(|i| cross2(polygon[0], polygon[i], polygon[i + 1]))
         .sum();
     if area.abs() <= epsilon * epsilon {
         return None;
@@ -242,7 +241,7 @@ fn coplanar_overlap(
     Some(result)
 }
 
-fn contact(a: &Triangle, b: &Triangle, epsilon: f64) -> Option<(&'static str, [f64; 3])> {
+pub(super) fn contact(a: &Triangle, b: &Triangle, epsilon: f64) -> Option<(&'static str, [f64; 3])> {
     if (0..3).any(|i| a.min[i] > b.max[i] + epsilon || b.min[i] > a.max[i] + epsilon) {
         return None;
     }
@@ -277,18 +276,81 @@ fn contact(a: &Triangle, b: &Triangle, epsilon: f64) -> Option<(&'static str, [f
     None
 }
 
+struct MatingPaths {
+    partners: BTreeMap<u64, u64>,
+    edges: BTreeSet<(u64, u64)>,
+    samples: Vec<Value>,
+}
+
+impl MatingPaths {
+    fn read(mesh: &Mesh, input: &Value, epsilon: f64) -> Result<Self, String> {
+        let [first, second]: [Vec<u64>; 2] = serde_json::from_value(input["paths"].clone())
+            .map_err(|_| "mating.paths requires two ordered vertex arrays")?;
+        let closed = input.get("closed").map_or(Ok(false), |v| v.as_bool().ok_or("closed must be boolean"))?;
+        let count = first.len();
+        if count != second.len() || !(2 + usize::from(closed)..=4096).contains(&count) {
+            return Err("mating paths need equal counts and 2..4096 vertices (3 minimum when closed)".into());
+        }
+        let owner = |id| mesh.objects.iter().find(|(_, object)| object.vertices.contains(&id)).map(|(key, _)| *key);
+        if owner(first[0]) == owner(second[0]) {
+            return Err("mating paths require two distinct objects".into());
+        }
+        let boundary = crate::surface_ops::edges(mesh, None);
+        let corners = normals::corners(mesh);
+        let mut result = Self { partners: BTreeMap::new(), edges: BTreeSet::new(), samples: Vec::new() };
+        let mut seen = BTreeSet::new();
+        for i in 0..count {
+            let a = first[i];
+            let b = second[i];
+            if !seen.insert(a) || !seen.insert(b) {
+                return Err("mating paths cannot repeat vertices".into());
+            }
+            let next = if !closed && i + 1 == count { i - 1 } else { (i + 1) % count };
+            let mut normal = |u: u64, v: u64| -> Result<[f64; 3], String> {
+                let key = (u.min(v), u.max(v));
+                let uses = boundary.get(&key).filter(|uses| uses.len() == 1)
+                    .ok_or_else(|| format!("mating pair {u},{v} must follow an open edge"))?;
+                result.edges.insert(key);
+                let id = uses[0].0;
+                let index = mesh.faces[&id].iter().position(|vertex| *vertex == u).unwrap();
+                Ok(corners[&id][index])
+            };
+            let left = normal(a, first[next])?;
+            let right = normal(b, second[next])?;
+            let gap = length(sub(mesh.vertices[&a], mesh.vertices[&b]));
+            if gap <= epsilon {
+                result.partners.insert(a, b);
+                result.partners.insert(b, a);
+            }
+            let weights_match = mesh.rig.as_ref().and_then(|rig| {
+                let a = rig.weights.get(&a)?;
+                let b = rig.weights.get(&b)?;
+                Some(a.len() == b.len() && a.iter().all(|weight| b.contains(weight)))
+            });
+            result.samples.push(json!({"vertices":[a,b],"gap":gap,"matched":gap <= epsilon,
+                "normal_gap_degrees":dot(left,right).clamp(-1.,1.).acos().to_degrees(),"weights_match":weights_match}));
+        }
+        Ok(result)
+    }
+}
+
 fn unexpected_contact(
     mesh: &Mesh,
     a: &Triangle,
     b: &Triangle,
     witness: [f64; 3],
     epsilon: f64,
+    mating: Option<&MatingPaths>,
 ) -> Option<[f64; 3]> {
     let face_a = &mesh.faces[&a.face];
     let face_b = &mesh.faces[&b.face];
+    let matches = |u: u64, v: u64| match mating {
+        Some(paths) => paths.partners.get(&u) == Some(&v),
+        None => u == v,
+    };
     let shared: Vec<_> = face_a
         .iter()
-        .filter(|v| face_b.contains(v))
+        .filter(|v| face_b.iter().any(|other| matches(**v, *other)))
         .map(|v| mesh.vertices[v])
         .collect();
     if shared.is_empty() {
@@ -297,10 +359,13 @@ fn unexpected_contact(
 
     let mut shared_edges = Vec::new();
     for (&u, &v) in face_a.iter().zip(face_a.iter().cycle().skip(1)) {
+        if mating.is_some_and(|paths| !paths.edges.contains(&(u.min(v), u.max(v)))) {
+            continue;
+        }
         if face_b
             .iter()
             .zip(face_b.iter().cycle().skip(1))
-            .any(|(&s, &t)| (s == u && t == v) || (s == v && t == u))
+            .any(|(&s, &t)| (matches(u,s) && matches(v,t)) || (matches(v,s) && matches(u,t)))
         {
             shared_edges.push((mesh.vertices[&u], mesh.vertices[&v]));
         }
@@ -388,6 +453,8 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
             .ok_or("max_pairs must be 1..2000000")
     })?;
     triangles.sort_by(|a, b| a.min[0].total_cmp(&b.min[0]));
+    let mating = request.get("mating").map(|input| MatingPaths::read(mesh, input, epsilon)).transpose()?;
+    let mut matched_contacts = 0;
     let mut findings = BTreeMap::new();
     let mut tested = 0;
     let mut complete = true;
@@ -411,8 +478,10 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
             tested += 1;
             let pair = [a.face.min(b.face), a.face.max(b.face)];
             if let Some((kind, mut point)) = contact(a, b, epsilon) {
-                if kind == "surface_intersection" && a.object == b.object {
-                    let Some(unexpected) = unexpected_contact(mesh, a, b, point, epsilon) else {
+                if kind == "surface_intersection" && (a.object == b.object || mating.is_some()) {
+                    let interface = if a.object == b.object { None } else { mating.as_ref() };
+                    let Some(unexpected) = unexpected_contact(mesh, a, b, point, epsilon, interface) else {
+                        matched_contacts += usize::from(interface.is_some());
                         continue;
                     };
                     point = unexpected;
@@ -486,6 +555,9 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
         }
     }
     result["geometry"] = json!(geometry);
+    if let Some(paths) = mating {
+        result["mating"] = json!({"samples":paths.samples,"excluded_triangle_contacts":matched_contacts});
+    }
     result["complete"] = json!(complete);
     result["tested_triangle_pairs"] = json!(tested);
     result["scope"] = json!({"faces":selected,"tolerance":epsilon,"volume_containment":"not_checked","near_coplanar_flicker":"coplanar only within tolerance"});

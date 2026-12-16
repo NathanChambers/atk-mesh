@@ -8,36 +8,51 @@ pub(super) fn strip_sections(mesh: &mut Mesh, request: &Value) -> Result<Value, 
             return Err(format!("quad_strip sections cannot be combined with {field}"));
         }
     }
-    let sections = request["sections"].as_array().filter(|rows| rows.len() == 2)
-        .ok_or("quad_strip sections requires two ordered point rows")?;
+    let sections = request["sections"].as_array().filter(|rows| (2..=256).contains(&rows.len()))
+        .ok_or("quad_strip sections requires 2..256 ordered point rows")?;
     let first = sections[0].as_array().ok_or("section must be an array")?;
-    let second = sections[1].as_array().ok_or("section must be an array")?;
+    let mut points = Vec::new();
     let closed = request.get("closed").map_or(Ok(false), |value| {
         value.as_bool().ok_or("closed must be boolean")
     })?;
     let count = first.len();
     let minimum = if closed { 3 } else { 2 };
-    if count != second.len() || !(minimum..=4096).contains(&count) {
+    if !(minimum..=4096).contains(&count) {
         return Err("quad_strip sections must have the same number of points (2..4096, at least 3 if closed)".into());
     }
 
-    let spans = if closed { count } else { count - 1 };
-    let polygons: Vec<_> = (0..spans).map(|i| {
-        let next = (i + 1) % count;
-        [i, next, count + next, count + i]
-    }).collect();
-    let points: Vec<_> = first.iter().chain(second).cloned().collect();
+    if sections.len() * count > 16384 {
+        return Err("quad_strip sections exceeds 16384 points".into());
+    }
+
+    for section in sections {
+        let row = section.as_array().ok_or("section must be an array")?;
+        if row.len() != count {
+            return Err("quad_strip sections must have the same number of points".into());
+        }
+        points.extend(row.iter().cloned());
+    }
+
+    let mut polygons = Vec::new();
+    for row in 0..sections.len() - 1 {
+        let start = row * count;
+        polygons.extend(crate::layout::row_quads(count, closed, |i| start + i, |i| start + count + i));
+    }
     let mut surface = request.clone();
     surface["points"] = json!(points);
     surface["polygons"] = json!(polygons);
     let mut result = patches::add_surface(mesh, &surface)?;
     let vertices = result["vertices"].as_array().unwrap();
-    result["rings"] = json!([&vertices[..count], &vertices[count..]]);
+    let rings: Vec<_> = vertices.chunks_exact(count).collect();
+    result["rings"] = json!(rings);
     result["closed"] = json!(closed);
     Ok(result)
 }
 
 pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Value, String> {
+    if strip && request.get("envelope_guide").is_some() {
+        return crate::guide_strips::envelope(mesh, request);
+    }
     if strip && request.get("guides").is_some() {
         return crate::guide_strips::build(mesh, request);
     }
@@ -163,9 +178,9 @@ pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Valu
     let mut faces = vec![];
     for (section, pair) in rings.windows(2).enumerate() {
         let next_section = section + 1;
-        for i in 0..if closed { count } else { count - 1 } {
+        let spans = crate::layout::row_quads(count, closed, |i| pair[0][i], |i| pair[1][i]);
+        for (i, [a, b, c, d]) in spans.enumerate() {
             let j = (i + 1) % count;
-            let [a, b, c, d] = [pair[0][i], pair[0][j], pair[1][j], pair[1][i]];
             let side_error = |error| {
                 format!(
                     "{command} side between sections {section} and {next_section}, span {i} (vertex indices {i} and {j}, zero-based): {error}"

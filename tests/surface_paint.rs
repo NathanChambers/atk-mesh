@@ -1,9 +1,12 @@
+#[path = "support/texture_mesh.rs"]
+mod texture_mesh;
+
 use atk_mesh::{Document, base64};
 use serde_json::{Value, json};
 
-fn fixture(project: &str) -> Document {
+fn fixture(geometry: &str) -> Document {
     let mut document = Document::default();
-    let project: Value = serde_json::from_str(project).unwrap();
+    let project = texture_mesh::project(geometry);
     run(&mut document, json!({"command":"load","project":project}));
     run(
         &mut document,
@@ -45,7 +48,7 @@ fn add_shared_fill(document: &mut Document) {
 
 #[test]
 fn cube_face_expansion_and_named_region_mask() {
-    let mut cube = fixture(include_str!("fixtures/texturing/atlas-cube/project.json"));
+    let mut cube = fixture(include_str!("fixtures/atlas-cube-geometry.json"));
     let island = run(
         &mut cube,
         json!({"command":"query_texture_faces","seed_face":1,"expand":"uv_island"}),
@@ -80,9 +83,7 @@ fn cube_face_expansion_and_named_region_mask() {
 
 #[test]
 fn cylinder_band_crosses_seam_and_survives_edit_save_and_undo() {
-    let mut cylinder = fixture(include_str!(
-        "fixtures/texturing/seam-cylinder/project.json"
-    ));
+    let mut cylinder = fixture(include_str!("fixtures/seam-cylinder-geometry.json"));
     let island = run(
         &mut cylinder,
         json!({"command":"query_texture_faces","seed_face":1,"expand":"uv_island"}),
@@ -123,7 +124,7 @@ fn cylinder_band_crosses_seam_and_survives_edit_save_and_undo() {
 
 #[test]
 fn decal_moves_without_reimport_and_projects_on_both_sides_of_uv_seam() {
-    let mut panel = fixture(include_str!("fixtures/texturing/panel/project.json"));
+    let mut panel = fixture(include_str!("fixtures/panel-geometry.json"));
     run(
         &mut panel,
         json!({"command":"texture_create","texture":"alpha","width":8,"height":8,"color":[1,0,0,1]}),
@@ -152,9 +153,7 @@ fn decal_moves_without_reimport_and_projects_on_both_sides_of_uv_seam() {
     assert!(panel.execute(json!({"command":"texture_mask_surface","texture":"atlas","name":"shape","shape":{"kind":"decal","center":[0,0,0],"right":[1,0,0],"up":[1,0,0],"size":[1,1],"depth":1}})).is_err());
     assert_eq!(run(&mut panel, json!({"command":"save"})), before);
 
-    let mut cylinder = fixture(include_str!(
-        "fixtures/texturing/seam-cylinder/project.json"
-    ));
+    let mut cylinder = fixture(include_str!("fixtures/seam-cylinder-geometry.json"));
     run(
         &mut cylinder,
         json!({"command":"texture_create","texture":"alpha","width":8,"height":8,"color":[1,0,0,1]}),
@@ -172,7 +171,7 @@ fn decal_moves_without_reimport_and_projects_on_both_sides_of_uv_seam() {
 
 #[test]
 fn gradient_tracks_cube_height_across_uv_islands() {
-    let mut cube = fixture(include_str!("fixtures/texturing/atlas-cube/project.json"));
+    let mut cube = fixture(include_str!("fixtures/atlas-cube-geometry.json"));
     run(
         &mut cube,
         json!({"command":"texture_mask_surface","texture":"atlas","name":"shape","shape":{"kind":"gradient","start":[0,-1,0],"end":[0,1,0]}}),

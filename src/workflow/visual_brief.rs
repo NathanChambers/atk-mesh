@@ -110,7 +110,7 @@ impl Brief {
         let follow_up = json!({"command":"visual_brief","action":"status"});
         if self.is_empty() {
             return Some(
-                json!({"kind":"missing_brief","message":"Write the shape and fit checks for this asset from its brief or reference. A parts list alone does not check visual quality.","follow_up":follow_up}),
+                json!({"kind":"missing_brief","message":"Optional for handoff or later review. Skip saving checks when the current brief is sufficient.","follow_up":follow_up}),
             );
         }
         let mut review = Vec::new();
@@ -128,7 +128,7 @@ impl Brief {
         }
         Some(
             json!({"kind":"visual_checks_open","review":review,"revisit":revisit,
-            "message":"Review unchecked or stale requirements in a current view. For mismatches, identify what to reshape before calling the asset finished.","follow_up":follow_up}),
+            "message":"At a useful checkpoint, revisit only the views affected by changes. An older observation can still apply.","follow_up":follow_up}),
         )
     }
 }

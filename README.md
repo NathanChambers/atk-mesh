@@ -4,12 +4,28 @@ Build, edit, and inspect 3D meshes with an AI agent. Review saved models in a lo
 
 **Status:** Experimental and under active development. The command API and workspace format may change.
 
+## Find modeling techniques
+
+Run `atk-mesh-cli discover "layered fabric and compressed padding"` without an editor, or use `atk mesh discover "layered fabric and compressed padding"` in a project. The viewer offers the same search under Objects → Modeling techniques. In a session send `{"command":"help","intent":"layered fabric and compressed padding"}`. Use `*` to browse.
+
+For regional guidance, send `{"command":"help","intent":"integrate a raised panel","object":1,"faces":[12,13]}` to an editor. Replace the IDs with current ones. Alternatively use `vertices` (includes incident faces) or `"region":"selection"`. The response summarizes the sampled faces, components and bounds. Perimeter edges include cuts through a larger surface. Open edges have only one face in the entire mesh. Separate sampled pieces can connect outside the region.
+
+Read `result.suggestion` before shortening CLI replies. Offline builds summarize one optional cue, and live sessions suppress repeats. Cues describe commands seen during this run and do not establish geometry defects. Set `suggestions: false` on a request to skip it.
+
 ## What you can do
 
 - [Block out shapes with Form Guides](docs/workflow.md#blockout-with-form-guides) to establish silhouettes, cross-sections, and proportions before building geometry.
 - Model with geometry edits, solid booleans, connected rim bevels, and creased subdivision.
 - Inspect topology, measure geometry, review rendered captures, and preview materials and animation.
 - Import FBX or GLB, unwrap and pack UVs, and export OBJ, FBX, GLB, or mesh-only STL.
+
+See [parameterised construction recipes](docs/mesh-recipes.md) to regenerate panel and grip variants.
+
+## Build a fresh mesh offline
+
+Run `atk-mesh-cli --new-workspace .mesh/workspaces/one --file recipes/model.json --output assets/speaker.glb` from a project directory. The input is an ordered JSON array of native document commands. The CLI starts from an empty document and exports a GLB with its editable project.json workspace. Both destinations must be new. The GLB can also live inside the new workspace.
+
+No editor, port or background process is needed. Invalid commands and failed exports stop before writing either output. A later filesystem failure can leave partial files. Use a fresh destination after inspecting any such failure. Use a live editor for existing workspaces, session resources, recordings and jobs.
 
 ## Install
 
@@ -38,6 +54,7 @@ To open the viewer from another device on a trusted local network, run `atk-mesh
 - [Command reference](docs/command-reference.md) for modeling, import, export, and debug recordings.
 - [Modeling workflow](docs/workflow.md) for inspection, review, and exports.
 - [Image-based reconstruction](docs/reconstruction.md) for reference guides and depth or full-volume reconstruction.
+- [Material handoff](docs/material-handoff.md) for GLB, face colour bakes and an industrial paint recipe.
 - [Project integration](docs/project-integration.md) for workspace layout and editor setup.
 
 ## Related tools

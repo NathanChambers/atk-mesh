@@ -26,6 +26,73 @@ fn bytes(project: &Value, channel: &str) -> Vec<u8> {
 }
 
 #[test]
+fn reimport_preserves_sibling_maps_layers_and_native_group_handoff() {
+    let root = std::env::temp_dir().join(format!("mesh-reimport-{}", std::process::id()));
+    let mut doc = Document::default();
+    doc.execute(json!({"command":"object_create_box","name":"insert","min":[2,0,0],"max":[3,1,1]})).unwrap();
+    doc.execute(json!({"command":"collection_create","name":"module","objects":[1,2],"primary":true})).unwrap();
+    doc.execute(json!({"command":"landmark_set","name":"pin","vertices":[9]})).unwrap();
+    doc.execute(json!({"command":"region_define","name":"seam","object":1,"faces":[1]})).unwrap();
+    define(&mut doc);
+    doc.execute(json!({"command":"texture_layer_add","texture":"paint","layer":{"name":"tint","color":[1,0,0,1],"opacity":0.5}})).unwrap();
+    for (channel, color) in [("roughness",[1.,1.,1.,1.]),("normal",[0.5,0.5,1.,1.])] {
+        doc.execute(json!({"command":"texture_create","texture":channel,"width":16,"height":16,"color":color})).unwrap();
+        doc.execute(json!({"command":"texture_map_set","texture":"paint","channel":channel,"source_texture":channel})).unwrap();
+    }
+    let before = save(&mut doc);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("project.json"), before.to_string()).unwrap();
+    for size in [8,16] {
+        let file = std::fs::File::create(root.join(format!("{size}.png"))).unwrap();
+        let mut encoder = png::Encoder::new(file, size, size);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().unwrap().write_image_data(&[0,255,0,255].repeat((size * size) as usize)).unwrap();
+    }
+    let mut session = Session::open_workspace(root.clone()).unwrap();
+    let import = json!({"command":"texture_import","name":"paint","path":"16.png"});
+    let result = session.execute(import.clone());
+    assert_eq!(result["ok"], true, "{result}");
+    let after = session.state();
+    assert_eq!(after["mesh"]["textures"]["paint"]["maps"], before["mesh"]["textures"]["paint"]["maps"]);
+    assert_eq!(&bytes(&after, "base_color")[..4], &[128,128,0,255]);
+    for key in ["uvs","landmarks","components","collections","face_textures"] {
+        assert!(before["mesh"].get(key).is_some(), "{key}");
+        assert_eq!(before["mesh"][key], after["mesh"][key]);
+    }
+    assert_eq!(session.execute(json!({"command":"undo"}))["ok"], true);
+    assert_eq!(session.state()["mesh"], before["mesh"]);
+    let mut smaller = import.clone();
+    smaller["path"] = json!("8.png");
+    assert_eq!(session.execute(smaller.clone())["ok"], false);
+    assert_eq!(session.state()["mesh"], before["mesh"]);
+    smaller["replace_stack"] = json!(true);
+    assert_eq!(session.execute(smaller)["ok"], true);
+    assert_eq!(session.state()["mesh"]["textures"]["paint"]["width"], 8);
+    assert_eq!(session.execute(json!({"command":"undo"}))["ok"], true);
+    assert_eq!(session.execute(json!({"command":"texture_import","name":"source","path":"16.png"}))["ok"], true);
+    assert_eq!(session.execute(json!({"command":"texture_map_set","texture":"paint","channel":"base_color","source_texture":"source"}))["ok"], true);
+    assert_eq!(session.state()["mesh"]["textures"]["paint"], after["mesh"]["textures"]["paint"]);
+    drop(session);
+
+    let target = root.join("handoff");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::copy(root.join("project.json"), target.join("project.json")).unwrap();
+    let mut reopened = Session::open_workspace(target).unwrap();
+    for key in ["uvs","landmarks","components","collections","face_textures"] {
+        assert_eq!(reopened.state()["mesh"][key], before["mesh"][key]);
+    }
+    assert_eq!(reopened.state()["mesh"]["textures"]["paint"], after["mesh"]["textures"]["paint"]);
+    let options = json!({"format":"glb","merge":"collection"});
+    let export = reopened.execute(json!({"command":"export","format":"glb","merge":"collection"}));
+    let path = &export["result"]["artifacts"]["glb"]["path"];
+    let verified = reopened.execute(json!({"command":"export_verify","path":path,"export":options,"baseline":"source","response":"full"}));
+    assert_eq!(verified["result"]["status"], "passed", "{verified}");
+    drop(reopened);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn layered_composites_are_repeatable_editable_and_transactional() {
     let mut document = Document::default();
     define(&mut document);

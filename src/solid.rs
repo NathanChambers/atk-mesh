@@ -6,6 +6,10 @@ use manifold_rust::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) fn closed(mesh: &Mesh, id: u64) -> Result<Manifold, String> {
+    operand(mesh, id, &mut Vec::new())
+}
+
 struct SourceTriangle {
     face: u64,
     vertices: [u64; 3],

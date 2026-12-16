@@ -17,8 +17,6 @@ For a new mesh, sketch the few guides that decide where the first faces belong. 
 3. **Build one coarse feature against the guides.** Read the ordered world-space points with `query_form_guides`. On the eye, lay out the first strip along the lid and reuse its boundary vertices as you extend toward the cheek. On the collar, use the footprint points for the base ring and place the rim along the axis. The surface commands create the vertices and faces.
 4. **Check before adding density.** Capture the blockout from the defining views with `form_guides:true`, then hide the overlay and inspect the silhouette and shading. The guides stay fixed while you revise the mesh. If the design target changes, update its named guide.
 
-The eye socket and mounting collar examples include the guide commands followed by the surface construction in replay order. [Example batches and captures](../examples/model-markings/README.md)
-
 For fingers, thumbs and hinged parts, block out the straight segments and bend axes with [joint guides](command-reference.md#joint-guides). Check the thumb pad direction from a second view before fitting the surface around the joints.
 
 ## Choosing an inspection

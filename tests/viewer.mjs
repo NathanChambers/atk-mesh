@@ -151,6 +151,11 @@ function browserEnvironment() {
             this.value = '';
             this.children = [];
             this.attributes = new Map();
+            this.descendants = new Map();
+        }
+        querySelector(selector) {
+            if (!this.descendants.has(selector)) { this.descendants.set(selector, new Element()); }
+            return this.descendants.get(selector);
         }
         getContext() { return gl; }
         setAttribute(name, value) { this.attributes.set(name, String(value)); }
@@ -1017,6 +1022,22 @@ test('rotated nonuniform instance stretches preserve inverse-transpose smooth no
     const actual = buildCornerNormals({vertices, faces, objects})[2][2];
     const expected = [-2/Math.sqrt(5), 0, 1/Math.sqrt(5)];
     for (let axis=0; axis<3; axis++) { assert.ok(Math.abs(actual[axis]-expected[axis]) < 1e-10); }
+});
+
+test('outline thickness draws a tapered pair of offsets at viewer scale', () => {
+    const viewer = {
+        origin: [10, 0, 0], scale: 2, formGuideGeometry: null,
+        deleteGeometry() {},
+        createGeometry(points) { return Array.from(points); }
+    };
+    ModelViewer.prototype.setFormGuides.call(viewer, {
+        edge: { points: [[10, 0, 0], [12, 0, 0]], thickness: { direction: [0, 0, 3], widths: [0, 4] } }
+    });
+    assert.deepEqual(viewer.formGuideGeometry, [
+        0, 0, 0, 1, 0, 0,
+        0, 0, 0, 1, 0, -1,
+        0, 0, 0, 1, 0, 1
+    ]);
 });
 
 test('joint guides draw a straight chain, a transverse axis and a pad from the pivot', () => {
