@@ -107,6 +107,93 @@ fn start_server_with_options(
     (server, port)
 }
 
+#[test]
+fn compact_mcp_returns_inline_feedback_and_preserves_cli_captures() {
+    use serde_json::json;
+    let (_server,port)=start_server(false);
+    let call=|id,name:&str,args:Value| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}});
+    let requests=[
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        call(3,"mesh_schema",json!({"name":"surface_add"})),
+        call(4,"mesh_edit",json!({"commands":[{"command":"object_create_box","name":"TestBlock","min":[3,0,0],"max":[4,1,1]}],"view":{"width":128,"height":128,"mode":"topology"}})),
+        call(5,"query_mesh",json!({"kind":"objects"})),
+        call(6,"mesh_edit",json!({"commands":[{"command":"object_create_box","name":"SecondBlock","min":[5,0,0],"max":[6,1,1]}],"view":{"mode":"invalid_mode"}})),
+        call(7,"capture",json!({"width":128,"height":128})),
+        call(8,"batch",json!({"commands":[{"command":"capture","width":128,"height":128},{"command":"capture","width":128,"height":128}]})),
+    ];
+    let input=requests.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    let out=invoke(port,&["--mcp","--compact"],&input);
+    assert!(out.status.success(),"{:?}",out);
+    let replies:Vec<Value>=std::str::from_utf8(&out.stdout).unwrap().lines().map(|line|serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(replies.len(),8);
+    let result=|i:usize|&replies[i-1]["result"];
+    assert_eq!(result(1)["protocolVersion"],"2025-06-18");
+    assert!(result(2)["tools"].as_array().unwrap().iter().any(|t|t["name"]=="mesh_edit"));
+    assert_eq!(result(3)["structuredContent"]["result"]["name"],"surface_add");
+    for id in [4,7,8] {
+        let r=result(id);
+        assert_eq!(r["isError"],false,"{r}");
+        assert_eq!(r["content"][1]["mimeType"],"image/png","{r}");
+        assert!(r["content"][1]["data"].as_str().unwrap().starts_with("iVBORw0KGgo"));
+        assert!(!r["content"][0]["text"].as_str().unwrap().contains("png_base64"));
+    }
+    assert_eq!(result(4)["structuredContent"]["replies"][2]["result"]["image_content_index"],1);
+    assert!(result(5)["structuredContent"].to_string().contains("TestBlock"));
+    assert_eq!(result(6)["isError"],true);
+    assert_eq!(result(6)["structuredContent"]["edits_applied"],true);
+    assert_eq!(result(8)["structuredContent"]["replies"][1]["result"]["image_content_index"],2);
+    let raw=reply(&invoke(port,&[],r#"{"command":"capture","width":128,"height":128}"#));
+    assert!(raw["result"]["artifacts"]["png"]["path"].is_string());
+    let full=reply(&invoke(port,&[],r#"{"command":"capture","response":"full","width":128,"height":128}"#));
+    assert!(full["result"]["png_base64"].is_string());
+}
+
+#[test]
+fn editor_create_is_blank_and_refuses_to_replace_a_saved_mesh() {
+    let root=std::env::temp_dir().join(format!("mesh-create-{}",std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let create=|name:&str|Command::new(env!("CARGO_BIN_EXE_atk-mesh-cli"))
+        .current_dir(&root).args(["--editor",name,"create"]).output().unwrap();
+    assert!(!create("../bad").status.success());
+    assert!(create("blank").status.success());
+    let file=root.join(".mesh/workspaces/blank/project.json");
+    let data=std::fs::read(&file).unwrap();
+    let project:Value=serde_json::from_slice(&data).unwrap();
+    assert!(project["mesh"]["faces"].as_object().unwrap().is_empty());
+    assert!(!create("blank").status.success());
+    assert_eq!(data,std::fs::read(file).unwrap());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn mcp_session_targets_the_locked_editor_by_project_and_name() {
+    let root = std::env::temp_dir().join(format!("mesh-mcp-{}", std::process::id()));
+    let workspace = root.join(".mesh/workspaces/study");
+    let (server, _) = start_server_at(false, Some(workspace), true);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_atk-mesh-cli"))
+        .args(["--mcp", "--compact", "--project"])
+        .arg(&root)
+        .args(["--session", "study"])
+        .env("MESH_PORT", "invalid")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(
+        br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query_mesh","arguments":{"kind":"objects"}}}"#
+    ).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let response = reply(&output);
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    assert_eq!(response["result"]["structuredContent"]["result"]["items"].as_array().unwrap().len(), 1);
+    drop(server);
+    for dir in [root.join(".mesh/workspaces"), root.join(".mesh"), root] {
+        std::fs::remove_dir(dir).unwrap();
+    }
+}
+
 fn get(port: u16, path: &str) -> (u16, String) {
     let (status, _, body) = get_with_headers(port, path, "");
     (status, body)

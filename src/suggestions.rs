@@ -5,6 +5,52 @@ use std::collections::BTreeSet;
 type Point = [f64; 3];
 type Suggestion = (&'static str, Value);
 
+fn technique(intent: &str, reason: String) -> Value {
+    json!({"reason":reason,"request":{"command":"help","intent":intent}})
+}
+
+pub(super) fn guides(mesh: &crate::Mesh) -> Option<Value> {
+    let count = mesh.form_guides.len();
+    if count < 2 {
+        return None;
+    }
+    let open = mesh.form_guides.values().filter(|g| !g.closed).count();
+    if open >= 4 {
+        return Some(technique("Intersecting profiles", format!(
+            "{open} open guides available. If four meet end to end, check a shared chart before committing rows."
+        )));
+    }
+    Some(technique("Volume first", format!(
+        "{count} guides available. Check their silhouette and depth together before choosing edge directions."
+    )))
+}
+
+pub(super) fn preview(result: &Value) -> Option<Value> {
+    let geometry = &result["geometry"];
+    let sampling = &geometry["sampling"];
+    if let Some(ratio) = sampling["current"]["spacing_ratio"].as_f64() {
+        let rows = &sampling["current"]["rows"];
+        let columns = &sampling["current"]["columns"];
+        if ratio >= 2.0 {
+            return Some(technique("Density transition", format!(
+                "Mean spacing differs by {ratio:.1}x across {rows} by {columns} spans. Compare the suggested layout. For local detail, consider a density change away from the bend."
+            )));
+        }
+        if sampling["face_budget"].as_u64()? >= 128 {
+            return Some(technique("Intersecting profiles", format!(
+                "This grid commits {rows} by {columns} spans. If local cuts would cross unrelated forms, test a shared chart on a sparse study first."
+            )));
+        }
+    }
+    let aspect = geometry["after"]["aspect_p95"].as_f64()?;
+    if aspect >= 4.0 {
+        return Some(technique("Surface refinement", format!(
+            "Affected faces reach {aspect:.1} aspect at the 95th percentile. Inspect the worst face and nearby curvature before smoothing."
+        )));
+    }
+    None
+}
+
 fn bounds(value: &Value) -> Option<[Point; 2]> {
     Some([
         crate::vector(&value["min"]).ok()?,

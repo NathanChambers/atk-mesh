@@ -1,5 +1,32 @@
 # Mesh modeling workflow
 
+## Choosing a construction strategy
+
+For existing work, use `query_mesh` for object IDs, `query_resources` for linked sources and work-in-progress images, and `query_reviews` for saved inspection setups. Link a new source with `resource_add`.
+
+For organic character heads read {"command":"help","topic":"anatomical-edge-flow"} and {"command":"help","topic":"edge-networks"}. Establish front and profile volumes. Use surface_add flow to build the orbital and muzzle loops and shared cheek rows first. Check a shaded study at three angles before filling the skull. Judge the final shaded forms separately from the topology.
+
+For connected features, sketch the paths between them as well as their outlines. On a face, follow the brow through the nose and the lower orbit through the cheek to the mouth corner. A narrow row at every junction leaves no room to redirect flow. Inspect the first opening in wire view and check correspondence.rows[].spacing for bunched samples. Adjust the surrounding surface together with the rim. For a partly free fold, verify a flush root, a gap behind the released portion and shared edges with the support. Run inspect_defects across all objects as well as the individual surfaces.
+
+Scale the process to the job. A single edit can go directly to action help. For a complex form, use these decisions before committing resolution.
+
+1. Identify landmarks, silhouettes and depth relationships. Take an imaginary cut through the hardest junction. Decide which surfaces continue, separate or turn back.
+2. Describe the primary masses with sparse guides or a structure. Distinguish measured contours from required mesh edges. Compare a continuous surface with a local patch or a shared guide network where directions change.
+3. Inspect a coarse study from two directions. Change one proportion and compare the same views. Resolve the silhouette before a detailed coordinate batch makes revision expensive.
+4. Test one junction in context. Trace edge paths into both neighbours. Reserve transition space and pin only genuine constraints. If every local cut travels around the whole asset, reconsider the layout.
+5. Add density where curvature requires it. Inspect the cage, one subdivision and a section through an attachment. Check shape, flow, spacing and intersections independently. A closed mesh can still have an unintended crease.
+
+Use help with an intent from the list below. Add object and faces for an existing region. Follow the returned technique, then request family and action help for exact fields. Keep preview suggestions visible when summarising results. All these reads work inside Mesh.
+
+- Volume first for proportion and silhouette.
+- Intersecting profiles for shared directional surfaces.
+- Surface-integrated detail for a continuous local change.
+- Branch junction for splitting paths.
+- Folded relief for partial attachment and a free return.
+- Nested openings for apertures and cavities.
+- Density transition for a change in resolution.
+- Surface refinement for pinching and curvature.
+
 Use the brief and the intended viewing distance to choose how to build or edit the asset. On a resumed task, inspect the current mesh, references and saved views. Existing geometry can be reshaped as the brief requires.
 
 For realistic character work, follow [Layered character geometry](command-reference.md#layered-character-geometry) or read the `layered-character-geometry` help topic. Review body junctions and garment fit in neutral shading before investing in equipment detail.
@@ -7,8 +34,6 @@ For realistic character work, follow [Layered character geometry](command-refere
 For work expected to go beyond a blockout, use the [Silhouette and finish pass](command-reference.md#silhouette-and-finish-pass). Treat the outline as editable unless the user approved it; repeat the same checks after reshaping it.
 
 ## References and guides
-
-Use `query_mesh` for current object IDs, `query_resources` for linked sources and work-in-progress images, and `query_reviews` for saved inspection setups. Link a new source with `resource_add`.
 
 For a new mesh, sketch the few guides that decide where the first faces belong. On an existing mesh, apply the same approach to the feature you are revising.
 

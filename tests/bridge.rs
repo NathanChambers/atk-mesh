@@ -263,7 +263,7 @@ fn clean_capture_hides_annotations_without_changing_view_selection_or_document()
     let mut document = Document::default();
     let before = document.execute(json!({"command":"inspect"})).unwrap();
     let annotated = document
-        .execute(json!({"command":"capture","yaw":0,"pitch":0,"mode":"topology"}))
+        .execute(json!({"command":"capture","yaw":0,"pitch":0,"mode":"topology","clean":false}))
         .unwrap();
     assert_eq!(annotated["clean"], false);
     let clean = document

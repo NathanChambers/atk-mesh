@@ -77,7 +77,7 @@ impl Options {
 
         let clean = match request.get("clean") {
             Some(value) => value.as_bool().ok_or("clean must be a boolean")?,
-            None => mode != Mode::Topology,
+            None => true,
         };
         if !clean && !matches!(mode, Mode::Shaded | Mode::Topology) {
             return Err("annotations are only available in shaded and topology modes".into());
@@ -311,8 +311,19 @@ pub(super) fn opening_preview(mesh: &Mesh, view: &View, plan: &crate::opening_fe
 }
 
 enum ImageOverlay<'a> {
+    Pick(&'a crate::picking::Overlay<'a>),
     Opening(&'a crate::opening_feature::Plan),
     Lasso(&'a crate::image_lasso::Lasso),
+    Measure(&'a crate::image_lasso::Lasso),
+}
+
+mod pick;
+pub(super) use pick::preview as pick_preview;
+
+pub(super) fn lasso_faces(mesh: &Mesh, view: &View, lasso: &crate::image_lasso::Lasso) -> Result<BTreeSet<u64>, String> {
+    let options = Options::parse(&json!({"width":view.camera.width,"height":view.camera.height}))?;
+    let ids = capture_image(mesh, view, &options, None, None, None, Some(ImageOverlay::Measure(lasso)))?;
+    serde_json::from_value(ids).map_err(|e| e.to_string())
 }
 
 pub(super) fn lasso_preview(mesh: &Mesh, view: &View, request: &Value) -> Result<Value, String> {
@@ -684,6 +695,10 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
             canvas.occupied[index] = true;
         }
     }
+    if let Some(ImageOverlay::Measure(lasso)) = overlay {
+        let (faces, _) = lasso.measure(mesh, width, &canvas.face_ids);
+        return Ok(json!(faces));
+    }
     if let Some(depths) = depths {
         *depths = canvas.depths;
         return Ok(Value::Null);
@@ -798,6 +813,10 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
             }
         }
     }
+    let focus = match overlay {
+        Some(ImageOverlay::Pick(plan)) => pick::draw(&mut canvas, mesh, view, plan)?,
+        _ => None,
+    };
     let mut lasso_data = None;
     if let Some(ImageOverlay::Lasso(lasso)) = overlay {
         let (selected, data) = lasso.measure(mesh, width, &canvas.face_ids);
@@ -820,6 +839,9 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\"><image width=\"{width}\" height=\"{height}\" href=\"data:image/png;base64,{encoded}\"/></svg>"
     );
     let mut result = json!({"svg":svg, "png_base64":encoded, "mode":options.name(), "clean":options.clean, "background_rgb":background, "depth_range":range, "depth_encoding":"linear camera-space z: far=32, near=255; background=0; larger z is nearer", "normal_space":"world", "normal_encoding":"RGB = round(255 * (normal + 1) / 2); no lighting or gamma", "face_id_colors":palette, "object_id_colors":object_palette, "collection_id_colors":if options.mode == Mode::CollectionIds {json!(collection_palette.as_ref().unwrap().legend)} else {json!({})}, "unassigned_collection_rgb":[128,128,128], "projection":if view.camera.perspective() {"perspective"} else {"orthographic"}});
+    if let Some(detail) = focus {
+        result["views"] = json!({"detail":detail});
+    }
     if let Some(data) = lasso_data {
         result["lasso"] = data;
     }
@@ -1169,7 +1191,10 @@ impl Canvas {
             0b111_101_111_001_111,
         ];
         for (index, character) in text.chars().enumerate() {
-            let glyph = if character == 'f' {
+            let glyph = if ('A'..='F').contains(&character) {
+                [0b010_101_111_101_101, 0b110_101_110_101_110, 0b011_100_100_100_011,
+                 0b110_101_101_101_110, 0b111_100_110_100_111, 0b111_100_110_100_100][character as usize - 'A' as usize]
+            } else if character == 'f' {
                 0b011_010_111_010_010
             } else if let Some(digit) = character.to_digit(10) {
                 DIGITS[digit as usize]

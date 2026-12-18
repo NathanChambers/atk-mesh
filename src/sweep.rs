@@ -325,20 +325,30 @@ fn spline_path(spec: &Value) -> Result<Vec<[f64; 3]>, String> {
         path.push(start);
         for j in 1..segments {
             let t = j as f64 / segments as f64;
-            let t2 = t * t;
-            let t3 = t2 * t;
-            path.push(std::array::from_fn(|axis| {
-                let incoming = (end[axis] - previous[axis]) * 0.5;
-                let outgoing = (next[axis] - start[axis]) * 0.5;
-                (2.0 * t3 - 3.0 * t2 + 1.0) * start[axis]
-                    + (t3 - 2.0 * t2 + t) * incoming
-                    + (-2.0 * t3 + 3.0 * t2) * end[axis]
-                    + (t3 - t2) * outgoing
-            }));
+            path.push(cubic_point(previous, start, end, next, t));
         }
     }
     path.push(points[spans]);
     Ok(path)
+}
+
+pub(crate) fn cubic_point(
+    previous: [f64; 3],
+    start: [f64; 3],
+    end: [f64; 3],
+    next: [f64; 3],
+    t: f64,
+) -> [f64; 3] {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    std::array::from_fn(|axis| {
+        let incoming = (end[axis] - previous[axis]) * 0.5;
+        let outgoing = (next[axis] - start[axis]) * 0.5;
+        (2.0 * t3 - 3.0 * t2 + 1.0) * start[axis]
+            + (t3 - 2.0 * t2 + t) * incoming
+            + (-2.0 * t3 + 3.0 * t2) * end[axis]
+            + (t3 - t2) * outgoing
+    })
 }
 
 fn sample_scales(value: &Value, ring_count: usize) -> Result<Vec<[f64; 2]>, String> {

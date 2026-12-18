@@ -8,7 +8,7 @@ mod opening;
 mod ridges;
 pub(crate) use ridges::fit_sheet;
 
-fn boundary<'a>(faces: impl IntoIterator<Item = &'a Vec<u64>>) -> Result<Vec<u64>, String> {
+pub(super) fn boundary<'a>(faces: impl IntoIterator<Item = &'a Vec<u64>>) -> Result<Vec<u64>, String> {
     let mut edges = BTreeMap::<_, Vec<_>>::new();
     let mut vertices = BTreeSet::new();
     let mut neighbors = Vec::<Vec<usize>>::new();
@@ -87,6 +87,13 @@ pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Val
 }
 
 pub(super) fn add_surface(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
+    if request.get("flow").is_some() {
+        return crate::structure::add_flow(mesh, request);
+    }
+    write_surface(mesh, request, |index| format!("polygon {index}"))
+}
+
+pub(crate) fn write_surface(mesh: &mut Mesh, request: &Value, location: impl Fn(usize) -> String) -> Result<Value, String> {
     let points = request["points"].as_array().filter(|points| (3..=16384).contains(&points.len()))
         .ok_or("points must contain 3..16384 positions or existing vertex IDs")?;
     let polygons: Vec<Vec<usize>> = serde_json::from_value(request["polygons"].clone())
@@ -130,7 +137,7 @@ pub(super) fn add_surface(mesh: &mut Mesh, request: &Value) -> Result<Value, Str
         let face: Vec<_> = polygon.into_iter().map(|corner| {
             vertices.get(corner).copied().ok_or_else(|| format!("polygon {index} point index {corner} is out of range"))
         }).collect::<Result<_, _>>()?;
-        validate_surface_face(mesh, &face).map_err(|why| format!("polygon {index} {why}"))?;
+        validate_surface_face(mesh, &face).map_err(|why| format!("{} {why}", location(index)))?;
         used.extend(face.iter().copied());
         triangles += face.len() - 2;
         created_faces.push(mesh.add_face(face)?);

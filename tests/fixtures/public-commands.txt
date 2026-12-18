@@ -102,6 +102,7 @@ object_rotate
 object_scale
 object_separate_faces
 object_set_origin
+pick
 preview_structure
 probe_surface
 profile_perimeter

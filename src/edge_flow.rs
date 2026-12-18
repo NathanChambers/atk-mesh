@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Point = [f64; 3];
 mod candidates;
-pub(crate) use candidates::row_warnings;
+pub(crate) use candidates::inspect_turns;
 pub(super) mod profile;
 
 pub(super) fn tools() -> Vec<Value> {
@@ -60,7 +60,7 @@ pub(super) fn tools() -> Vec<Value> {
             schema["required"] = json!(["object","faces"]);
             schema["properties"]["fit_sheet"] = json!({"type":"boolean","description":"Fit support and sections, compare valid quad layouts and return an executable apply plan for ridge_patch.sheet. Optional sheet.charts controls attachment, rear, rim and front row counts."});
             schema["properties"]["feature"]=json!({"type":"string","description":"Save a ridge patch recipe and original host for regeneration."});
-            schema["properties"]["opening_guides"] = json!({"type":"array","minItems":1,"items":{"type":"string"}});
+            schema["properties"]["opening_guides"] = json!({"type":"array","minItems":1,"items":{"type":["string","object"]},"description":"Closed guide names or flow curves from outer to inner. See edge-networks."});
             schema["properties"]["ridge_patch"] = json!({"type":"object","required":["normal","up","spacing"],"description":"Weighted paths on a disk, or sheet with outline, release, center, inset and columns for a partially attached flap. Paths take guide, height, optional signed curl and join_start/join_end outside sheet mode. Fields take center, radii, depth and tilt. For broad support use guide_fields with open side-peak-top ridge or valley guide names."});
             schema["properties"]["guide_sampling"] = json!({"enum":["radial","landmarks"]});
             schema["properties"]["boundary"] = json!({"type":"array","items":{"type":"integer"}});

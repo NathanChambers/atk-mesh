@@ -127,6 +127,10 @@ fn disk(mesh: &Mesh, ids: &[u64], r: &Value) -> Option<Value> {
 }
 
 pub(crate) fn row_warnings(mesh: &Mesh, ids: &[u64], closed: bool) -> Vec<Value> {
+    inspect_turns(mesh, ids, closed, |_, _| {})
+}
+
+pub(crate) fn inspect_turns(mesh: &Mesh, ids: &[u64], closed: bool, mut visit: impl FnMut(u64, f64)) -> Vec<Value> {
     let mut warnings = Vec::new();
     let count = ids.len();
     let margin = usize::from(!closed);
@@ -144,6 +148,7 @@ pub(crate) fn row_warnings(mesh: &Mesh, ids: &[u64], closed: bool) -> Vec<Value>
         }
         let turn = (dot(incoming, outgoing) / (first * second)).clamp(-1., 1.).acos().to_degrees();
         let ratio = first.max(second) / first.min(second);
+        visit(b, turn);
         if turn > 90. || ratio > 3. {
             warnings.push(json!({"vertices":[a,b,c],"turn_degrees":turn,"spacing_ratio":ratio,
                 "double_back":turn > 90.,"spacing_jump":ratio > 3.}));

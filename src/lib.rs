@@ -17,6 +17,7 @@ pub mod composition;
 mod collections;
 mod comparison;
 mod connected;
+mod constraints;
 mod construction;
 mod diagnostics;
 mod export_groups;
@@ -68,6 +69,7 @@ mod solid;
 mod subdivision;
 mod landmarks;
 mod selections;
+mod picking;
 mod sections;
 mod surface;
 mod surface_ops;
@@ -371,6 +373,14 @@ impl Document {
                 result["source_view_id"] = json!(id);
                 Ok(result)
             }
+            "pick" => {
+                let id = request["view_id"].as_u64().ok_or("view_id is required")?;
+                let view = self.views.get(&id).ok_or("unknown or expired view")?;
+                if view.revision != self.revision {
+                    return Err("stale view: capture again".into());
+                }
+                picking::preview(&self.mesh, view, &request)
+            }
             "inspect_lasso" => {
                 let id = request["view_id"].as_u64().ok_or("view_id is required")?;
                 let view = self.views.get(&id).ok_or("unknown or expired view")?;
@@ -524,6 +534,11 @@ impl Document {
                 } else {
                     self.inspect()
                 };
+                if command == "form_guide_set" && request["suggestions"] != false
+                    && !self.mesh.defer_validation && let Some(hint) = suggestions::guides(&self.mesh)
+                {
+                    result["suggestion"] = hint;
+                }
                 if let Some(operation) = operation {
                     result["operation"] = operation;
                 }
@@ -871,24 +886,7 @@ impl Document {
                 if view.revision != self.revision {
                     return Err("stale view: capture again".into());
                 }
-                let rect: [f64; 4] = serde_json::from_value(request["rect"].clone())
-                    .map_err(|_| "rect must be [left, top, right, bottom]")?;
-                if rect.iter().any(|v| !v.is_finite()) || rect[0] > rect[2] || rect[1] > rect[3] {
-                    return Err("invalid rectangle".into());
-                }
-                let through = request["through"].as_bool().unwrap_or(false);
-                self.mesh.selection = view
-                    .points
-                    .iter()
-                    .filter(|(id, p)| {
-                        p[0] >= rect[0]
-                            && p[0] <= rect[2]
-                            && p[1] >= rect[1]
-                            && p[1] <= rect[3]
-                            && (through || visible(**id, view, &self.mesh))
-                    })
-                    .map(|(id, _)| *id)
-                    .collect();
+                self.mesh.selection = picking::rectangle_vertices(&self.mesh, view, request, None)?;
             }
             "move" | "scale" | "rotate" => {
                 let explicit: Option<BTreeSet<u64>> = request.get("vertices").cloned().map(serde_json::from_value).transpose().map_err(|_| "vertices must be vertex IDs")?;
@@ -1361,8 +1359,16 @@ fn validate(mesh: &Mesh) -> Result<(), String> {
 }
 
 fn visible(id: u64, view: &View, mesh: &Mesh) -> bool {
-    let p = view.points[&id];
-    for face in mesh.faces.values() {
+    point_visible(view.points[&id], view, mesh)
+}
+
+fn point_visible(p: [f64; 3], view: &View, mesh: &Mesh) -> bool {
+    front_hit(p, view, mesh).is_none_or(|(_, depth)| depth <= p[2] + 1e-7)
+}
+
+fn front_hit(p: [f64; 3], view: &View, mesh: &Mesh) -> Option<(u64, f64)> {
+    let mut hit = None;
+    for (&id, face) in &mesh.faces {
         if !view.visibility.includes_vertex(&face[0]) {
             continue;
         }
@@ -1391,17 +1397,16 @@ fn visible(id: u64, view: &View, mesh: &Mesh) -> bool {
                 let v =
                     ((c[1] - a[1]) * (p[0] - c[0]) + (a[0] - c[0]) * (p[1] - c[1])) / denominator;
                 let w = 1.0 - u - v;
-                if u >= -1e-8
-                    && v >= -1e-8
-                    && w >= -1e-8
-                    && u * a[2] + v * b[2] + w * c[2] > p[2] + 1e-7
-                {
-                    return false;
+                if u >= -1e-8 && v >= -1e-8 && w >= -1e-8 {
+                    let depth = u * a[2] + v * b[2] + w * c[2];
+                    if hit.is_none_or(|(_, old)| depth > old) {
+                        hit = Some((id, depth));
+                    }
                 }
             }
         }
     }
-    true
+    hit
 }
 
 pub mod viewer_context;

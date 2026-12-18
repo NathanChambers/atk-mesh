@@ -41,6 +41,8 @@ Cargo installs `atk-mesh-cli` for your agent and `atk-mesh` for the browser view
 
 Add the [`atk-mesh` skill](.agents/skills/atk-mesh/SKILL.md) using your agent's skill installation instructions. Open the agent in your project directory and give it a task.
 
+Search offline with `atk-mesh-cli discover "your task"`. Use the returned `read.topic` in `atk-mesh-cli discover --topic TOPIC`. If a page has a numeric `next_offset`, append that number after the topic to continue.
+
 > Create a simple low-poly crate in a fresh workspace, capture a preview, and export it as GLB.
 
 ## Open the viewer
@@ -56,6 +58,7 @@ To open the viewer from another device on a trusted local network, run `atk-mesh
 - [Image-based reconstruction](docs/reconstruction.md) for reference guides and depth or full-volume reconstruction.
 - [Material handoff](docs/material-handoff.md) for GLB, face colour bakes and an industrial paint recipe.
 - [Project integration](docs/project-integration.md) for workspace layout and editor setup.
+- [Mesh MCP](docs/project-integration.md#connect-an-mcp-client) for direct command calls, managed editor sessions and inline previews.
 
 ## Related tools
 

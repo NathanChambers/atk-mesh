@@ -12,6 +12,22 @@ struct Technique {
 
 const CARDS: &[Technique] = &[
     Technique {
+        name: "Axial taper",
+        terms: "taper narrow widening nozzle radial scaling profile fluted end",
+        approach: "Measure the object with help family deform action taper. Select the intended vertices. Use an uppercase axis and increasing profile triples [position,scale1,scale2].",
+        avoid: "Object guards the selection. Profile coordinates are relative to center.",
+        commands: &["select_object","taper","inspect_topology"],
+        topic: "action-parameters",
+    },
+    Technique {
+        name: "Pick visible geometry",
+        terms: "pick select selection vertex vertices pixels image point choose visible nearest click lasso rectangle box polygon area patch faces boundary rim anchors rings expand",
+        approach: "Capture topology. Use pick with at for a point, rect or polygon for a visible face patch, or expand for connected geometry. For guided grids add anchor_pixels and use reroute_inputs. Check the overlay before applying.",
+        avoid: "Never infer neighboring IDs. Check face_count and expansion around hidden sides.",
+        commands: &["capture","pick","inspect_lasso","selection_define","query_selections"],
+        topic: "visual-picking",
+    },
+    Technique {
         name: "Bend existing geometry",
         terms: "bend deform reshape existing attached vertices edit preserve connectivity resolution positions pinned",
         approach: "Use deform region for a falloff edit or deform grab for a sequence of pulls. Keep anchors pinned. Compare the same faces with a frozen reference and inspect the folded side.",
@@ -103,7 +119,7 @@ const CARDS: &[Technique] = &[
     },
     Technique {
         name: "Folded relief",
-        terms: "ear ears folded fold helix antihelix concha cartilage rim bowl lobe ridge fin membrane pleat wrinkles fade taper terminate termination blend",
+        terms: "overhang undercut flap return ear ears folded fold helix antihelix concha cartilage rim bowl lobe ridge fin membrane pleat wrinkles fade taper terminate termination blend",
         approach: "Use retopologize preview with ridge_patch on a disk for weighted open folds. Set normal, up, spacing and paths with guide, height and curl. Join a branch with join_start. For a partially attached flap use ridge_patch.sheet with a closed weighted outline, release values, center, inset and columns. Check the underside before applying. Use connect strip with envelope_guide for a separate ribbon. For matched rows use guide_sampling=landmarks.",
         avoid: "Uniform scaling loses local anatomy. Inspect for self-intersections where a ridge turns into a recess.",
         commands: &[
@@ -120,15 +136,31 @@ const CARDS: &[Technique] = &[
     },
     Technique {
         name: "Feature-first construction",
-        terms: "anatomy organic character creature alien eyes eye face facial head cheek mouth lips jaw brow topology flow",
-        approach: "Separate measurements, preferred directions and required edges. Preview two compatible guides with connect strip in a transaction. Omit segments for inferred spacing, or supply counts for authored order. Keep moving contacts separate and reuse shared row IDs only for continuous skin.",
-        avoid: "A uniform cross-section grid carries every local cut around the body.",
-        commands: &["form_guide_set", "quad_strip", "surface_add"],
-        topic: "build-and-revise-an-eyelid-strip",
+        terms: "anatomy anatomical organic character characters creature alien humanoid portrait bust muzzle eyes eye face facial head heads cheek mouth lips jaw brow topology flow",
+        approach: "Read anatomical-edge-flow and edge-networks. Start with surface_add flow.curves. Specify ellipses, offset profiles and smooth sections. Mesh samples paths, bridges partial orbital and muzzle arcs across the cheek and mirrors quads. Check the shaded profile separately.",
+        avoid: "A circular rim welded into a rectangular grid still boxes the feature. Carry direction across the transition. Keep the ear root continuous and release only the free fold.",
+        commands: &["surface_add", "form_guide_set", "define_structure", "inspect_loop", "inspect_edge_flow", "inspect_patch", "replace_patch", "inspect_defects"],
+        topic: "anatomical-edge-flow",
+    },
+    Technique {
+        name: "Shared edge networks",
+        terms: "partial arcs edge network flow band bands fill quad paths poles redirect",
+        approach: "Join named paths or partial loops with surface_add flow. Use options.network.flow on a Structure to fit a reference and regenerate from guides.",
+        avoid: "Check flow.open_edges and flow.poles. A curved arc can still have a boxed transition outside it.",
+        commands: &["surface_add","preview_structure","inspect_structure","inspect_loop"],
+        topic: "edge-networks",
+    },
+    Technique {
+        name: "Intersecting profiles",
+        terms: "intersect crossing intersecting profiles directional transverse longitudinal shared charts guides network",
+        approach: "Check sparse profiles in two views. Split at shared landmarks. On a structure use options.network with four ordered open guides per chart. Reuse each seam in reverse on its neighbour. Probe the intended side and inspect seam jumps before building.",
+        avoid: "A projected chart cannot follow a change of ray hit order. Split at the turn. Use a simple loft for a single uninterrupted direction.",
+        commands: &["form_guide_set", "define_structure", "probe_surface", "preview_structure", "inspect_structure"],
+        topic: "structural-modeling",
     },
     Technique {
         name: "Nested openings",
-        terms: "eye eyes eyelid mouth lips nostril vent socket opening openings hole holes iris",
+        terms: "eye eyes eyelid mouth lips aperture apertures cavities recessed nostril vent socket opening openings hole holes iris",
         approach: "On an existing disk use retopologize preview with opening_guides ordered outside in. Inspect ring correspondence, then use the returned apply request. Extend the last ring inward for thickness. Guard later edits with preserve_openings and compare fixed clay and wire views.",
         avoid: "Crossed guide starts twist the rim. Check corners before smoothing.",
         commands: &["inspect_patch", "preview_patch", "replace_patch", "quad_strip"],
@@ -136,8 +168,8 @@ const CARDS: &[Technique] = &[
     },
     Technique {
         name: "Branch junction",
-        terms: "branch branching split fork forked mandibles jaw fingers toes antler tentacles roots horns",
-        approach: "Place separate root loops and connect their facing arcs with a saddle. Continue the free arcs into the trunk.",
+        terms: "branching paths redirect junction branch branching split fork forked mandibles jaw fingers toes antler tentacles roots horns",
+        approach: "Inspect the three open rims. For closed loops with trunk and two equal outlets at 2:1:1 and trunk count divisible by four, preview connect strip in append mode with route branch and loops in that order. Inspect the saddle.",
         avoid: "Joining two branches at a single vertex creates disconnected face fans.",
         commands: &["surface_add", "quad_strip", "query_boundaries"],
         topic: "junction-review",
@@ -176,15 +208,15 @@ const CARDS: &[Technique] = &[
     },
     Technique {
         name: "Density transition",
-        terms: "density reduce reduction redirect poles unequal uneven counts coarse fine transition",
-        approach: "Place reductions on a flatter segment. Each disjoint three-span group becomes one span on the coarse row.",
+        terms: "variable resolution density reduce reduction redirect poles unequal uneven counts coarse fine transition",
+        approach: "Place reductions on a flatter segment. For 2:1 closed rims with fine count divisible by four, preview connect strip in append mode with route transition and loops ordered fine then coarse. Check the new poles and face budget.",
         avoid: "Keep the resulting three- and five-edge junctions off the strongest bend.",
         commands: &["quad_strip", "select_related"],
         topic: "form-guides",
     },
     Technique {
         name: "Volume first",
-        terms: "body proportions full figure volume blockout torso silhouette hull shell smooth bulk profile sections",
+        terms: "primary masses volumes body proportions full figure volume blockout torso silhouette hull shell smooth bulk profile sections",
         approach: "Fit sparse sections to the main silhouette. Check a second view before adding local features.",
         avoid: "A good front contour does not constrain depth.",
         commands: &[
@@ -197,7 +229,7 @@ const CARDS: &[Technique] = &[
     },
     Technique {
         name: "Surface-integrated detail",
-        terms: "integrate integrated raised padded panels panel pocket pockets ribbing ridges seam inset curved support conforming embossed relief",
+        terms: "continuous feature integration integrate integrated raised padded panels panel pocket pockets ribbing ridges seam inset curved support conforming embossed relief",
         approach: "Trace the footprint on the support. Route rows around the perimeter and lift the inside. For a free flap attach only its hinge. Shape ribs by displacing rows of the base surface.",
         avoid: "A tangent plate can float at its corners and intersect the middle. Check the return and a grazing view.",
         commands: &["inspect_patch", "replace_patch", "surface_add", "move_vertices", "inspect_section"],
@@ -221,7 +253,7 @@ const CARDS: &[Technique] = &[
     },
     Technique {
         name: "Surface refinement",
-        terms: "lofts refinement local relax relaxation smoothing smooth pinch pinching sculpt shading subdivision refine dent",
+        terms: "curvature continuity lofts refinement local relax relaxation smoothing smooth pinch pinching sculpt shading subdivision refine dent",
         approach: "Compare the control cage and subdivision. Move a small neighborhood with protected rim points. Use deform region for connected falloff and pinned relaxation on quads or triangles.",
         avoid: "Broad smoothing can erase a fold or shrink an opening.",
         commands: &["capture", "move_vertices", "shape_region", "sculpt_grab", "relax_surface"],
@@ -322,5 +354,16 @@ pub fn search(r: &Value) -> Result<Value, String> {
         3
     };
     let results: Vec<_> = matches.into_iter().take(limit).map(|x| x.2).collect();
-    Ok(json!({"techniques":results,"browse":{"command":"help","intent":"*"}}))
+    let mut result = json!({"techniques":results,"browse":{"command":"help","intent":"*"}});
+    if result["techniques"][0]["technique"] == "Feature-first construction" {
+        result["compare"] = json!([
+            {"command":"help","intent":"Volume first"},
+            {"command":"help","intent":"Intersecting profiles"},
+            {"command":"help","intent":"Surface-integrated detail"}
+        ]);
+    }
+    if let Some(contract) = crate::families::discover(intent) {
+        result["parameters"] = contract;
+    }
+    Ok(result)
 }

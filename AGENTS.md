@@ -1,5 +1,10 @@
 # ATK Mesh
 
+Keep the atk-mesh skill a lightweight entry point for tool and help
+discovery. Put modelling instructions, examples, troubleshooting and
+workflow advice in the native help topics. Link them from the relevant
+intent or task and test discovery through the public interface.
+
 Keep this repository focused on the Mesh tool and viewer, their build
 files, skills, user documentation, maintenance tools and automated tests.
 

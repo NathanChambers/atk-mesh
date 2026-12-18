@@ -14,6 +14,7 @@ mod transaction_jobs;
 
 mod discovery;
 mod managed_editor;
+mod mesh_mcp;
 fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--editor")) {
         if let Err(error) = managed_editor::run() {
@@ -105,7 +106,19 @@ fn offline_build(workspace: &Path, output: &Path, request: Value) -> Result<(), 
 fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.first().is_some_and(|arg| arg == "discover") {
-        let result = atk_mesh::discover_techniques(&json!({"intent":arguments[1..].join(" ")}))?;
+        let intent = arguments[1..].join(" ");
+        let result = if arguments.get(1).is_some_and(|arg| arg == "--topic") {
+            if !(3..=4).contains(&arguments.len()) {
+                return Err("use discover --topic TOPIC [OFFSET]".into());
+            }
+            let offset = arguments.get(3).map(|value| value.parse::<usize>()).transpose()?.unwrap_or(0);
+            let request = json!({"command":"help","topic":arguments[2],"offset":offset,"limit":256});
+            atk_mesh::Document::empty().execute(request)?
+        } else if intent.is_empty() {
+            atk_mesh::Document::empty().execute(json!({"command":"help","topic":"workflow"}))?
+        } else {
+            atk_mesh::discover_techniques(&json!({"intent":intent}))?
+        };
         println!("{}", json!({"ok":true,"result":result}));
         return Ok(());
     }
@@ -126,7 +139,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     }
     if arguments.len() == 1 && matches!(arguments[0].as_str(), "--help" | "-h") {
         println!(
-            "atk-mesh-cli discover INTENT  (find modeling techniques before choosing commands, no editor needed)\natk-mesh-cli [--port PORT] [--batch] [--input FILE | JSON | -] [--output FILE]\natk-mesh-cli [--port PORT] --list-workspaces\n\nSend JSON commands to a running mesh editor. The editor's port selects the mesh.\nWith no input, read stdin. The legacy form atk-mesh-cli JSON OUTPUT is supported.\n\n      --list-workspaces  List meshes discovered by the project viewer\n  -i, --input FILE       Read command JSON from a UTF-8 file\n  -o, --output FILE      Save an artifact or result JSON\n      --batch            Send a JSON array in one request\n      --port PORT        Server port printed by atk-mesh (overrides MESH_PORT; legacy default 7878)\n      --timeout SECONDS  Optional socket read timeout for commands\n  -h, --help             Show this help\n  -V, --version          Show version\n\nExit status: 0 for success, 1 for command, input, connection or output errors.\nServer replies are JSON on stdout; diagnostics go to stderr."
+            "atk-mesh-cli discover  (choose a construction strategy)\natk-mesh-cli discover INTENT  (find modeling techniques before choosing commands, no editor needed)\natk-mesh-cli discover --topic TOPIC [OFFSET]  (read a help topic offline)\natk-mesh-cli discover FAMILY ACTION  (read parameters and usage without an editor)\natk-mesh-cli [--port PORT] [--batch] [--input FILE | JSON | -] [--output FILE]\natk-mesh-cli [--port PORT] --list-workspaces\n\nSend JSON commands to a running mesh editor. The editor's port selects the mesh.\nWith no input, read stdin. The legacy form atk-mesh-cli JSON OUTPUT is supported.\n\n      --list-workspaces  List meshes discovered by the project viewer\n  -i, --input FILE       Read command JSON from a UTF-8 file\n  -o, --output FILE      Save an artifact or result JSON\n      --batch            Send a JSON array in one request\n      --port PORT        Server port printed by atk-mesh (overrides MESH_PORT; legacy default 7878)\n      --timeout SECONDS  Optional socket read timeout for commands\n  -h, --help             Show this help\n  -V, --version          Show version\n\nExit status: 0 for success, 1 for command, input, connection or output errors.\nServer replies are JSON on stdout; diagnostics go to stderr."
         );
         println!(
             "\nDiscover commands: echo '{{\"command\":\"help\"}}' | atk-mesh-cli --port 7879\nRead workflow: echo '{{\"command\":\"help\",\"topic\":\"workflow\"}}' | atk-mesh-cli --port 7879"
@@ -141,7 +154,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
         println!("\nLocal reconstruction commands: reference_guides (JSON/SVG), depth_mesh, fit_depth and reconstruct_volume (project JSON/OBJ). Use --input and --output with no editor required.");
         println!("\nMesh sculpting: send JSON help with topic \"local-sculpting\" to an editor for move_vertices, sculpt_stroke, and local connectivity checks.");
         println!("\nLocal feedback commands: feedback_submit (kind, summary, goal, observed) and feedback_list (optional kind, limit, before). Run as single JSON requests without an editor. MESH_FEEDBACK_DIR overrides the per-user inbox.");
-        println!("\nUse --mcp with --port PORT for stdio MCP, or --commands for machine-readable help.");
+        println!("\nUse --mcp with --port PORT or --project DIR --session NAME for stdio MCP. Add --compact for interactive modelling with mesh_edit previews. Use --commands for machine-readable help.");
         println!("Use --project ROOT for local viewer context and snapshot queries, including in stdio MCP.");
         return Ok(());
     }
@@ -165,12 +178,15 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut wait = false;
     let mut debug = false;
     let mut mcp_mode = false;
+    let mut compact = false;
+    let mut session = None;
     let mut batch_guidance = true;
     let mut arguments = arguments.iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--debug" if !debug => debug = true,
             "--mcp" => mcp_mode = true,
+            "--compact" => compact = true,
             "--no-batch-guidance" => batch_guidance = false,
             "--wait" => wait = true,
             "--batch" => {
@@ -185,7 +201,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 list_workspaces = true;
             }
-            "-i" | "--input" | "--file" | "--command" | "-o" | "--output" | "--port" | "--timeout" | "--project" | "--new-workspace" => {
+            "-i" | "--input" | "--file" | "--command" | "-o" | "--output" | "--port" | "--timeout" | "--project" | "--new-workspace" | "--session" => {
                 let value = arguments
                     .next()
                     .ok_or_else(|| format!("{argument} requires a value"))?;
@@ -195,6 +211,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
                     "-o" | "--output" => &mut output,
                     "--timeout" => &mut timeout,
                     "--project" => &mut project,
+                    "--session" => &mut session,
                     "--new-workspace" => &mut workspace,
                     _ => &mut port,
                 };
@@ -243,14 +260,23 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     if workspace.is_some() && online {
         return Err("--new-workspace accepts only command input and a GLB output".into());
     }
+    if !mcp_mode && (compact || session.is_some()) {
+        return Err("--compact and --session require --mcp".into());
+    }
     if mcp_mode {
         *replied = true;
         if batch || wait || debug || list_workspaces || explicit_sources > 0 || output.is_some() || !positional.is_empty() {
             return Err("--mcp accepts only connection options".into());
         }
-        let port = read_port()?;
-        let tools = command_catalog::cli_tools();
-        return Ok(mcp::serve("atk-mesh", tools, batch_guidance, |name, arguments| {
+        if session.is_some() && (port.is_some() || project.is_none()) {
+            return Err("--session requires --project and cannot be combined with --port".into());
+        }
+        let fixed_port = if session.is_none() { Some(read_port()?) } else { None };
+        let tools = mesh_mcp::catalog(compact);
+        return Ok(mcp::serve("atk-mesh", &tools, batch_guidance, |name, arguments| {
+            if name == "mesh_schema" {
+                return mesh_mcp::schema(arguments);
+            }
             if let Some(project) = project.as_deref() {
                 let root = Path::new(project);
                 let request = if name == "batch" { Value::Null } else { mcp::native_command(name, arguments)? };
@@ -258,7 +284,15 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
                     return result.map(|result| json!({"ok":true,"result":result}));
                 }
             }
-            execute_mcp_tool(name, arguments, port, timeout).map_err(|error| error.to_string())
+            let port = match fixed_port {
+                Some(port) => port,
+                None => {
+                    let lease = managed_editor::lease(Path::new(project.as_ref().unwrap()), session.as_ref().unwrap(), "renew")
+                        .map_err(|e| e.to_string())?;
+                    lease["result"]["port"].as_u64().ok_or("missing managed editor port")? as u16
+                }
+            };
+            mesh_mcp::call(name, arguments, port, timeout)
         })?);
     }
 
@@ -669,6 +703,7 @@ fn request_json(
     let mesh_command = matches!(path, "/command" | "/command/debug");
     let mcp_request = if mesh_command {
         let mut envelope = mcp::tools_call(request.cloned().ok_or("Missing command request")?, "batch")?;
+        envelope["params"]["_meta"]["atk-mesh/raw"] = json!(true);
         if path == "/command/debug" {
             envelope["params"]["_meta"] = json!({"atk-mesh/debug":true});
         }

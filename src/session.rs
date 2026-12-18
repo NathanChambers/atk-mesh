@@ -1244,7 +1244,15 @@ impl Session {
         }
         if output["ok"] == true && request["suggestions"] != false {
             if full["result"]["suggestion"].is_object() {
-                if !self.suggested.insert("section") {
+                let hint = &full["result"]["suggestion"]["request"];
+                let kind = match hint["intent"].as_str() {
+                    Some("Volume first") => "volume",
+                    Some("Intersecting profiles") => "profiles",
+                    Some("Density transition") => "density",
+                    Some("Surface refinement") => "curvature",
+                    _ => "section",
+                };
+                if !self.suggested.insert(kind) {
                     output["result"].as_object_mut().unwrap().remove("suggestion");
                 }
             } else if let Some((kind, suggestion)) = suggestions::for_result(&self.document.mesh, &request, &full["result"], &self.suggested) {

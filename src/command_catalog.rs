@@ -36,7 +36,7 @@ pub(crate) fn native_tools() -> &'static [Value] {
             tool("material_handoff", "Predict GLB and face-averaged vertex RGB material losses by assigned texture. Inspect incomplete UVs, omitted maps and color spaces.", json!({"type":"object","properties":{
                 "object":{"type":"integer"},"faces":{"type":"array","items":{"type":"integer"}},"region":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1},"revision":{"type":"integer"}
             }})),
-            tool("inspect_lasso", "Select visible faces by polygon overlap in a saved render and return a highlighted preview and camera.", json!({"type":"object","properties":{
+            tool("inspect_lasso", "Inspect visible polygon coverage per face. Use pick with polygon to expand or save the selection.", json!({"type":"object","properties":{
                 "view_id":{"type":"integer"},"polygon":{"type":"array","minItems":3,"maxItems":128,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},"object":{"type":"integer"},"min_coverage":{"type":"number"},"min_pixels":{"type":"integer"}
             },"required":["view_id","polygon"]})),
             tool("inspect_opening", "Snap four image points to one open boundary and preview fixed, rotating and blended vertices.", json!({"type":"object","properties":{
@@ -70,6 +70,7 @@ pub(crate) fn native_tools() -> &'static [Value] {
         tools.extend(crate::reconstruction::tools());
         tools.push(crate::help::tool());
         tools.extend(crate::surface_build::tools());
+        tools.push(crate::picking::tool());
         crate::selections::advertise(&mut tools);
         tools.sort_unstable_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
         tools

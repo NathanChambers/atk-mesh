@@ -290,7 +290,7 @@ pub(super) fn inspect_loop(mesh: &Mesh, request: &Value) -> Result<Value, String
         {
             return Err("every consecutive path pair must share a mesh edge".into());
         }
-        return Ok(loop_result(mesh, &path, closed));
+        return Ok(loop_result(mesh, &path, closed, &neighbors, &edge_faces));
     }
 
     if request.get("closed").is_some() {
@@ -328,17 +328,143 @@ pub(super) fn inspect_loop(mesh: &Mesh, request: &Value) -> Result<Value, String
         }
         ordered.push(candidate);
     }
-    Ok(loop_result(mesh, &ordered, true))
+    Ok(loop_result(mesh, &ordered, true, &neighbors, &edge_faces))
 }
 
-fn loop_result(mesh: &Mesh, path: &[u64], closed: bool) -> Value {
+fn loop_result(
+    mesh: &Mesh,
+    path: &[u64],
+    closed: bool,
+    neighbors: &BTreeMap<u64, BTreeSet<u64>>,
+    edge_faces: &BTreeMap<(u64, u64), BTreeSet<u64>>,
+) -> Value {
     let positions: Vec<_> = path.iter().map(|id| mesh.vertices[id]).collect();
     let mut edges: Vec<_> = path.windows(2).map(|pair| [pair[0], pair[1]]).collect();
     if closed {
         edges.push([path[path.len() - 1], path[0]]);
     }
-    let warnings = crate::edge_flow::row_warnings(mesh, path, closed);
-    json!({"vertices":path,"positions":positions,"edges":edges,"closed":closed,"count":path.len(),"row_warnings":warnings})
+    let (warnings, mut review) = review_row(mesh, path, closed, neighbors, edge_faces);
+    if closed && path.len() >= 8 {
+        let mut frames = Vec::new();
+        let first = (path[0].min(path[1]), path[0].max(path[1]));
+        let sides = &edge_faces[&first];
+        if sides.len() <= 2 {
+            for &side in sides {
+                let mut row = path.to_vec();
+                let mut face = side;
+                let mut visited = BTreeSet::from_iter(path.iter().copied());
+                let mut depth = 0;
+                while let Some(next) = across_band(mesh, &row, face, edge_faces) {
+                    if next.iter().any(|&v| !visited.insert(v)) {
+                        break;
+                    }
+                    depth += 1;
+                    let (_, evidence) = review_row(mesh, &next, true, neighbors, edge_faces);
+                    if evidence["box_like"] == true {
+                        frames.push(json!({"rows_away":depth,"path":next,"review":evidence}));
+                        break;
+                    }
+                    let edge = (next[0].min(next[1]), next[0].max(next[1]));
+                    let incident = &edge_faces[&edge];
+                    if incident.len() != 2 {
+                        break;
+                    }
+                    face = *incident.iter().find(|&&other| other != face).unwrap();
+                    row = next;
+                }
+            }
+        }
+        review["nearby_frames"] = json!(frames);
+    }
+    json!({"vertices":path,"positions":positions,"edges":edges,"closed":closed,"count":path.len(),"row_warnings":warnings,"flow_review":review})
+}
+
+// Follow a complete strip only when consecutive quads share the same cross edge.
+fn across_band(
+    mesh: &Mesh,
+    row: &[u64],
+    first_face: u64,
+    edge_faces: &BTreeMap<(u64, u64), BTreeSet<u64>>,
+) -> Option<Vec<u64>> {
+    let mut next = Vec::with_capacity(row.len());
+    let mut expected = None;
+    for (i, &a) in row.iter().enumerate() {
+        let b = row[(i + 1) % row.len()];
+        let incident = edge_faces.get(&(a.min(b), a.max(b)))?;
+        if incident.len() > 2 {
+            return None;
+        }
+        let mut choices = incident.iter().filter_map(|&id| {
+            let quad = &mesh.faces[&id];
+            if quad.len() != 4 || i == 0 && id != first_face {
+                return None;
+            }
+            let start = quad.iter().position(|&v| v == a)?;
+            let step = if quad[(start + 1) % 4] == b { 1 } else { 3 };
+            let left = quad[(start + 3 * step) % 4];
+            let right = quad[(start + 2) % 4];
+            if expected.is_some_and(|v| v != left) {
+                return None;
+            }
+            Some((left, right))
+        });
+        let (left, right) = choices.next()?;
+        if choices.next().is_some() {
+            return None;
+        }
+        next.push(left);
+        expected = Some(right);
+    }
+    (expected == next.first().copied()).then_some(next)
+}
+
+fn review_row(
+    mesh: &Mesh,
+    path: &[u64],
+    closed: bool,
+    neighbors: &BTreeMap<u64, BTreeSet<u64>>,
+    edge_faces: &BTreeMap<(u64, u64), BTreeSet<u64>>,
+) -> (Vec<Value>, Value) {
+    let mut junctions = Vec::new();
+    let mut poles = BTreeSet::new();
+    for &id in path {
+        let links = &neighbors[&id];
+        let incident = links.iter().map(|&v| edge_faces[&(id.min(v), id.max(v))].len());
+        let boundary = incident.clone().any(|count| count == 1);
+        if links.len() != 4 && incident.clone().all(|count| count == 2) {
+            poles.insert(id);
+        }
+        if links.len() != 4 || boundary {
+            junctions.push(json!({"vertex":id,"valence":links.len(),"boundary":boundary}));
+        }
+    }
+    let mut corners = Vec::new();
+    let mut total = 0.;
+    let mut concentrated = 0.;
+    let mut pole_turns = Vec::new();
+    let warnings = crate::edge_flow::inspect_turns(mesh, path, closed, |vertex, turn| {
+        total += turn;
+        if poles.contains(&vertex) {
+            pole_turns.push(turn);
+        }
+        if (65.0..=115.0).contains(&turn) {
+            concentrated += turn;
+            corners.push(json!({"vertex":vertex,"turn_degrees":turn}));
+        }
+    });
+    // On a curved host some of each corner's turn spreads into the adjacent rows.
+    let ring = closed && path.len() >= 8;
+    let sharp = ring && corners.len() == 4 && concentrated >= total * 0.75;
+    let pole_degrees = pole_turns.iter().sum::<f64>();
+    let moderate = pole_turns.iter().all(|angle| (40.0..=115.0).contains(angle));
+    let framed = ring && poles.len() == 4 && pole_turns.len() == 4 && moderate && pole_degrees >= 240.;
+    let box_like = sharp || framed;
+    let mut review = json!({"junctions":junctions,"corners":corners,"box_like":box_like,
+        "four_pole_frame":framed,"pole_turn_degrees":pole_degrees});
+    if box_like {
+        review["hint"] = json!("Four turns dominate this loop. For organic transitions inspect adjacent rows, redirect junctions and distribute the turn. Intentional corners are valid. See help topic anatomical-edge-flow.");
+    }
+    (warnings, review)
 }
 
 fn sample_profile(request: &Value) -> Result<Vec<[f64; 2]>, String> {

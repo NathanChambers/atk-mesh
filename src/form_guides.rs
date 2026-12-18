@@ -323,7 +323,7 @@ fn valid_guide(guide: &FormGuide) -> bool {
         _ => true,
     };
     valid_shape
-        && (minimum..=256).contains(&guide.points.len())
+        && guide.points.len() >= minimum
         && guide
             .thickness
             .as_ref()
@@ -334,9 +334,6 @@ fn valid_guide(guide: &FormGuide) -> bool {
 }
 
 pub(super) fn validate(mesh: &Mesh) -> Result<(), String> {
-    if mesh.form_guides.len() > 64 {
-        return Err("form guide budget exceeded (64)".into());
-    }
     for (name, guide) in &mesh.form_guides {
         let mut parent = guide.parent.as_ref();
         let mut seen = BTreeSet::from([name]);
@@ -453,7 +450,7 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         return Err("joint guides need an open polyline and one valid frame per segment; axis and optional pad must be nonzero and nonparallel".into());
     }
     if !valid_guide(&guide) {
-        return Err("guide requires 2..256 finite points (at least three for a closed guide), without repeated adjacent points or closing endpoint. Attachment footprints must be closed and axes must have exactly two endpoints".into());
+        return Err("guide requires at least two finite points (three for a closed guide), without repeated adjacent points or closing endpoint. Attachment footprints must be closed and axes must have exactly two endpoints".into());
     }
     if let Some(value) = request.get("bend") {
         let bend: Bend = serde_json::from_value(value.clone())
@@ -462,9 +459,6 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         if !valid_guide(&guide) {
             return Err("bend produced invalid guide geometry".into());
         }
-    }
-    if mesh.form_guides.len() >= 64 && !mesh.form_guides.contains_key(name) {
-        return Err("form guide budget exceeded (64)".into());
     }
     let mut result = serde_json::to_value(&guide).unwrap();
     result["name"] = json!(name);

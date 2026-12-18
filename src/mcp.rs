@@ -92,6 +92,44 @@ pub fn run_batch(commands: &[Value], mut execute: impl FnMut(&Value) -> Result<V
     json!({"ok":true,"replies":replies})
 }
 
+// Preserve view IDs, camera data and the association between batch steps and images.
+fn extract_images(value: &mut Value, content: &mut Vec<Value>) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                extract_images(item, content);
+            }
+        }
+        Value::Object(fields) => {
+            if fields.get("png_base64").and_then(Value::as_str).is_some_and(|s| s.starts_with("iVBORw0KGgo")) {
+                let data = fields.remove("png_base64").unwrap();
+                fields.insert("image_content_index".into(), json!(content.len()));
+                content.push(json!({"type":"image","mimeType":"image/png","data":data}));
+            }
+            for item in fields.values_mut() {
+                extract_images(item, content);
+            }
+        }
+        _ => {}
+    }
+}
+
+// Compact editor replies move PNGs to files. Request image bytes at source for MCP.
+fn inline_capture(name: &str, args: &mut Value) {
+    if matches!(name, "capture" | "capture_uv" | "inspect_section" | "texture_layer_capture" | "texture_mask_capture") {
+        if let Some(fields) = args.as_object_mut() {
+            fields.entry("response").or_insert(json!("full"));
+        }
+    } else if matches!(name, "batch" | "mesh_edit") {
+        if let Some(steps) = args.get_mut("commands").and_then(Value::as_array_mut) {
+            for step in steps {
+                let command = step["command"].as_str().unwrap_or_default().to_owned();
+                inline_capture(&command, step);
+            }
+        }
+    }
+}
+
 pub fn dispatch_request(
     request: &Value,
     server: &str,
@@ -144,8 +182,18 @@ pub fn dispatch_request(
             if !arguments.is_object() {
                 return Some(error(-32602, "Expected an arguments object"));
             }
-            let reply = dispatch(name, arguments).unwrap_or_else(|error| json!({"ok":false,"error":error}));
-            json!({"content":[{"type":"text","text":reply.to_string()}],
+            let raw = params["_meta"]["atk-mesh/raw"] == true;
+            let mut args = arguments.clone();
+            if !raw {
+                inline_capture(name, &mut args);
+            }
+            let mut reply = dispatch(name, &args).unwrap_or_else(|error| json!({"ok":false,"error":error}));
+            let mut content = vec![Value::Null];
+            if !raw {
+                extract_images(&mut reply, &mut content);
+            }
+            content[0] = json!({"type":"text","text":reply.to_string()});
+            json!({"content":content,
                 "structuredContent":reply,"isError":reply["ok"]==false})
         }
         _ => return Some(error(-32601, "Method not found")),

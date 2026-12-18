@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod field;
 mod net;
 mod network;
+pub(crate) use network::flow::surface as add_flow;
+pub(crate) use network::flow::opening_curves;
 mod review;
 mod seed;
 mod solve;
@@ -191,7 +193,9 @@ fn dependencies(mesh: &Mesh, recipe: &Value, options: &Value) -> Value {
         .flat_map(|c| c["edges"].as_array().into_iter().flatten())
         .filter_map(Value::as_str)
         .map(|e| e.strip_prefix('-').unwrap_or(e));
-    for id in parts.chain(network).chain(seams) {
+    let flow = options["network"]["flow"]["guides"].as_object()
+        .into_iter().flat_map(|names| names.values()).filter_map(Value::as_str);
+    for id in parts.chain(network).chain(seams).chain(flow) {
         result.insert(id, mesh.form_guides.get(id));
     }
     json!(result)
@@ -209,7 +213,7 @@ pub(super) fn tools() -> Vec<Value> {
         let required=if id=="inspect_structure"{vec![]}else if id=="define_structure"{vec!["name","recipe"]}else{vec!["name"]};
         let mut schema=json!({"type":"object","required":required,"properties":{
             "name":{"type":"string"},"revision":{"type":"integer"},"recipe":{"type":"object","description":"bounds [min,max], parts with id and kind volume, depression, box, sheet, fold, ridge, roll or attachment, optional constraints."},
-            "options":{"type":"object","description":"spacing, optional density, redistribute, fit (0..8), network {normal,guides,counts,poles,relax_depth} or network {charts:[{id,edges,normal,hit,max_jump,locked}],counts,sampling} or seed {object,faces,origin,normal,up,scale,max_move,falloff}."},
+            "options":{"type":"object","description":"spacing, optional density, redistribute, fit (0..8), network {flow} for named arcs and bands (help edge-networks), network {normal,guides,counts,poles,relax_depth} or network {charts:[{id,edges,normal,hit,max_jump,locked}],counts,sampling} or seed {object,faces,origin,normal,up,scale,max_move,falloff}."},
             "charts":{"type":"array","items":{"type":"string"}},"chart":{"type":"string"},"pinned":{"type":"array","items":{"type":"integer"}},"center":{"type":"array"},"radius":{"type":"number"},"retopology":{"type":"boolean"},
             "sections":{"type":"array"},"probes":{"type":"array"},"slice":{"type":"object"},"view":{"type":"object","description":"Shaded field preview with center, normal, up, width and optional size from 32 to 512 pixels."},"include_geometry":{"type":"boolean"}
         }});
@@ -392,7 +396,9 @@ fn generate(mesh: &mut Mesh, m: &mut Model, r: &Value, rebuild: bool) -> Result<
     }
     let guides = dependencies(mesh, &m.recipe, &options);
     let mut cage = if let Some(out) = old.as_ref().filter(|_| !retopo) {
-        if out.options["network"] != options["network"]
+        let editing_flow = out.options["network"]["flow"].is_object()
+            && options["network"]["flow"].is_object();
+        if (!editing_flow && out.options["network"] != options["network"])
             || out.options["spacing"] != options["spacing"]
             || out.options["density"] != options["density"]
             || out.options["redistribute"] != options["redistribute"]
@@ -406,6 +412,16 @@ fn generate(mesh: &mut Mesh, m: &mut Model, r: &Value, rebuild: bool) -> Result<
             let new = network::build(mesh, field, network, spacing)?;
             if new.quads != out.cage.quads {
                 return Err("guide connectivity changed, use retopology:true".into());
+            }
+            if editing_flow {
+                let mut layout = new.info.clone();
+                if new.points.len() != out.vertices.len() {
+                    return Err("flow sample count changed, use retopology:true".into());
+                }
+                network::flow::bind(&mut layout, &out.vertices);
+                if layout["paths"] != out.cage.info["paths"] {
+                    return Err("flow path assignments changed, use retopology:true".into());
+                }
             }
             new
         } else {
@@ -495,6 +511,11 @@ fn generate(mesh: &mut Mesh, m: &mut Model, r: &Value, rebuild: bool) -> Result<
             for &i in cage.quads[a..b].iter().flatten() {
                 weights[i] = 0.;
             }
+        }
+    }
+    if let Some(anchors) = cage.info["anchors"].as_array() {
+        for index in anchors {
+            weights[index.as_u64().unwrap() as usize] = 0.;
         }
     }
     let unfitted = cage.points.clone();
@@ -598,6 +619,7 @@ fn generate(mesh: &mut Mesh, m: &mut Model, r: &Value, rebuild: bool) -> Result<
             );
         }
     }
+    network::flow::bind(&mut cage.info, &vertices);
     let local = local || selection.is_some();
     let mut result = json!({"object":object,"vertices":vertices,"faces":faces,"layout":cage.info,"quality":quality,"fit":fit,"partial":local || !pins.is_empty()});
     if r["include_geometry"] == true {

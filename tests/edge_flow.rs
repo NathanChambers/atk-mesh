@@ -7,6 +7,83 @@ fn scene() -> Document {
     d
 }
 #[test]
+fn follows_quad_bands_from_an_oval_to_a_square_in_both_directions() {
+    let mut doc = Document::empty();
+    let mut points = Vec::new();
+    let mut polygons = Vec::new();
+    for row in 0..3 {
+        for i in 0..8 {
+            let angle = i as f64 * std::f64::consts::FRAC_PI_4;
+            let (y, x) = angle.sin_cos();
+            let radius = if row == 2 { 3. / x.abs().max(y.abs()) } else { 1. + row as f64 };
+            points.push([x * radius, y * radius, 0.]);
+            if row > 0 {
+                let a = row * 8 + i;
+                let b = row * 8 + (i+1)%8;
+                polygons.push([a-8,a,b,b-8]);
+            }
+        }
+    }
+    doc.execute(json!({"command":"surface_add","name":"bands","points":points,"polygons":polygons})).unwrap();
+    for path in [[1,2,3,4,5,6,7,8], [8,7,6,5,4,3,2,1]] {
+        let result = doc.execute(json!({"command":"inspect_loop","path":path})).unwrap();
+        let review = &result["flow_review"];
+        assert_eq!(review["box_like"], false);
+        assert_eq!(review["nearby_frames"][0]["rows_away"], 2);
+        assert_eq!(review["nearby_frames"][0]["path"][0], path[0]+16);
+    }
+}
+
+#[test]
+fn checks_junction_turns_on_a_rounded_frame() {
+    let mut doc = Document::empty();
+    let mut points = Vec::new();
+    let mut polygons = Vec::new();
+    for y in -2_i32..=2 {
+        for x in -2_i32..=2 {
+            let scale = if x.abs() == 1 && y.abs() == 1 { 0.8 } else { 1.0 };
+            points.push([x as f64 * scale, y as f64 * scale, 0.]);
+        }
+    }
+    for y in 0..4 {
+        for x in 0..4 {
+            let a = x + 5 * y;
+            match (x, y) {
+                (0, 0) | (3, 3) => polygons.extend([vec![a,a+1,a+6],vec![a,a+6,a+5]]),
+                (0, 3) | (3, 0) => polygons.extend([vec![a,a+1,a+5],vec![a+1,a+6,a+5]]),
+                _ => polygons.push(vec![a,a+1,a+6,a+5]),
+            }
+        }
+    }
+    doc.execute(json!({"command":"surface_add","name":"grid","points":points,"polygons":polygons})).unwrap();
+    let request = json!({"command":"inspect_loop","path":[7,8,9,14,19,18,17,12]});
+    let review = doc.execute(request.clone()).unwrap()["flow_review"].clone();
+    assert_eq!(review["four_pole_frame"], true);
+    assert_eq!(review["corners"], json!([]));
+    let offsets = [7,9,17,19].map(|vertex| {
+        let [x,y,_] = points[vertex - 1];
+        json!({"vertex":vertex,"delta":[-0.125*x,-0.125*y,0.]})
+    });
+    doc.execute(json!({"command":"move_vertices","object":1,"offsets":offsets})).unwrap();
+    let relaxed = doc.execute(request).unwrap();
+    assert_eq!(relaxed["flow_review"]["box_like"], false);
+}
+
+#[test]
+fn distinguishes_four_concentrated_turns_from_an_open_run() {
+    let mut doc = scene();
+    let mut request = json!({"command":"inspect_loop","path":[1,2,3,6,9,8,7,4]});
+    let result = doc.execute(request.clone()).unwrap();
+    let review = &result["flow_review"];
+    assert_eq!(review["box_like"], true);
+    assert_eq!(review["corners"].as_array().unwrap().len(), 4);
+    assert_eq!(review["junctions"][0]["boundary"], true);
+    request["closed"] = json!(false);
+    let open = doc.execute(request).unwrap();
+    assert_eq!(open["flow_review"]["box_like"], false);
+}
+
+#[test]
 fn band_angles_and_bounded_chain() {
     let mut d = scene();
     d.execute(json!({"command":"form_guide_set","name":"cross","closed":false,"points":[[0.5,0,0],[0.5,2,0]]})).unwrap();

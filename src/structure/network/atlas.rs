@@ -45,14 +45,32 @@ impl Route {
         )
     }
 }
+pub(super) fn sample_path(path: Vec<P>, samples: usize, closed: bool) -> Result<Vec<P>, String> {
+    let mut distances = vec![0.];
+    for pair in path.windows(2) {
+        let distance = length(sub(pair[0], pair[1]));
+        if distance <= 0. || !distance.is_finite() {
+            return Err("collapsed flow segment".into());
+        }
+        distances.push(distances.last().unwrap() + distance);
+    }
+    let count = samples - usize::from(!closed);
+    let route = Route { path, distances, count, users: Vec::new() };
+    let mut points: Vec<_> = (0..samples).map(|i| route.sample(i)).collect();
+    if !closed {
+        points[count] = *route.path.last().unwrap();
+    }
+    Ok(points)
+}
+
 pub(super) fn build(mesh: &Mesh, f: &Field, r: &Value, spacing: f64) -> Result<Cage, String> {
     let spec: Atlas = serde_json::from_value(r.clone()).map_err(|e| format!("charts: {e}"))?;
-    if !(1..=64).contains(&spec.charts.len()) {
-        return Err("expected 1..64 charts".into());
+    if spec.charts.is_empty() {
+        return Err("expected at least one chart".into());
     }
     let mut routes = BTreeMap::new();
     let mut ids = BTreeSet::new();
-    let mut pairs = Vec::new();
+    let mut opposite = BTreeMap::<_, Vec<_>>::new();
     for c in &spec.charts {
         if c.id.is_empty()
             || !ids.insert(&c.id)
@@ -110,7 +128,10 @@ pub(super) fn build(mesh: &Mesh, f: &Field, r: &Value, spacing: f64) -> Result<C
             route.users.push((c.id.clone(), rev));
         }
         for i in 0..2 {
-            pairs.push((rail(&c.edges[i]), rail(&c.edges[i + 2])))
+            let a = rail(&c.edges[i]);
+            let b = rail(&c.edges[i + 2]);
+            opposite.entry(a).or_default().push(b);
+            opposite.entry(b).or_default().push(a);
         }
     }
     for (k, n) in &spec.counts {
@@ -124,14 +145,7 @@ pub(super) fn build(mesh: &Mesh, f: &Field, r: &Value, spacing: f64) -> Result<C
         let mut group = BTreeSet::from([start]);
         let mut stack = vec![start];
         while let Some(k) = stack.pop() {
-            for &(a, b) in &pairs {
-                let next = if a == k {
-                    b
-                } else if b == k {
-                    a
-                } else {
-                    continue;
-                };
+            for &next in &opposite[k] {
                 if remaining.remove(next) {
                     group.insert(next);
                     stack.push(next)
@@ -186,6 +200,9 @@ pub(super) fn build(mesh: &Mesh, f: &Field, r: &Value, spacing: f64) -> Result<C
                     continue;
                 }
                 corners.push(cage.points.len());
+            }
+            if cage.points.len() >= CAGE_POINT_LIMIT {
+                return Err("too many guide samples".into());
             }
             indices.push(cage.points.len());
             cage.points.push(p);

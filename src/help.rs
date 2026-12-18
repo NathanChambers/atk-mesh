@@ -24,6 +24,14 @@ pub(super) fn tool() -> Value {
 fn topics() -> BTreeMap<String, (&'static str, &'static str)> {
     let mut topics = BTreeMap::from([
         (
+            "edge-networks".into(),
+            ("Shared edge networks", include_str!("../docs/edge-networks.md")),
+        ),
+        (
+            "anatomical-edge-flow".into(),
+            ("Anatomical edge flow", include_str!("../docs/anatomical-edge-flow.md")),
+        ),
+        (
             "workflow".into(),
             ("Modeling workflow", include_str!("../docs/workflow.md")),
         ),
@@ -63,8 +71,8 @@ fn topics() -> BTreeMap<String, (&'static str, &'static str)> {
 }
 
 pub(super) fn execute(request: &Value, mesh: &crate::Mesh, revision: u64) -> Result<Value, String> {
-    if let Some(family) = request.get("family") {
-        return crate::families::explain(family.as_str().ok_or("family must be a string")?, request.get("action").map(|a|a.as_str().ok_or("action must be a string")).transpose()?);
+    if request.get("family").is_some() {
+        return crate::families::contextual_help(mesh, request, revision);
     }
     if ["object", "region", "faces", "vertices"].iter().any(|key| request.get(key).is_some()) {
         return crate::techniques::regional(mesh, request, revision);
@@ -86,14 +94,17 @@ pub(super) fn execute(request: &Value, mesh: &crate::Mesh, revision: u64) -> Res
         }
 
         return Ok(json!({
+            "start":{"command":"help","topic":"workflow"},
+            "parameters":{"command":"help","topic":"action-parameters"},
             "family_help":{"command":"help","family":"retopologize","action":"preview"},
             "tasks":{
+                "select_geometry":["visual-picking","image-lasso-and-opening-rake"],
                 "get_started":["minimal-example","physical-construction","project-integration"],
                 "model_geometry":["reference-preparation","workflow","form-guides","joint-guides","semantic-form-guide-markings","editable-solids-and-subdivision","command-api","batch-commands"],
                 "finish_or_revise":["silhouette-and-finish-pass","saved-reference-reviews","reference-alignment"],
-                "model_characters":["form-guides","build-and-revise-an-eyelid-strip","layered-character-geometry","boundary-preserving-patch-edits","saved-reference-reviews"],
+                "model_characters":["anatomical-edge-flow","form-guides","build-and-revise-an-eyelid-strip","layered-character-geometry","boundary-preserving-patch-edits","saved-reference-reviews"],
                 "sculpt_geometry":["local-sculpting","bounded-surface-cleanup"],
-                "inspect_and_review":["workspace-resources","capture-cameras","validation-render-modes","saved-reference-reviews"],
+                "inspect_and_review":["visual-picking","workspace-resources","capture-cameras","validation-render-modes","saved-reference-reviews"],
                 "plan_repeated_parts":["linked-mesh-instances"],
                 "repair_local_geometry":["boundary-preserving-patch-edits","repair-transactions"],
                 "check_moving_parts":["junction-review","independent-defect-diagnostics"],
@@ -114,6 +125,7 @@ pub(super) fn execute(request: &Value, mesh: &crate::Mesh, revision: u64) -> Res
     let topic = match topic {
         "sculpt" => "local-sculpting",
         "capture" => "capture-cameras",
+        "pick" | "selection" | "select" | "lasso" => "visual-picking",
         _ => topic,
     };
     let topics = topics();

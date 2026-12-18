@@ -175,19 +175,37 @@ pub(super) fn run() -> Result<()> {
     let [session, action] = args.as_slice() else {
         return Err("expected --editor SESSION ACTION".into());
     };
+    let response = lease(&std::env::current_dir()?, session, action)?;
+    println!("{response}");
+    Ok(())
+}
+
+pub(super) fn lease(root: &Path, session: &str, action: &str) -> Result<Value> {
     if session.is_empty()
-        || matches!(session.as_str(), "." | "..")
+        || matches!(session, "." | "..")
         || session.contains(['/', '\\', ':'])
     {
         return Err("invalid workspace".into());
     }
+    if action == "create" {
+        let root = root.canonicalize()?;
+        let directory = root.join(".mesh/workspaces");
+        for parent in [root.join(".mesh"), directory.clone()] {
+            if parent.try_exists()? && !parent.canonicalize()?.starts_with(&root) {
+                return Err("workspace directory outside project".into());
+            }
+        }
+        let path = directory.join(session);
+        atk_mesh::session::Session::create_from_document(&path, &atk_mesh::Document::empty())?;
+        return Ok(json!({"ok":true,"result":{"created":path}}));
+    }
     if !matches!(
-        action.as_str(),
+        action,
         "status" | "renew" | "pin" | "unpin" | "close_when_idle"
     ) {
         return Err("invalid editor action".into());
     }
-    let root = std::env::current_dir()?.canonicalize()?;
+    let root = root.canonicalize()?;
     let path = root.join(".mesh/workspaces").join(session).canonicalize()?;
     if !path.starts_with(&root) || !path.join("project.json").is_file() {
         return Err("expected an existing mesh workspace".into());
@@ -195,12 +213,10 @@ pub(super) fn run() -> Result<()> {
 
     let mut child = None;
     if !running(&path)? {
-        if matches!(action.as_str(), "status" | "close_when_idle") {
-            println!(
-                "{}",
+        if matches!(action, "status" | "close_when_idle") {
+            return Ok(
                 json!({"ok":true,"result":{"editor_running":false,"pinned":false,"job_active":false,"closing":action=="close_when_idle"}})
             );
-            return Ok(());
         }
         let exe = std::env::current_exe()?
             .with_file_name(format!("atk-mesh{}", std::env::consts::EXE_SUFFIX));
@@ -224,8 +240,7 @@ pub(super) fn run() -> Result<()> {
                 ) {
                     if response["ok"] == true && response["result"]["editor_running"] == true {
                         response["result"]["port"] = json!(port);
-                        println!("{response}");
-                        return Ok(());
+                        return Ok(response);
                     }
                     if response["error"] != "editor workspace mismatch" {
                         return Err(format!("editor lease failed: {response}").into());

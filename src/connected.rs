@@ -1,3 +1,5 @@
+mod routing;
+mod roll;
 use crate::{Mesh, geometry::*, normals, patches, topology};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,6 +40,16 @@ pub(super) fn strip_sections(mesh: &mut Mesh, request: &Value) -> Result<Value, 
         let start = row * count;
         polygons.extend(crate::layout::row_quads(count, closed, |i| start + i, |i| start + count + i));
     }
+    if let Some(limit) = request.get("face_budget") {
+        let budget = limit.as_u64().ok_or("face_budget must be an integer")?;
+        let previous = request["object"].as_u64().and_then(|id| mesh.objects.get(&id)).map_or(0, |object| {
+            mesh.faces.values().filter(|face| object.vertices.contains(&face[0])).count()
+        });
+        let total = previous + polygons.len();
+        if total as u64 > budget {
+            return Err(format!("strip requires {total} total faces, budget {budget}"));
+        }
+    }
     let mut surface = request.clone();
     surface["points"] = json!(points);
     surface["polygons"] = json!(polygons);
@@ -50,6 +62,16 @@ pub(super) fn strip_sections(mesh: &mut Mesh, request: &Value) -> Result<Value, 
 }
 
 pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Value, String> {
+    if strip && request.get("roll").is_some() {
+        if request.get("route").is_some(){return Err("choose roll or route".into());}
+        return roll::build(mesh,request);
+    }
+    if strip && request.get("route").is_some() {
+        return routing::build(mesh, request);
+    }
+    if strip && request.get("face_budget").is_some() && request.get("sections").is_none() {
+        return Err("face_budget needs sections or a boundary route".into());
+    }
     if strip && request.get("envelope_guide").is_some() {
         return crate::guide_strips::envelope(mesh, request);
     }

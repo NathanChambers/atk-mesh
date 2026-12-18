@@ -2,6 +2,29 @@ use atk_mesh::Document;
 use serde_json::json;
 
 #[test]
+fn many_guides_and_long_weighted_paths_round_trip() {
+    let mut doc = Document::empty();
+    for i in 0..80 {
+        let request = json!({"command":"form_guide_set","name":format!("path{i}"),"points":[[0,i,0],[1,i,0]]});
+        doc.execute(request).unwrap();
+    }
+    let points: Vec<_> = (0..1025).map(|i| [i, 0, 0]).collect();
+    let widths = vec![1.0; points.len()];
+    let set = json!({"command":"form_guide_set","name":"long","points":points,"thickness":{"direction":[0,1,0],"widths":widths}});
+    doc.execute(set).unwrap();
+    let saved = doc.execute(json!({"command":"save"})).unwrap();
+    let mut reopened = Document::empty();
+    reopened.execute(json!({"command":"load","project":saved})).unwrap();
+    let verified = reopened.execute(json!({"command":"save"})).unwrap();
+    let guides = &verified["mesh"]["form_guides"];
+    assert_eq!(guides.as_object().unwrap().len(), 81);
+    assert_eq!(guides["long"]["points"].as_array().unwrap().len(), points.len());
+    assert_eq!(guides["long"]["thickness"]["widths"], json!(widths));
+    let invalid = json!({"command":"form_guide_set","name":"long","points":[[0,0,0],[1,0,0]]});
+    assert!(reopened.execute(invalid).is_err());
+}
+
+#[test]
 fn thickness_preserves_outline_and_interpolates_across_sections() {
     let mut doc = Document::empty();
     doc.execute(json!({"command":"cube"})).unwrap();
@@ -42,7 +65,7 @@ fn thickness_preserves_outline_and_interpolates_across_sections() {
 }
 
 #[test]
-fn padded_edge_closes_and_guide_capacity_is_independent_of_visibility() {
+fn padded_edge_closes_and_remains_queryable_after_adding_more_guides() {
     let mut doc = Document::empty();
     for i in 0..64 {
         doc.execute(json!({"command":"form_guide_set","name":format!("edge{i}"),"closed":true,"interpolation":"spline","points":[[0,0,0],[1,0,0],[1,0,1]],"thickness":{"direction":[0,1,0],"widths":[0,1,2]}})).unwrap();
@@ -50,8 +73,8 @@ fn padded_edge_closes_and_guide_capacity_is_independent_of_visibility() {
     let query = json!({"command":"query_form_guides","names":["edge0"],"samples":true});
     let edge = doc.execute(query.clone()).unwrap();
     assert_eq!(edge["guides"][0]["envelope"][1][20][1], 0.5);
-    assert!(doc.execute(json!({"command":"form_guide_set","name":"extra","points":[[0,0,0],[1,0,0]]})).is_err());
-    assert_eq!(doc.execute(query).unwrap(), edge);
+    doc.execute(json!({"command":"form_guide_set","name":"extra","points":[[0,0,0],[1,0,0]]})).unwrap();
+    assert_eq!(doc.execute(query).unwrap()["guides"], edge["guides"]);
 }
 
 #[test]

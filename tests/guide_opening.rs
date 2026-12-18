@@ -43,6 +43,9 @@ fn sparse_panel_preview_warns_and_aligned_landmarks_recover_the_aperture() {
     assert!(row["max_sample_deviation"].as_f64().unwrap() > 0.6);
     request["guide_sampling"] = json!("landmarks");
     let exact = doc.execute(request).unwrap();
+    let spacing = &exact["correspondence"]["rows"][1]["spacing"];
+    assert!((spacing["max"].as_f64().unwrap() - 2.9).abs() < 1e-9);
+    assert_eq!(spacing["longest_edge_start"], 2);
     assert_eq!(exact["correspondence"]["rows"][1]["max_sample_deviation"], 0.);
     let committed = doc.execute(exact["apply"].clone()).unwrap();
     assert_eq!(committed["operation"]["opening_boundary"], exact["opening_boundary"]);

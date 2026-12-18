@@ -1,6 +1,25 @@
 use super::*;
 mod atlas;
+pub(crate) mod flow;
 use crate::geometry::{cross, dot};
+use rstar::{AABB, RTree, RTreeObject};
+const CAGE_POINT_LIMIT: usize = 16000;
+
+struct Segment {
+    start: P,
+    delta: P,
+}
+
+impl RTreeObject for Segment {
+    type Envelope = AABB<P>;
+
+    fn envelope(&self) -> Self::Envelope {
+        // Include the same endpoint tolerance as the intersection test.
+        let start = add(self.start, mul(self.delta, -1e-7));
+        let end = add(self.start, mul(self.delta, 1.0000001));
+        AABB::from_corners(start, end)
+    }
+}
 type Edge = (usize, usize);
 fn key(a: usize, b: usize) -> Edge {
     (a.min(b), a.max(b))
@@ -112,7 +131,7 @@ fn emit(
     if top.len() != w + 1 || right.len() != h + 1 {
         return Err("unmatched quad sides".into());
     }
-    if cage.points.len() + w * h > 16000 {
+    if cage.points.len() + w * h > CAGE_POINT_LIMIT {
         return Err("reduce guide sampling".into());
     }
     let mut prev = bottom.clone();
@@ -145,6 +164,12 @@ fn emit(
 }
 
 pub(super) fn build(mesh: &Mesh, f: &Field, r: &Value, spacing: f64) -> Result<Cage, String> {
+    if let Some(spec) = r.get("flow") {
+        if r.as_object().unwrap().len() != 1 {
+            return Err("choose network.flow or a chart network".into());
+        }
+        return flow::compile(mesh, spec);
+    }
     if r.get("charts").is_some(){return atlas::build(mesh,f,r,spacing)}
     let net: Network = serde_json::from_value(r.clone()).map_err(|e| e.to_string())?;
     let n = unit(net.normal);
@@ -166,8 +191,8 @@ pub(super) fn build(mesh: &Mesh, f: &Field, r: &Value, spacing: f64) -> Result<C
         v: cross(n, u),
     };
     let tol = f.span() * 1e-7;
-    if net.relax_depth > 12 || net.guides.len() > 64 {
-        return Err("maximum 12 depth relaxation steps and 64 guides".into());
+    if net.relax_depth > 12 {
+        return Err("maximum 12 depth relaxation steps".into());
     }
     let mut lines = Vec::new();
     for id in &net.guides {
@@ -188,14 +213,14 @@ pub(super) fn build(mesh: &Mesh, f: &Field, r: &Value, spacing: f64) -> Result<C
             lines.push((a, d, id));
         }
     }
-    if lines.len() > 512 {
-        return Err("limit network to 512 segments".into());
-    }
+    let segments = lines.iter().map(|&(start, delta, _)| Segment { start, delta });
+    let index = RTree::bulk_load(segments.collect());
     let mut nodes = Vec::new();
     let mut counts = BTreeMap::new();
     for &(a, d, id) in &lines {
         let mut ts = vec![0., 1.];
-        for &(b, e, _) in &lines {
+        let bounds = AABB::from_corners(a, add(a, d));
+        for &Segment { start: b, delta: e } in index.locate_in_envelope_intersecting(bounds) {
             let den = det(d, e);
             if den.abs() < tol * tol {
                 continue;
@@ -224,8 +249,8 @@ pub(super) fn build(mesh: &Mesh, f: &Field, r: &Value, spacing: f64) -> Result<C
             if counts.insert(key(x, y), count).is_some() {
                 return Err("overlapping guide edges".into());
             }
-            if nodes.len() > 2048 {
-                return Err("too many guide intersections".into());
+            if nodes.len() > CAGE_POINT_LIMIT {
+                return Err("too many guide samples".into());
             }
         }
     }
@@ -260,7 +285,7 @@ pub(super) fn build(mesh: &Mesh, f: &Field, r: &Value, spacing: f64) -> Result<C
     }
     let mut edges = BTreeMap::new();
     for (&(a, b), &k) in &counts {
-        if cage.points.len() + k > 16000 {
+        if cage.points.len() + k > CAGE_POINT_LIMIT {
             return Err("too many guide samples".into());
         }
         let mut row = vec![a];

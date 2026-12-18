@@ -23,6 +23,27 @@ An agent sends a JSON command through `atk-mesh-cli` to an editor port. The edit
 - Keep preview computation in the browser when it supports interactive playback or rendering. Rust and JavaScript each sample animation and render geometry for their respective outputs. When a behavior is shared, such as clip interpolation, UV orientation, or alpha cutout, define its semantics in the model or command contract and test both paths on representative inputs.
 - If a future browser control edits a mesh, have it call the editor command API. The editor remains responsible for validation, undo, persistence, and recording.
 
+## Connect an MCP client
+
+For dynamic selection register `codex mcp add atk-mesh -- ABSOLUTE_ATK_PATH mcp mesh --cli ABSOLUTE_CLI_PATH`. Use `list_workspaces` with an absolute project root, then `select_workspace` with `project` and `session`. Set `create:true` only to create a fresh blank mesh. A failed switch clears the connection's target. Check `current_workspace` before resuming. The following fixed-target options remain available for dedicated clients.
+
+Use the release `atk-mesh-cli` executable as a stdio server. Keep the matching `atk-mesh` editor beside it. For a client such as Codex, register the absolute executable path with one of these argument sets.
+
+| Target | Server arguments |
+| --- | --- |
+| Existing named mesh | `--mcp --compact --project ROOT --session NAME` |
+| Running mesh editor | `--mcp --compact --port PORT` |
+
+The named mode checks `ROOT/.mesh/workspaces/NAME/project.json` and renews the matching editor lease on demand. A stopped editor starts headless. The editor owns saving, undo and idle expiry. For a fresh mesh, start a workspace as described below and use its editor port. The project viewer port only serves the browser and project context.
+
+For Codex use `codex mcp add atk-mesh -- ABSOLUTE_CLI_PATH --mcp --compact --project ROOT --session NAME` with the intended project and workspace. This stores a persistent target. Confirm the target with `query_mesh` (kind `objects`) before editing.
+
+In compact mode use `help` with an intent, then `mesh_schema` with the desired command name. Submit native commands under `mesh_edit.commands`. Optional `view` fields control the final capture. The editor runs the commands, an object query and a capture in a single ordered batch. Use `batch` to skip automatic feedback or `capture` to change the view independently. Omit `--compact` to expose the full tool catalog.
+
+Successful steps persist on batch failure. Check `failed_command` (one-based) and `failed_stage`. When `edits_applied` is true, retry only the summary or capture. Use native transactions for changes that must succeed together.
+
+MCP returns structured JSON and PNG image blocks. Each `image_content_index` points into the zero-based content array. Direct capture calls default to full image delivery. Explicit compact capture responses retain editor artifact paths. The regular CLI still supports `--output`.
+
 ## Start the project viewer and mesh editors
 
 From your project root:

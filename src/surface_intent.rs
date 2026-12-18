@@ -32,6 +32,10 @@ struct Feature {
 }
 
 impl Library {
+    pub(crate) fn reference_names(&self) -> Vec<&str> {
+        self.references.keys().map(String::as_str).collect()
+    }
+
     pub(crate) fn conflict(
         &self,
         faces: &Faces,
@@ -155,6 +159,9 @@ pub(super) fn tools() -> Vec<Value> {
                 "charts" | "ridge_patch" | "retopology" => name == "regenerate_feature",
                 _ => false,
             });
+        if name=="inspect_topology" {
+            schema["properties"]["constraints"]=json!({"type":"object","description":"Whole object. Optional sphere:{center,radius}, rays:[{start,end,kind:return,min_gap,thickness:[min,max]} or {start,end,kind:flush,target,tolerance}], subdivide:true. Cast from behind host outward."});
+        }
         out.push(tool(name, desc, schema));
     }
     out
@@ -274,6 +281,10 @@ fn region(mesh: &Mesh, faces: &Faces) -> Result<Region, String> {
         edges,
         boundary,
     })
+}
+
+pub(super) fn preview_quality(mesh: &Mesh, faces: &Faces) -> Result<Value, String> {
+    quality(mesh, faces, &region(mesh, faces)?, None, &Value::Null)
 }
 
 fn quality(
@@ -489,6 +500,9 @@ pub(super) fn query(mesh: &Mesh, r: &Value, revision: u64) -> Result<Value, Stri
         reference(mesh, r)?.as_ref(),
         r,
     )?;
+    if let Some(options)=r.get("constraints"){
+        report["constraints"]=crate::constraints::inspect(mesh,&r["object"],options)?;
+    }
     report["revision"] = json!(revision);
     Ok(report)
 }

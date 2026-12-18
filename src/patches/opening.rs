@@ -58,13 +58,12 @@ pub(super) fn layout(mesh: &Mesh, boundary: &[u64], input: &Value, sampling: &st
     if !landmarks && sampling != "radial" {
         return Err("opening guide_sampling must be radial or landmarks".into());
     }
-    let names: Vec<String> =
-        serde_json::from_value(input.clone()).map_err(|_| "opening_guides requires guide names")?;
+    let items = input.as_array().ok_or("opening_guides requires names or curves")?;
     let count = boundary.len();
-    if names.is_empty() {
+    if items.is_empty() {
         return Err("expected at least one opening guide".into());
     }
-    if names.len() * count > 4096 {
+    if items.len() * count > 4096 {
         return Err("opening exceeds 4096 quads".into());
     }
     let outer: Vec<_> = boundary.iter().map(|v| mesh.vertices[v]).collect();
@@ -77,27 +76,35 @@ pub(super) fn layout(mesh: &Mesh, boundary: &[u64], input: &Value, sampling: &st
         return Err("degenerate opening boundary".into());
     }
     let n = mul(area, 1. / magnitude);
-    let mut paths = Vec::new();
+    let mut rings = if items[0].is_object() {
+        crate::structure::opening_curves(input, &outer)?
+    } else {
+        Vec::new()
+    };
     let mut budget = 0;
-    for name in &names {
-        let guide = mesh
-            .form_guides
-            .get(name)
-            .ok_or_else(|| format!("unknown guide {name}"))?;
-        if !guide.closed {
-            return Err(format!("guide {name} must be closed"));
+    if rings.is_empty() {
+        for item in items {
+            let name = item.as_str().ok_or("expected guide name")?;
+            let guide = mesh.form_guides.get(name).ok_or_else(|| format!("unknown guide {name}"))?;
+            if !guide.closed {
+                return Err(format!("guide {name} must be closed"));
+            }
+            if landmarks && guide.points.len() != count {
+                return Err(format!("guide {name} needs one landmark per boundary vertex ({count})"));
+            }
+            let path = guide.samples();
+            budget += path.len() * count;
+            if budget > 32_000_000 {
+                return Err("reduce opening guide resolution".into());
+            }
+            rings.push((name.to_owned(), path));
         }
-        if landmarks && guide.points.len() != count {
-            return Err(format!("guide {name} needs one landmark per boundary vertex ({count})"));
-        }
-        let path = guide.samples();
-        budget += path.len() * count;
-        if budget > 32_000_000 {
-            return Err("reduce opening guide resolution".into());
-        }
-        paths.push(path);
+    } else if landmarks && rings.iter().any(|(_, path)| path.len()!=count) {
+        return Err("opening curves need one landmark per boundary vertex".into());
+    } else if rings.iter().map(|(_,path)|path.len()).sum::<usize>() * count > 32_000_000 {
+        return Err("reduce opening guide resolution".into());
     }
-    let inner = paths.last().unwrap();
+    let inner = &rings.last().unwrap().1;
     // Integrate along the rim so subdividing a straight span cannot bias the rays.
     let mut moment = [0.; 3];
     let mut perimeter = 0.;
@@ -116,7 +123,7 @@ pub(super) fn layout(mesh: &Mesh, boundary: &[u64], input: &Value, sampling: &st
     let mut points = Vec::new();
     let mut faces = Vec::new();
     let mut correspondence = Vec::new();
-    for (name, mut path) in names.iter().zip(paths) {
+    for (name, mut path) in rings {
         let reversed = dot(cross(sub(path[0], center), sub(path[1], center)), n) < 0.;
         if reversed && landmarks {
             return Err(format!("guide {name} landmarks must follow the boundary winding"));
@@ -128,11 +135,18 @@ pub(super) fn layout(mesh: &Mesh, boundary: &[u64], input: &Value, sampling: &st
         let start = points.len();
         for (i, p) in outer.iter().enumerate() {
             let (radius, point) = sample(&path, center, n, sub(*p, center))?;
-            if !(radius > 0. && radius < radii[i]) {
+            let wall = start > 0 && (radius - radii[i]).abs() <= 1e-10;
+            if !(radius > 0. && (radius < radii[i] || wall)) {
                 return Err(format!("guide {name} conflicts at boundary vertex {}. Opening guides must fit inside one another, outermost first", boundary[i]));
             }
             radii[i] = radius;
-            points.push(if landmarks { mesh.form_guides[name].points[i] } else { point });
+            points.push(if !landmarks {
+                point
+            } else if items[0].is_object() {
+                path[i]
+            } else {
+                mesh.form_guides[&name].points[i]
+            });
             let a = start + i;
             let b = start + (i + 1) % count;
             faces.push(vec![a, b, b + count, a + count]);
@@ -146,7 +160,10 @@ pub(super) fn layout(mesh: &Mesh, boundary: &[u64], input: &Value, sampling: &st
                 for k in 0..4 {
                     let a = sub(quad[(k+1)%4], quad[k]);
                     let b = sub(quad[(k+2)%4], quad[(k+1)%4]);
-                    if dot(cross(a, b), n) <= 0. {
+                    let turn = dot(cross(a, b), n);
+                    let vertical = start > 0 && turn.abs() <= 1e-10 * length(a) * length(b)
+                        && (dot(a,n).abs() > 0.99 * length(a) || dot(b,n).abs() > 0.99 * length(b));
+                    if turn <= 0. && !vertical {
                         return Err(format!("guide {name} turns back at boundary vertex {}. Align landmark starts or use radial sampling", boundary[i]));
                     }
                 }
@@ -155,6 +172,21 @@ pub(super) fn layout(mesh: &Mesh, boundary: &[u64], input: &Value, sampling: &st
         let (error, location) = deviation(&path, ring);
         let scale = path.iter().map(|p| length(sub(*p, center))).fold(0., f64::max);
         let mut row = serde_json::json!({"guide":name,"reversed":reversed,"max_sample_deviation":error,"worst_sample":location});
+        let mut shortest = f64::INFINITY;
+        let mut longest = 0.0_f64;
+        let mut gap = 0;
+        for i in 0..count {
+            let span = length(sub(ring[(i + 1) % count], ring[i]));
+            shortest = shortest.min(span);
+            if span > longest {
+                longest = span;
+                gap = i;
+            }
+        }
+        row["spacing"] = serde_json::json!({"min":shortest,"max":longest,"longest_edge_start":gap});
+        if longest > 4. * shortest {
+            row["spacing"]["advice"] = Value::from("Uneven rim sampling. Inspect the longest edge and adjacent surface in wire view. For unintended gaps, redistribute landmarks around the contour and preview the transition again.");
+        }
         if error > 0.05 * scale {
             row["warning"] = Value::from("Guide detail missed. Refine the perimeter or align one control per boundary vertex and use guide_sampling: landmarks.");
         }

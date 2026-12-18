@@ -12,7 +12,7 @@ pub(crate) enum Selection {
     Path { vertices: Vec<u64>, closed: bool },
 }
 
-fn name(request: &Value) -> Result<&str, String> {
+pub(super) fn name(request: &Value) -> Result<&str, String> {
     let name = request["name"].as_str().unwrap_or_default();
     if name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
         return Err("selection needs a printable name of 1..128 bytes".into());

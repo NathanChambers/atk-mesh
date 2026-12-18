@@ -7,6 +7,29 @@ fn save(doc: &mut Document) -> Value {
 fn recipe() -> Value {
     json!({"bounds":[[-1.3,-1.3,-1.3],[1.3,1.3,1.3]],"parts":[{"kind":"volume","id":"shell","radii":[1,0.9,0.8]}]})
 }
+
+#[test]
+fn projected_network_builds_a_grid_with_more_than_512_segments() {
+    let mut doc = Document::empty();
+    let mut guides = Vec::new();
+    let coord = |i: i32| (i - 12) as f64 / 32.;
+    for i in 0..=24 {
+        for axis in 0..2 {
+            let name = format!("line{axis}_{i}");
+            let mut points = Vec::new();
+            for j in 0..=24 {
+                let mut point = [coord(i), coord(j), 1.];
+                point.swap(axis, 0);
+                points.push(point);
+            }
+            doc.execute(json!({"command":"form_guide_set","name":name,"points":points})).unwrap();
+            guides.push(name);
+        }
+    }
+    let request = json!({"command":"build_structure","name":"net","recipe":recipe(),"options":{"spacing":0.2,"network":{"normal":[0,0,1],"guides":guides}}});
+    let result = doc.execute(request).unwrap();
+    assert_eq!(result["operation"]["quality"]["quads"], 24 * 24);
+}
 #[test]
 fn preserve_depth_and_resolve_backing() {
     let mut doc = Document::empty();

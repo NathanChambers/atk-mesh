@@ -1,4 +1,7 @@
 //! Public modeling vocabulary. Native commands remain the execution and replay format.
+mod advice;
+mod sampling;
+
 use crate::{Document, Mesh, command_catalog};
 use serde_json::{Value, json};
 
@@ -106,6 +109,26 @@ fn schema(native: &str) -> Value {
                 json!({"anyOf":[{"type":"array"},{"type":"object","required":["taper"]}]});
         }
     }
+    if matches!(native, "quad_strip" | "preview_patch" | "conform_surface") {
+        props["constraints"] = json!({"type":"object","description":"Preview on object only. inspect_topology constraints for sphere clearance or return/flush rays. Failed checks withhold apply."});
+    }
+    if native == "shape_section" {
+        props["bend"] = json!({"type":"object","required":["length"],"description":"Use angle_degrees or path (station centers including origin), optional roll_degrees. Normal is initial axis, width_axis is positive turn direction."});
+    }
+    if native == "quad_strip" {
+        props["roll"] = json!({"type":"object","required":["axis","thickness","rows","max_move"],"description":"Two sections: fixed base and margin. Lift along axis by thickness (scalar or per-column). Optional sphere:{center,radius} supports the skin. Adds rows plus two return bands."});
+        props["compare_layouts"] = json!({"type":"boolean","description":"Preview only. Compare equal-budget sampled alternatives for free XYZ sections. Omit for locked samples."});
+        props["route"] = json!({"enum":["transition","branch"],"description":"Closed boundary loops in append mode. transition takes fine and half-count coarse. branch takes trunk and two equal half-count outlets."});
+        props["face_budget"] = json!({"type":"integer","description":"Maximum total faces on the target object with sections or route."});
+        props["sections"] = json!({"type":"array","description":"Equal-length rows mixing existing vertex IDs and new XYZ triples. Use mode append with object for shared rims."});
+    }
+    if native == "taper" {
+        props["profile"] = json!({
+            "type":"array","minItems":2,"maxItems":128,
+            "items":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}},
+            "description":advice::hint(native)
+        });
+    }
     if matches!(native, "relax_surface" | "improve_triangulation") {
         props["silhouette_views"] = json!({"type":"array"});
     }
@@ -151,6 +174,9 @@ fn schema(native: &str) -> Value {
     ) {
         input["anyOf"] =
             json!([{"required":["faces"]},{"required":["face"]},{"required":["region"]}]);
+    }
+    if native == "bridge_loops" {
+        input["required"] = json!(["object", "loops"]);
     }
     input
 }
@@ -221,12 +247,43 @@ pub(crate) fn explain(name: &str, action: Option<&str>) -> Result<Value, String>
             .iter()
             .find(|t| t["name"] == native)
             .unwrap();
-        actions[key] = json!({"description":t["description"],"inputSchema":schema(native)});
+        let spec = schema(native);
+        let required = spec.get("required").cloned().unwrap_or_else(|| json!([]));
+        actions[key] = json!({"description":t["description"],"inputSchema":spec,"required":required,
+            "preview":if native=="preview_patch" { "already a preview" } else { "set preview:true" }});
+        if let Some(hint) = advice::hint(native) {
+            actions[key]["usage"] = json!(hint);
+        }
     }
     if actions.as_object().unwrap().is_empty() {
         return Err(format!("unknown {name} action"));
     }
     Ok(json!({"family":name,"description":f.description,"actions":actions}))
+}
+
+pub(crate) fn contextual_help(mesh: &Mesh, r: &Value, revision: u64) -> Result<Value, String> {
+    let name = r["family"].as_str().ok_or("family must be a string")?;
+    let action = r
+        .get("action")
+        .map(|v| v.as_str().ok_or("action must be a string"))
+        .transpose()?;
+    let mut help = explain(name, action)?;
+    if ["object", "faces", "vertices", "region"]
+        .iter()
+        .any(|key| r.get(key).is_some())
+    {
+        help["geometry"] = advice::context(mesh, r, revision)?;
+    }
+    Ok(help)
+}
+
+pub(crate) fn discover(intent: &str) -> Option<Value> {
+    let mut parts = intent.split_whitespace();
+    let (name, action) = (parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    explain(name, Some(action)).ok()
 }
 
 fn impact(a: &Mesh, b: &Mesh) -> Value {
@@ -262,7 +319,24 @@ pub(crate) fn is_family(request: &Value) -> bool {
     request["command"].as_str().and_then(family).is_some()
 }
 
-pub(crate) fn execute(doc: &mut Document, mut request: Value) -> Result<Value, String> {
+pub(crate) fn execute(doc: &mut Document, request: Value) -> Result<Value, String> {
+    let f = family(request["command"].as_str().unwrap()).unwrap();
+    let action = request["action"].as_str().unwrap_or_default();
+    let route = f.routes.iter().find(|(key, _)| *key == action);
+    let result = execute_action(doc, request);
+    match (result, route) {
+        (Err(error), Some((key, native))) if !error.contains("stale") => {
+            let hint = advice::hint(native).unwrap_or("Check the action schema.");
+            Err(format!(
+                "{error}. {hint} Inspect parameters with atk-mesh-cli discover {} {key}",
+                f.name
+            ))
+        }
+        (result, _) => result,
+    }
+}
+
+fn execute_action(doc: &mut Document, mut request: Value) -> Result<Value, String> {
     let f = family(request["command"].as_str().unwrap()).unwrap();
     let key = request["action"].as_str();
     let &(_, native) = f
@@ -332,6 +406,38 @@ pub(crate) fn execute(doc: &mut Document, mut request: Value) -> Result<Value, S
             "preview a family outside a transaction or preview the transaction itself".into(),
         );
     }
+    let constraints = request.as_object_mut().unwrap().remove("constraints");
+    if constraints.is_some()
+        && (!request["object"].is_u64() || (!preview && native != "preview_patch"))
+    {
+        return Err("constraints require an object preview".into());
+    }
+    let object = request["object"].clone();
+    let suggest = request["suggestions"] != false;
+    let check = |scratch: &Document, result: &mut Value| -> Result<(), String> {
+        if let Some(options) = &constraints {
+            let report = crate::constraints::inspect(&scratch.mesh, &object, options)?;
+            if report["passed"] != true {
+                result.as_object_mut().unwrap().remove("apply");
+            }
+            result["constraints"] = report;
+        }
+        if suggest && result["apply"].is_object() && let Some(hint) = crate::suggestions::preview(result) {
+            result["suggestion"] = hint;
+        }
+        Ok(())
+    };
+    let compare = request
+        .as_object_mut()
+        .unwrap()
+        .remove("compare_layouts")
+        .map_or(Ok(false), |v| {
+            v.as_bool().ok_or("compare_layouts must be boolean")
+        })?;
+    if compare && (!preview || request.get("object").is_some() || request.get("sections").is_none())
+    {
+        return Err("compare_layouts requires preview:true on unbound XYZ sections".into());
+    }
     request.as_object_mut().unwrap().remove("action");
     request["command"] = json!(native);
     if native == "preview_patch" {
@@ -344,7 +450,10 @@ pub(crate) fn execute(doc: &mut Document, mut request: Value) -> Result<Value, S
                 ..Document::empty()
             };
             scratch.execute(apply.clone())?;
+            let geometry = advice::preview(&doc.mesh, &scratch.mesh, apply);
             result["impact"] = impact(&doc.mesh, &scratch.mesh);
+            result["geometry"] = geometry;
+            check(&scratch, &mut result)?;
         }
         return Ok(result);
     }
@@ -361,7 +470,11 @@ pub(crate) fn execute(doc: &mut Document, mut request: Value) -> Result<Value, S
     let result = scratch.execute(request.clone())?;
     publish(&mut request);
     request["revision"] = json!(doc.revision);
-    Ok(
-        json!({"revision":doc.revision,"operation":result["operation"],"impact":impact(&doc.mesh,&scratch.mesh),"apply":request}),
-    )
+    let mut geometry = advice::preview(&doc.mesh, &scratch.mesh, &request);
+    if compare {
+        geometry["alternatives"] = sampling::compare(doc, &request, &geometry["sampling"])?;
+    }
+    let mut output = json!({"revision":doc.revision,"operation":result["operation"],"impact":impact(&doc.mesh,&scratch.mesh),"geometry":geometry,"apply":request});
+    check(&scratch, &mut output)?;
+    Ok(output)
 }

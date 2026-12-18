@@ -25,6 +25,14 @@ pub(crate) fn strip(quads: &mut Vec<[usize; 4]>, a: &[usize], b: &[usize]) {
     quads.extend(row_quads(a.len(), false, |i| a[i], |i| b[i]));
 }
 
+pub(crate) fn reduction(a: impl Fn(usize) -> usize, b: impl Fn(usize) -> usize) -> [[usize;4];3] {
+    [
+        [a(0), a(1), a(2), b(0)],
+        [a(2), a(3), b(1), b(0)],
+        [a(3), a(4), b(2), b(1)],
+    ]
+}
+
 pub(crate) fn check(mesh: &Mesh, object: u64, stage: &str) -> Result<(), String> {
     let report = diagnostics::full_report(mesh, &json!({"object":object,"max_pairs":2000000}), 0)?;
     if report["complete"] != true || report["total"] != 0 {

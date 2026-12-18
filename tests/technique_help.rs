@@ -1,11 +1,46 @@
 use atk_mesh::session::Session;
 use serde_json::json;
+
+#[test]
+fn discovered_topic_is_readable_without_an_editor() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_atk-mesh-cli")).args(args).output().unwrap()
+    };
+    let search = run(&["discover", "human head"]);
+    let result: serde_json::Value = serde_json::from_slice(&search.stdout).unwrap();
+    let topic = result["result"]["techniques"][0]["read"]["topic"].as_str().unwrap();
+    let page = run(&["discover", "--topic", topic, "1"]);
+    let reply: serde_json::Value = serde_json::from_slice(&page.stdout).unwrap();
+    assert_eq!(reply["result"]["offset"], 1);
+    assert!(reply["result"]["text"].as_str().unwrap().contains("inspect_loop"));
+    assert!(!run(&["discover", "--topic"]).status.success());
+    assert!(!run(&["discover", "--topic", "unknown-topic"]).status.success());
+}
 #[test]
 fn search_is_read_only_and_topics_resolve() {
     let root = std::env::temp_dir().join(format!("mesh-intent-{}", std::process::id()));
     let mut session = Session::new(root.clone()).unwrap();
     let initial = session.state();
     let index = session.execute(json!({"command":"help"}));
+    let start = session.execute(index["result"]["start"].clone());
+    assert!(start["result"]["text"].as_str().unwrap().contains("Choosing a construction strategy"));
+    let model = session.execute(json!({"command":"help","intent":"organic character"}));
+    for intent in ["human head", "stylised creature portrait", "anatomical edge flow"] {
+        let result = session.execute(json!({"command":"help","intent":intent}));
+        let read = &result["result"]["techniques"][0]["read"];
+        assert_eq!(read["topic"], "anatomical-edge-flow");
+        let topic = session.execute(read.clone());
+        let text = topic["result"]["text"].as_str().unwrap();
+        for term in ["inspect_loop", "shared", "profile", "globe", "nostril", "shaded"] {
+            assert!(text.contains(term), "{term}");
+        }
+    }
+    let alternatives = model["result"]["compare"].as_array().unwrap();
+    assert_eq!(alternatives.len(), 3);
+    for request in alternatives {
+        let response = session.execute(request.clone());
+        assert_eq!(response["result"]["techniques"][0]["technique"], request["intent"]);
+    }
     let ear = session.execute(index["result"]["find_techniques"].clone());
     let cards = &ear["result"]["techniques"];
     assert_eq!(cards[0]["technique"], "Shared attachment");
@@ -15,6 +50,14 @@ fn search_is_read_only_and_topics_resolve() {
         assert_eq!(session.execute(card["read"].clone())["ok"], true);
     }
     for (intent, expected) in [
+        ("primary masses", "Volume first"),
+        ("crossing directional guides", "Intersecting profiles"),
+        ("continuous feature integration", "Surface-integrated detail"),
+        ("branching paths", "Branch junction"),
+        ("flap undercut", "Folded relief"),
+        ("aperture cavities", "Nested openings"),
+        ("variable resolution", "Density transition"),
+        ("curvature continuity", "Surface refinement"),
         (
             "alien with six eyes and split jaw",
             "Feature-first construction",

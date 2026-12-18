@@ -32,6 +32,31 @@ fn save(d: &mut Document) -> Value {
 }
 
 #[test]
+fn shared_network_accepts_more_than_64_charts() {
+    let (mut doc, mut request) = panel();
+    let mut charts = Vec::new();
+    for i in 0..=65 {
+        let x = (i as f64 - 32.) * 0.02;
+        let right = format!("rail{i}");
+        doc.execute(json!({"command":"form_guide_set","name":right,"points":[[x,0,0.08],[x,0.02,0.08]]})).unwrap();
+        if i == 0 {
+            continue;
+        }
+        for (prefix, y) in [("top", 0.02), ("bottom", 0.)] {
+            let name = format!("{prefix}{i}");
+            doc.execute(json!({"command":"form_guide_set","name":name,"points":[[x-0.02,y,0.08],[x,y,0.08]]})).unwrap();
+        }
+        let edges = [format!("bottom{i}"), right, format!("-top{i}"), format!("-rail{}", i-1)];
+        charts.push(json!({"id":i.to_string(),"edges":edges,"normal":[0,0,1],"hit":0}));
+    }
+    request["options"]["network"] = json!({"charts":charts});
+    let plan = doc.execute(request).unwrap();
+    let built = doc.execute(plan["apply"].clone()).unwrap();
+    assert_eq!(built["operation"]["quality"]["quads"], 65);
+    assert_eq!(built["operation"]["vertices"].as_array().unwrap().len(), 132);
+}
+
+#[test]
 fn hidden_return_and_shared_vertices_survive_local_rebuild() {
     let (mut d, q) = panel();
     let plan = d.execute(q).unwrap();

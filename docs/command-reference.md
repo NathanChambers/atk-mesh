@@ -59,6 +59,8 @@ Define an editable continuous field independently of the polygon budget. Inspect
 
 ## Surface references and local regeneration
 
+Documents have no fixed limit on the number of form guides or control points per guide. Thickness accepts one width or one per control point. Networks have no fixed chart or projected segment count. The generated cage still has a 16,000-point budget. Reduce edge sampling if the result is too dense.
+
 For structural modeling, trace the fixed attachment and the free return separately. Use form_guide_set roles, a weighted sheet outline and variable sections. Preview a ridge_patch with a unique feature name and commit via replace_patch. Change guides and regenerate_feature locally with center, radius and pinned vertex IDs. Check the underside and wire before detailing. Freeze accepted faces with freeze_surface before changing connectivity. Compare matching faces with inspect_topology and a reference, then try bounded conform_surface or optimize_surface. Inspect the worst pair, poles and a subdivided view. A low distance alone cannot certify edge flow.
 
 - form_guide_set accepts role boundary, ridge, valley, fold, attachment, free_edge, flow or landmark. A parent names an existing guide and restricts joined relief routes. Valley heights become negative and flow routes have zero height. Clear metadata with null. A weighted sheet outline accepts sections ordered by at (0..1 around the sampled outline). Supply thickness, release (0 attached to 1 free), projection, roll_degrees (±75), curvature (0.25..2), clearance (nominal minimum) and inset (0.2..0.8). Repeat the first key at 1 for a smooth wrap. Use [] to clear.
@@ -755,6 +757,7 @@ To recover an exact array or object from a previous compact reply, send `query_r
 | `capture` | `yaw`, `pitch` in degrees; `zoom` at reference resolution; optional `width`, `height`, `mode`, `clean`, `depth_range`, `response:"full"` | Default: `artifacts.png` and `artifacts.svg`, view ID, revision and render metadata; full: `png_base64` and SVG wrapper. Defaults to 800Ã—600 |
 | `select` | `vertices: [1,2]` | Replace vertex selection |
 | `select_box` | `min: [x,y,z]`, `max: [x,y,z]`, optional `mode` | Inclusive spatial selection. Use `replace` (default), `add`, `subtract`, or `intersect` to combine the box matches with the current selection. |
+| `pick` | `view_id`, one of at, rect, polygon or geometry seed, optional target, expand, name | Preview a visible pick and review local labels before applying. See visual-picking. |
 | `select_image` | `view_id`, `rect: [left,top,right,bottom]`, optional `through` | Select vertices using capture pixel coordinates; defaults to visible only |
 | `move` | `value: [x,y,z]` | Translate selected vertices |
 | `sculpt_grab` | `object`, `dabs:[{center:[x,y,z],radii:[rx,ry,rz],delta:[dx,dy,dz],mirror_x:true}]` | Move quad or triangle vertices in world units. Each dab has a smooth ellipsoidal falloff. Up to 256 dabs add from the original positions in one undo step. Optional symmetry uses the nearer of the two mirrored centres and fixes midline X. Includes disconnected layers within range on the same object. Limit 16,384 displaced vertices. |
@@ -1404,7 +1407,7 @@ The browser's mode menu and CLI `capture` provide complementary inspection views
 
 Use multiple views together. Face and object colors are categorical IDs, not materials. Object IDs use the same palette order in the browser, inspector and CLI; hiding objects does not reassign browser colors. CLI example: `{"command":"capture","mode":"object_ids"}`. Use capture metadata for exact PNG identification; browser edges can be antialiased. Colors may change after objects are added or removed. CLI captures ignore browser visibility; use `hide_objects` or `solo_objects` explicitly to filter them. A color difference can mark a coplanar face boundary without a geometric step. Colors are unique per capture and the returned mapping is authoritative; topology changes can reassign colors. PNG face-ID pixels are unlit and un-antialiased for exact decoding. Browser edge pixels may be blended by GPU antialiasing. Both renderers use the same vivid palette sequence; exact identification should use the capture's mapping rather than visual color names.
 
-Captures default to clean shaded images. `mode: "topology"` defaults to annotations; `clean: true` hides markers and labels while retaining its topology edges. `clean: false` can add edges and labels to shaded captures. Other modes require clean output so their diagnostic colors remain unambiguous. All modes support orthographic and perspective cameras and can be passed to `select_image` via their view ID. They do not mutate geometry or history.
+Captures default to clean shaded images. `mode: "topology"` defaults to clean edges; `clean: true` hides markers and labels while retaining its topology edges. `clean: false` can add edges and labels to shaded captures. Other modes require clean output so their diagnostic colors remain unambiguous. All modes support orthographic and perspective cameras and can be passed to `select_image` via their view ID. They do not mutate geometry or history.
 
 Depth metadata reports `[far_z, near_z]` in world units after camera rotation; larger z is closer to the camera. It auto-ranges to the mesh vertices unless `depth_range: [far_z, near_z]` is specified. Use a fixed range and identical camera when comparing changes, since auto-ranging can conceal a global depth change. Planar meshes with a constant camera-space z render at mid-gray. Normal colors preserve face winding rather than flipping backfaces. Face colors and diagnostic values are encoded directly, without shading/gamma conversion.
 
@@ -1656,6 +1659,60 @@ Bend about the second pivot with `{"command":"form_guide_set","name":"Index","be
 
 On a current view rectangle, add `"plane":{"object":6,"origin":[0,0,0],"normal":[1,0,0],"tolerance":0.005}` to `inspect_patch`. The normal is normalized. Green faces are within tolerance; red/violet mark the sign of the worst vertex. Distances are world units. By default this measures the visible faces of that object in the crop; add `plane.faces` for explicit coverage, including hidden faces (reported, not drawn). Reported distances include every vertex of measured faces even if individual vertices fall outside the crop. Capture the same view with `"patch_base":"vertex_colors"` (or `"material"`) and no plane tint to check the paint boundary separately from creases.
 
+### Action parameters
+
+Before guessing a field, run `atk-mesh-cli discover FAMILY ACTION` offline. The parameters entry uses the same action schema as the editor. In a document, send `{"command":"help","family":"deform","action":"taper","object":1}`. Read actions.taper.usage, required, inputSchema (including alternatives), and geometry. Omit object for schema alone. Supply object, faces or vertices for bounds, span, bounds_center, active selection overlap and median length of incident polygon sides. Coordinates are world units. A face seed measures all its corners. Measurement never changes the selection.
+
+- Taper affects the **active selection**. Use select_object or accept a vertex pick first. Choose X, Y or Z deliberately. A profile sample has the position relative to center followed by two positive scales. Use increasing positions, equal scales for a uniform cross-section change, and 1 for an unchanged dimension. Measure the actual end planes. A bounding-box midpoint is not necessarily the design pivot.
+- A grab uses object and dabs, an array of objects with center, radii and delta, all XYZ triples. Start with the picked hit.position. Use spacing and nearby shells to size the ellipsoid. Delta is strongest at its center and falls to zero at its radii.
+- To fit a frozen reference use object, reference and max_move. For a patch use faces, for protected vertices use pinned. A vertex box is not a fitting surface. Compare inspect_topology with the same reference before and after for actual surface deviation.
+- For an edit use preview:true and review impact and geometry. The retopologize preview action is already read-only. Geometry summarizes faces added, removed, rewired or incident to moved vertices on each side. Unchanged faces are excluded. A changed scope can alter boundary statistics. Use inspect_topology and inspect_defects on the resulting object, especially when subdivision appends a second object.
+- For coordinate strips compare geometry.sampling.current and suggested. The suggestion balances average edge spacing under the existing quad budget. Re-evaluate the original curves at the proposed counts if possible. Keep constrained rows and exact shared boundaries. A spacing estimate cannot certify skew, silhouette or curvature. Check actual aspect_p95 and angle_error_p95 in another preview. No automatic resampling occurs.
+
+### Visual picking
+
+Start with `pick` for a read-only preview. Choose **one** seed from a current capture.
+
+| Intended selection | Input to pick | What to check |
+|---|---|---|
+| One visible point or element | `at:[x,y]`, target vertex, edge, face or surface | hit, candidates and detail labels |
+| Rectangular patch | `rect:[left,top,right,bottom]` | face_count and highlighted area |
+| Irregular patch | `polygon:[[x,y],...]` | Covered visible faces, including small slivers |
+| Box of vertices | rect with `target:"vertex"` | Set through:true only to include occluded vertices |
+| Open rim | at with target edge and expand boundary | Ordered closed path, including the hidden side |
+| Reusable input | vertices, faces, landmark or guide | Selection kind and membership |
+
+A rectangle or lasso defaults to visible faces. Each face needs min_pixels (default 1) and min_coverage (default 0.5) of its **visible** pixels. Use inspect_lasso when you need per-face coverage data. select_image still applies a vertex rectangle immediately.
+
+**Guided patches.** Never calculate neighboring IDs from the first face. Enclose the whole patch with rect or polygon. Add `anchor_pixels:[[x1,y1],[x2,y2]]` at opposite perimeter vertices in guide order. Check blue A and B and face_count. For example:
+
+```json
+{"command":"pick","view_id":17,"rect":[100,80,260,240],"anchor_pixels":[[100,160],[260,160]],"name":"ridge-area"}
+```
+
+Read `reroute_inputs.anchors` and, for a regular grid with clear side midpoints, `reroute_inputs.rows`. Use the returned fields with `retopologize` action `preview`, object, guide and the selected faces. Use the returned faces directly at the current revision, or execute the named apply first and use `"faces":{"selection":"ridge-area"}` at the new revision. Review the reroute before applying it. If rows are absent, choose an even row count deliberately. An ambiguous anchor needs a more precise pixel or closer view.
+
+Use a saved image to select geometry before an edit. Capture `mode:"topology"` for clean edges. Use `clean:false` only to debug raw IDs. Work in the **original PNG** pixel coordinates, measured from the upper left. Rescale coordinates if your display resizes the image.
+
+1. Send `{"command":"capture","mode":"topology","width":800,"height":600}`. Use its actual view_id. Only the latest 32 ordinary views are retained.
+2. Send `{"command":"pick","view_id":17,"at":[342,218],"target":"vertex","radius_px":12}`. Inspect the orange proposal on the PNG. Cyan marks nearby alternatives. If several hits are in range, inspect the magnified `views.detail` image (artifact `detail`) and `candidates`. Repeat the same request with `"candidate":"B"` to review B. Labels apply only to that exact query and view. A close tie sets `ambiguous`. For coincident projections rotate and recapture.
+3. Review `hit.position`, `vertices`, `faces` and `selection`. Only sending the returned `apply` changes the document. It selects vertices by default. Include a fresh `name` in the pick to save a typed selection instead. Use `{"selection":"rim"}` in a compatible vertices, faces, edge, path or loop argument. Recapture after any revision change.
+
+Vertex and edge hits use the nearest visible point within radius_px (default 12, maximum 128). Face and surface use the exact front hit. Both return the containing face and its corners. For a surface sample use hit.position alone. Object filtering never sees through a foreground object. Use solo_objects on capture to isolate an object.
+
+Non-image seeds include explicit vertices or faces, a saved selection or region in those fields, a bound landmark name, or a guide name with object and world-space radius. These explicit seeds can include occluded geometry. Use the area inputs above for previewable patches or boxes.
+
+| expand | Scope |
+|---|---|
+| rings | Include the seed and up to rings edge steps (default 1). |
+| boundary | Follow an unbranched open rim from a vertex or boundary edge. Returns a closed ordered path. |
+| feature | Follow connected two-face creases at or above angle in degrees (default 40). |
+| angle | Grow from a face across shared edges with successive normal changes at most angle. |
+| path | From one vertex to the nearest visible vertex at to:[x,y], minimizing edge count. |
+| mirror | Include reflected vertices on the same object across the origin using axis x, y or z and tolerance (default 0.000001). |
+
+Expansion follows mesh connectivity, including hidden sides. Inspect the returned counts and preview the IDs on a second capture if needed. Pick does not infer semantic features. For a rim try `{"command":"pick","view_id":17,"at":[342,218],"target":"edge","expand":"boundary","name":"rim"}`.
+
 ### Image lasso and opening rake
 
 Use a current saved capture with the same dimensions and visibility filters as the image used to draw the outline. Image coordinates start at the upper-left. Unlike the rectangular vertex picker, the lasso selects **visible faces**:
@@ -1773,3 +1830,32 @@ For a folded disk on an existing object, use preview_patch with feature, fit_she
 For a separate cage over a structure, supply options.spacing and options.network like
 `{"charts":[{"id":"left","edges":["base","join","-upper","-west"],"normal":[0,0,1],"hit":0},{"id":"right","edges":["eastBase","east","-eastTop","-join"],"normal":[1,0,0],"hit":0}],"counts":{"join":6}}`.
 Edges are open form guides in winding order with coincident endpoints. Prefix minus to reverse. Place guides directly on the surface. Their arc-length samples are fixed during fitting. Set sampling to samples for spline interpolation. Counts lock entire opposite-edge chains. Each interior ray starts outside along positive normal and travels inward. Set zero-based hit explicitly, check probe_surface, and split where the order changes. Default max_jump is twice spacing from the interpolated point. A single row has no interior rays. Use locked:true for stationary charts. Inspect_structure with chart gives its range and frame. Preview_structure with charts selects a fixed-layout edit. Changed guide users are included automatically, outside faces remain fixed. Read layout.affected, seam vertices and normal_jump_max_degrees. Selection masks writes after recomputing the layout. Seed and network remain mutually exclusive.
+
+## Boundary routes
+
+For a connected collar, use connect strip with object, mode append and closed true. Each sections row may mix existing vertex IDs and new [x,y,z] positions. Use IDs for fixed rims. Coordinate coincidence does not weld vertices.
+
+For ordered closed ID loops on one object, omit sections and supply route and loops. The first rim count must be divisible by four (8 to 2048). Set face_budget for a total object face limit. Input winding and cyclic starts are normalized. Preview before applying.
+
+- transition takes [fine,coarse] in a 2:1 ratio. Two staggered reduction phases compete on p95 aspect. Review operation.routes and operation.irregular alongside the silhouette. Best for aligned similar cylindrical rims.
+- branch takes [trunk,outletA,outletB] in a 2:1:1 ratio. Use parallel cross-sections and separated outlets. The split follows the line between outlet centers. A central saddle joins the two transitions.
+
+Routes preserve existing faces. Check intersections and pole placement after joining. A convexity or count error needs revised boundaries. For constant-width walls in retopologize preview, use consecutive opening guides with matching projected landmarks at distinct depths.
+
+## Transport and sampling
+
+Use deform section with object, vertices, origin, initial normal and width_axis toward the bend. Add bend with positive length and either angle_degrees (a circular arc preserving centerline length) or path (2–4096 ordered XYZ centers starting at origin). Path stations use cumulative distance normalized to the supplied original length. The initial normal sets the starting tangent. Subsequent tangents use adjacent segment bisectors and shortest rotations, with optional cumulative roll_degrees. Review tight turns for self-contact. Do not combine bend with section scaling.
+
+For unlocked XYZ rows on a new connect strip, preview:true and compare_layouts:true return geometry.alternatives. Both use the proposed face budget factorization. One interpolates uniformly in sample index and one weights intervals by distance and turn. Compare measured quality and bidirectional sampled surface deviation with the original before choosing an apply. Deviation samples up to 256 vertices per direction against triangulated strips. It cannot recover an unsupplied analytic curve. Omit comparison for locked stations or fixed seams.
+
+## Rolled strips and physical checks
+
+For connect strip, supply two corresponding sections (base and terminal margin). Add roll with unit direction axis, thickness (positive number or one per column), rows (2–128) and max_move. The intermediate surface rises from linear interpolation toward a raised lip and turns through two bands to the fixed margin. Travel is measured from the interpolated position. Optional sphere with center and radius bounds the intermediate positions along the axis. Endpoint positions stay fixed. Preview against the actual obstacle to catch contact between vertices.
+
+inspect_topology accepts constraints for the whole object, including when quality metrics concern a smaller selection. Optional sphere reports minimum signed clearance over triangulated faces. Optional rays takes up to 4096 start/end segments, cast from behind the host toward the outside.
+
+- kind flush expects a single hit within tolerance of target.
+- kind return expects host, underside and exterior in that order. Supply min_gap and thickness [low,high]. Projected distances follow the supplied ray. Normal distances follow the local underside triangle normal to first contact in each direction. Missing or extra layers fail. Inspect the positions and normals near boundaries. Samples do not guarantee continuous clearance or identify semantic parts.
+- subdivide true repeats checks on a disposable one-level refinement. Review failed sample indices and worst_index. Subdivision face IDs belong to the temporary copy.
+
+Object previews of connect strip, retopologize preview and fit reference accept the same constraints. A failed check returns measurements without an apply. Change the proposal and preview again. These checks are opt-in, with no persistent constraint state.
