@@ -2,7 +2,7 @@
 
 ## Choosing a construction strategy
 
-For existing work, use `query_mesh` for object IDs, `query_resources` for linked sources and work-in-progress images, and `query_reviews` for saved inspection setups. Link a new source with `resource_add`.
+For existing work, start with `{"command":"query_mesh","kind":"objects"}` for object IDs. Use `query_resources` for linked sources and work-in-progress images and `query_reviews` for saved inspection setups. Link a new source with `resource_add`.
 
 For organic character heads read {"command":"help","topic":"anatomical-edge-flow"} and {"command":"help","topic":"edge-networks"}. Establish front and profile volumes. Use surface_add flow to build the orbital and muzzle loops and shared cheek rows first. Check a shaded study at three angles before filling the skull. Judge the final shaded forms separately from the topology.
 

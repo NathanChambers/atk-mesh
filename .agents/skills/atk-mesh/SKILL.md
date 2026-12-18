@@ -1,17 +1,20 @@
 ---
 name: atk-mesh
-description: Use atk-mesh to create, edit, inspect, render or export 3D meshes.
+description: Use atk-mesh to construct, edit, inspect, render or export 3D meshes and topology.
 ---
 
 # atk-mesh
 
-Use Mesh MCP directly when available. If it offers `select_workspace`, pass the absolute project root and session, with `create:true` only for a new mesh. Use `help` for discovery, `mesh_schema` for parameters and `mesh_edit` for inline visual feedback.
+## Connect
 
-Construct and edit geometry with native Mesh commands and declarative batches. Scripts may submit commands and handle results. Do not use external scripts to generate vertex coordinates, polygon connectivity or modelling algorithms unless you first try a native operation and demonstrate where it falls short. Limit any fallback to that gap and report it.
+Prefer direct atk-mesh MCP calls. Use `list_workspaces` if the session is unknown. Call `select_workspace` with the absolute project root in `project` and the session ID in `session`. Set `create:true` only for a new blank mesh. Check `current_workspace` when resuming and reselect when switching projects.
 
-Before starting a new task, search by intent and read the most relevant returned topic. The `--commands` schema list omits the workflow guidance.
+## Discover
 
-- Run `atk-mesh-cli discover "your task"`, then `atk-mesh-cli discover --topic TOPIC [OFFSET]` using `read.topic`. Use `atk-mesh-cli discover FAMILY ACTION` for parameters.
-- Through JSON or MCP, send `{"command":"help","intent":"your task"}`, then send the returned `read` request. Use `{"command":"help"}` for the index.
+Search `help` with an `intent` and follow the most relevant `read` request. Continue with `next_offset` until null. Use `mesh_schema` for command parameters.
 
-Continue pages with `offset` set to `next_offset` until null.
+## Execute
+
+Use `mesh_edit` for native commands with inline previews and `batch` without automatic feedback. Scripts may submit commands and handle results. Do not generate vertex coordinates, polygon connectivity or modelling algorithms in scripts unless a native attempt demonstrates a gap. Limit the fallback to that gap and report it.
+
+If MCP is unavailable, run `atk-mesh-cli discover "intent"` and `atk-mesh-cli discover --topic TOPIC`. Send edits through `atk-mesh-cli --port EDITOR_PORT`.
