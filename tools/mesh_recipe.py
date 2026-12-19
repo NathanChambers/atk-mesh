@@ -135,15 +135,14 @@ def coating(name, spec):
         return dict(command="texture_define", name=key, width=1, height=1,
                     rgba_base64=base64.b64encode(rgb + b"\xff").decode())
 
-    yield define(name, bytes.fromhex(spec["rgb"]))
+    baked = define(name, bytes.fromhex(spec["rgb"]))
     for channel in ("roughness", "metallic"):
         if channel in spec:
             v = number(spec[channel])
             require(0 <= v <= 1, f"{channel} outside [0,1]")
-            temp = "0-recipe-map"
-            yield define(temp, bytes([round(v*255)]*3))
-            yield dict(command="texture_map_set", texture=name, channel=channel, source_texture=temp)
-            yield dict(command="texture_remove", texture=temp)
+            pixel = bytes([round(v*255)]*3 + [255])
+            baked.setdefault("maps", {})[channel] = base64.b64encode(pixel).decode()
+    yield baked
 
 
 FIELDS = {"panel": {"corner","bevel"}, "trim": {"corner","band"}, "seal": {"corner","band"},

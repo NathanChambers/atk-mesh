@@ -425,7 +425,8 @@ pub(super) fn finish(before: &Mesh, mesh: &mut Mesh, request: &Value) -> Result<
                 && unchanged_colors
                 && unchanged_faces
                 && object.vertices == after.vertices
-                && object.smooth_angle == after.smooth_angle;
+                && object.smooth_angle == after.smooth_angle
+                && object.area_weighted == after.area_weighted;
             if !placement && !unchanged_shape {
                 return Err(format!(
                     "object {id} is an instance; edit master {} or use object_make_unique first",
@@ -616,6 +617,7 @@ pub(super) fn finish(before: &Mesh, mesh: &mut Mesh, request: &Value) -> Result<
             return Err("instance smoothing does not match its master".into());
         }
         object.smooth_angle = source.smooth_angle;
+        object.area_weighted = source.area_weighted;
         object.vertices = link.vertices.values().copied().collect();
         object.instance = Some(link);
     }

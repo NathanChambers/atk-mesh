@@ -1,0 +1,1 @@
+Source snapshot of the shared atk-render crate at bf114e980a8bb4bab3bde1acc442288c7c60b538. Refresh Cargo.toml and src/lib.rs together from the shared repository when changing the surface contract. This lets Mesh build independently.

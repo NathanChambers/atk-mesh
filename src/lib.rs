@@ -40,7 +40,7 @@ mod help;
 mod inspection;
 mod instances;
 mod material_handoff;
-mod material_bake;
+mod material_bind;
 mod cage;
 mod fitting;
 mod grab;
@@ -50,9 +50,9 @@ mod modeling;
 mod normals;
 mod normal_bake;
 mod objects;
-mod paint_masks;
+
 mod physical_constraints;
-mod painting;
+mod texture_channels;
 mod profiles;
 mod projection;
 mod regions;
@@ -74,7 +74,7 @@ mod sections;
 mod surface;
 mod surface_ops;
 mod source_metrics;
-mod surface_paint;
+mod texture_scope;
 mod sweep;
 mod topology;
 mod transactions;
@@ -208,6 +208,10 @@ impl Document {
 
     pub(crate) fn read_saved(source: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let project: Value = serde_json::from_str(source.trim_start_matches('\u{feff}'))?;
+        Self::from_saved_value(project)
+    }
+
+    fn from_saved_value(project: Value) -> Result<Self, Box<dyn std::error::Error>> {
         let saved_revision = project["revision"].as_u64().filter(|revision| *revision < u64::MAX);
         let mut document = Self::empty();
         document.execute(json!({"command":"load","project":project}))?;
@@ -223,13 +227,18 @@ impl Document {
         render::thumbnail(&document.mesh)
     }
 
+    pub fn workspace_thumbnail(project: Value) -> Result<Vec<u8>, String> {
+        let document = Self::from_saved_value(project).map_err(|error| error.to_string())?;
+        render::thumbnail(&document.mesh)
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
     pub(crate) fn project_version(&self) -> u64 {
         if self.mesh.modern_material_defaults { return 9; }
-        if self.mesh.textures.values().any(paint_masks::has_surface_masks) {
+        if self.mesh.textures.values().any(|texture| texture.paint.is_some()) {
             return 8;
         }
         if self.mesh.rig.is_some() {
@@ -241,9 +250,6 @@ impl Document {
             || !self.mesh.constructions.is_empty()
         {
             return 6;
-        }
-        if self.mesh.textures.values().any(paint_masks::extended) {
-            return 5;
         }
         if self
             .mesh
@@ -260,7 +266,11 @@ impl Document {
         if no_appearance { 2 } else { 3 }
     }
 
-    pub fn execute(&mut self, mut request: Value) -> Result<Value, String> {
+    pub fn execute(&mut self, request: Value) -> Result<Value, String> {
+        self.execute_with_inspection(request, true)
+    }
+
+    fn execute_with_inspection(&mut self, mut request: Value, inspect: bool) -> Result<Value, String> {
         if families::is_family(&request) {
             return families::execute(self, request);
         }
@@ -302,11 +312,7 @@ impl Document {
             "inspect_fit" => fitting::inspect(&self.mesh, &request, self.revision),
             "inspect_volume" => diagnostics::volume(&self.mesh, &request),
             "query_uv" => uv::query(&self.mesh, &request, self.revision),
-            "query_texture_faces" => surface_paint::query(&self.mesh, &request, self.revision),
-            "query_texture_layers" => painting::query(&self.mesh, &request, self.revision),
-            "query_texture_masks" => paint_masks::query(&self.mesh, &request, self.revision),
-            "texture_mask_capture" => painting::capture(&self.mesh, &request),
-            "texture_layer_capture" => painting::capture(&self.mesh, &request),
+            "query_texture_faces" => texture_scope::query(&self.mesh, &request, self.revision),
             "query_vertex_colors" => vertex_colors::query(&self.mesh, &request, self.revision),
             "material_handoff" => material_handoff::query(&self.mesh, &request, self.revision),
             "inspect_uv" => uv::inspect(&self.mesh, &request, self.revision),
@@ -314,6 +320,8 @@ impl Document {
             "texture_export" => uv::export_texture(&self.mesh, &request),
             "bake_surface_map" => normal_bake::export(&self.mesh, &request, self.revision),
             "query_mesh" => responses::query_mesh(&self.mesh, &request, self.revision),
+            "import_fbx" if request["mode"]=="inspect" => fbx_import::import(&mut self.mesh,&request),
+            "query_rig" if request["kind"]=="roles" => rig::study::characterize(self.mesh.rig.as_ref().ok_or("missing rig")?),
             "query_rig" => Ok(rig::query(&self.mesh, &request)),
             "query_animation" => rig::query_animation(&self.mesh, &request, self.revision),
             "animation_sample" => rig::sample_query(&self.mesh, &request, self.revision),
@@ -526,7 +534,7 @@ impl Document {
                 self.transaction_preview = None;
                 self.revision += 1;
                 // A transaction reports its final inspection and only consumes each step's operation.
-                let mut result = if self.mesh.defer_validation {
+                let mut result = if !inspect || self.mesh.defer_validation {
                     json!({})
                 } else if request["suggestions"] != false && matches!(command, "surface_add" | "object_create_box" | "object_add_box" | "quad_strip") {
                     let object = operation.as_ref().and_then(|op| op["object"].as_u64());
@@ -622,18 +630,8 @@ impl Document {
         if construction::generator(command) {
             return construction::generate(&mut self.mesh, command, request).map(Some);
         }
-        if command.starts_with("texture_layer_")
-            || command.starts_with("texture_mask_")
-            || matches!(
-                command,
-                "texture_create"
-                    | "texture_map_set"
-                    | "texture_bake"
-                    | "texture_normal_from_height"
-                    | "texture_bake_normals"
-            )
-        {
-            return painting::edit(&mut self.mesh, command, request).map(Some);
+        if command == "texture_bake_normals" {
+            return texture_channels::bake_normals(&mut self.mesh,request).map(Some);
         }
         if matches!(
             command,
@@ -652,6 +650,7 @@ impl Document {
                 | "texture_define"
                 | "texture_settings"
                 | "texture_assign"
+                | "texture_assign_many"
                 | "texture_remove"
         ) {
             return uv::edit(&mut self.mesh, command, request).map(Some);
@@ -739,7 +738,8 @@ impl Document {
                 return surface_ops::edit(&mut self.mesh, command, request).map(Some);
             }
             "bevel_edges" => return connected::bevel(&mut self.mesh, request).map(Some),
-            "bake_materials" => return material_bake::bake(&mut self.mesh, request).map(Some),
+            "mold_panel" => return shaping::molded::create(&mut self.mesh, request).map(Some),
+            "material_bind" => return material_bind::bind(&mut self.mesh, request).map(Some),
             "remesh_surface" => return remesh::remesh(&mut self.mesh, request).map(Some),
             "fit_surface" => return fitting::fit(&mut self.mesh, request).map(Some),
             "define_structure" | "build_structure" | "regenerate_structure" | "forget_structure" => return structure::edit(&mut self.mesh, command, request).map(Some),
@@ -862,15 +862,16 @@ impl Document {
                 self.mesh.selection = ids;
             }
             "select_box" => {
-                let min = vector(&request["min"])?;
-                let max = vector(&request["max"])?;
-                let matches: BTreeSet<u64> = self
-                    .mesh
-                    .vertices
-                    .iter()
-                    .filter(|(_, p)| (0..3).all(|i| p[i] >= min[i] && p[i] <= max[i]))
-                    .map(|(id, _)| *id)
-                    .collect();
+                let matches = if request.get("footprint").is_some() {
+                    surface::select_footprint(&self.mesh, request)?
+                } else {
+                    let min = vector(&request["min"])?;
+                    let max = vector(&request["max"])?;
+                    self.mesh.vertices.iter()
+                        .filter(|(_, p)| (0..3).all(|i| p[i] >= min[i] && p[i] <= max[i]))
+                        .map(|(id, _)| *id)
+                        .collect::<BTreeSet<u64>>()
+                };
                 let mode = request.get("mode").map_or(Some("replace"), Value::as_str);
                 self.mesh.selection = match mode {
                     Some("replace") => matches,
@@ -1075,6 +1076,9 @@ impl Document {
     }
 
     fn capture(&mut self, request: &Value) -> Result<Value, String> {
+        if request.get("sheet").is_some() {
+            return rig::review::sheet(self, request);
+        }
         let mut preview = None;
         let mut render_request = request.clone();
         if let Some(subdivision) = request.get("subdivision") {
@@ -1097,6 +1101,10 @@ impl Document {
                 .ok_or("pose capture requires a finite time in seconds")?;
             let mesh = preview.as_ref().map_or(&self.mesh, |(mesh, _)| mesh);
             let (posed, sampled_time) = rig::sample_pose(mesh, name, time)?;
+            if let Some(mut bounds) = render::FrameBounds::animation(&render_request)? {
+                bounds.include_pose(&posed, &posed.vertices, &render_request)?;
+                bounds.fit(&mut render_request)?;
+            }
             let (mut result, view) = self.render_mesh_view(&posed, &render_request)?;
             if let Some((_, subdivision)) = &preview {
                 self.overlay_preview_cage(&posed, &view, request, subdivision, &mut result)?;

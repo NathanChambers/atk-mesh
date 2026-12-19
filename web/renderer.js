@@ -1,7 +1,30 @@
 import { buildMeshData, cameraMatrix, measureMesh, orthographic, perspective } from './geometry.js';
 import { boneDisplayPoints } from './animation.js';
 
+import studioPixels, { dfg } from './studio.js';
+
 const attachmentColor = [65, 154, 66];
+const textureChannels = ['normal', 'roughness', 'metallic', 'specular', 'occlusion'];
+
+function inlinePixels(data) {
+    if (Uint8Array.fromBase64) { return Uint8Array.fromBase64(data); }
+    const binary = atob(data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) { bytes[i] = binary.charCodeAt(i); }
+    return bytes;
+}
+
+function matchesTexture(previous, next) {
+    return next && previous.width === next.width && previous.height === next.height &&
+        previous.filter === next.filter && previous.double_sided === next.double_sided &&
+        previous.opacity === next.opacity && previous.alpha_cutoff === next.alpha_cutoff &&
+        sameImage(previous.rgba_base64, next.rgba_base64) &&
+        textureChannels.every(channel => sameImage(previous.maps?.[channel], next.maps?.[channel]));
+}
+
+function sameImage(a, b) {
+    return a === b || (typeof a?.file === 'string' && a.file === b?.file);
+}
 const guideColors = {
     joint: [155, 108, 220],
     edge_flow: [38, 116, 225],
@@ -83,7 +106,7 @@ void main() {
     gl_PointSize = 8.0;
 }`;
 
-const fragmentSource = `#version 300 es
+const fragmentSource = style => `#version 300 es
 precision highp float;
 in vec3 surfaceNormal;
 in vec3 worldPosition;
@@ -104,15 +127,47 @@ uniform bool hasNormal;
 uniform bool hasRoughness;
 uniform bool hasMetallic;
 uniform bool hasSpecular;
+uniform sampler2D occlusionImage;
+uniform bool hasOcclusion;
+uniform sampler2D studioImage;
+uniform sampler2D scatteringImage;
+uniform vec3 keyDirectionPbr;
+uniform float environmentIntensity;
+uniform float exposure;
+uniform bool parallelView;
 uniform vec3 eye;
 uniform highp int mode;
 uniform bool showGrid;
 uniform vec3 groundCenter;
 uniform float groundRadius;
 uniform int surfaceMode;
+${style ? 'uniform int styleSlot;\n' + style.source : ''}
 uniform vec3 towardCamera;
 uniform vec2 depthRange;
 out vec4 color;
+
+vec3 linearRgb(vec3 c) {
+    return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThanEqual(c, vec3(0.04045)));
+}
+
+vec3 displayRgb(vec3 rgb) {
+    mat3 inputMatrix = mat3(0.59719, 0.076, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
+    mat3 outputMatrix = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
+    vec3 v = inputMatrix * (rgb * exp2(exposure) / 0.6);
+    vec3 fit = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081);
+    vec3 c = clamp(outputMatrix * fit, 0.0, 1.0);
+    return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThanEqual(c, vec3(0.0031308)));
+}
+
+float room(vec3 ray, float roughness) {
+    float u = 0.5 + atan(ray.x, ray.z) / 6.28318530718;
+    float v = clamp(0.5 + asin(clamp(ray.y, -1.0, 1.0)) / 3.14159265359, 0.5/128.0, 127.5/128.0);
+    float lod = 5.0 * roughness * (2.0 - roughness);
+    float a = texture(studioImage, vec2(u, (floor(lod) + v) / 6.0)).r;
+    float b = texture(studioImage, vec2(u, (ceil(lod) + v) / 6.0)).r;
+    return (mix(exp2(5.0*a), exp2(5.0*b), fract(lod)) - 1.0) * environmentIntensity;
+}
+
 void main() {
     vec3 background = vec3(0.090, 0.102, 0.125);
     if (mode == 3) {
@@ -153,13 +208,39 @@ void main() {
         return;
     }
     vec3 n = normalize(surfaceNormal);
+    if (surfaceMode == 14 || surfaceMode == 15) {
+        if (singleSided && !gl_FrontFacing) { discard; }
+        if (surfaceUv.z < 0.5) { color = vec4(1.0, 0.0, 1.0, 1.0); return; }
+        vec2 uv = vec2(surfaceUv.x, 1.0 - surfaceUv.y);
+        vec4 ink = hasTexture ? texture(textureImage, uv) : vec4(1.0);
+        if (ink.a < alphaCutoff) { discard; }
+        vec3 paint = ink.rgb * surfacePaint;
+        if (surfaceMode == 15) {
+            vec3 facing = gl_FrontFacing ? n : -n;
+            float wrap = smoothstep(-0.62, 0.95, dot(facing, keyDirectionPbr));
+            vec3 wash = mix(vec3(0.59, 0.60, 0.81), vec3(1.15, 1.10, 1.01), wrap);
+            paint *= wash;
+        }
+        color = vec4(paint, 1.0);
+        return;
+    }
+    ${style ? `if (surfaceMode == 16) {
+        if (singleSided && !gl_FrontFacing) { discard; }
+        vec2 coords = vec2(surfaceUv.x, 1.0 - surfaceUv.y);
+        vec4 ink = hasTexture ? texture(textureImage, coords) : vec4(1.0);
+        if (ink.a < alphaCutoff) { discard; }
+        vec3 facing = gl_FrontFacing ? n : -n;
+        vec3 viewDir = parallelView ? towardCamera : normalize(eye - worldPosition);
+        color = vec4(atkShade(styleSlot, ink.rgb, surfacePaint, facing, viewDir, keyDirectionPbr, coords), 1.0);
+        return;
+    }` : ''}
     if (surfaceMode == 11) {
         if (singleSided && !gl_FrontFacing) { discard; }
         if (surfaceUv.z < 0.5) { color = vec4(1.0, 0.0, 1.0, 1.0); return; }
         vec2 coordinates = vec2(surfaceUv.x, 1.0 - surfaceUv.y);
         vec4 texel = hasTexture ? texture(textureImage, coordinates) : vec4(vec3(0.5), 1.0);
-        vec3 base = pow(texel.rgb * surfacePaint, vec3(2.2));
-        float roughness = clamp(hasRoughness ? texture(roughnessImage, coordinates).r : 0.65, 0.04, 1.0);
+        vec3 base = linearRgb(texel.rgb) * linearRgb(surfacePaint);
+        float roughness = clamp(hasRoughness ? texture(roughnessImage, coordinates).r : 0.65, 0.045, 1.0);
         float metallic = hasMetallic ? texture(metallicImage, coordinates).r : 0.0;
         vec3 specular = hasSpecular ? texture(specularImage, coordinates).rgb : vec3(0.04);
         vec3 dpdx = dFdx(worldPosition);
@@ -176,7 +257,7 @@ void main() {
             vec3 mapped = normalize(texture(normalImage, coordinates).xyz * 2.0 - 1.0);
             n = normalize(tangent * mapped.x + bitangent * mapped.y + n * mapped.z);
         }
-        vec3 viewDirection = normalize(eye - worldPosition);
+        vec3 viewDirection = parallelView ? towardCamera : normalize(eye - worldPosition);
         if (!gl_FrontFacing) { n = -n; }
         float pi = 3.141592653589793;
         float alphaSquared = roughness * roughness * roughness * roughness;
@@ -184,49 +265,46 @@ void main() {
         vec3 f0 = mix(specular, base, metallic);
         vec3 diffuseColor = base * (1.0 - metallic);
 
-        vec3 lights[3] = vec3[3](normalize(vec3(-3.0, 5.0, 4.0)), normalize(vec3(4.0, 2.0, 1.0)), normalize(vec3(1.0, 3.0, -4.0)));
-        float weights[3] = float[3](0.8, 0.27, 0.38);
+        vec2 brdf = texture(scatteringImage, vec2(roughness, viewFacing)).rg;
+        float energy = max(brdf.x + brdf.y, 0.0001);
+        vec3 compensation = 1.0 + f0 * (1.0 / energy - 1.0);
         vec3 direct = vec3(0.0);
-        for (int index = 0; index < 3; index++) {
-            float lightFacing = dot(n, lights[index]);
-            if (lightFacing <= 0.0) { continue; }
-            vec3 halfway = normalize(lights[index] + viewDirection);
+        float lightFacing = dot(n, keyDirectionPbr);
+        if (lightFacing > 0.0) {
+            vec3 halfway = normalize(keyDirectionPbr + viewDirection);
             float halfwayFacing = max(dot(n, halfway), 0.0);
             float viewHalfway = max(dot(viewDirection, halfway), 0.0);
             float spread = halfwayFacing * halfwayFacing * (alphaSquared - 1.0) + 1.0;
             float distribution = alphaSquared / (pi * spread * spread);
             float visibility = 0.5 / (lightFacing * sqrt(viewFacing * viewFacing * (1.0 - alphaSquared) + alphaSquared) + viewFacing * sqrt(lightFacing * lightFacing * (1.0 - alphaSquared) + alphaSquared));
             vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - viewHalfway, 5.0);
-            direct += ((1.0 - fresnel) * diffuseColor / pi + distribution * visibility * fresnel) * lightFacing * weights[index] * pi;
+            vec3 dielectric = specular + (1.0 - specular) * pow(1.0 - viewHalfway, 5.0);
+            direct = ((1.0 - dielectric) * diffuseColor / pi + distribution * visibility * fresnel * compensation) * lightFacing * 2.5;
         }
 
-        vec4 response = roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
-        float scaleBias = min(response.x * response.x, exp2(-9.28 * viewFacing)) * response.x + response.y;
-        vec2 environmentBrdf = vec2(-1.04, 1.04) * scaleBias + response.zw;
-        vec3 environmentSpecular = f0 * environmentBrdf.x + environmentBrdf.y;
+        vec3 singleScatter = f0 * brdf.x + brdf.y;
+        vec3 average = f0 + (1.0 - f0) / 21.0;
+        vec3 lost = (1.0 - energy) * average;
+        vec3 multiScatter = singleScatter * lost / (1.0 - lost);
+        vec3 dielectricSingle = specular * brdf.x + brdf.y;
+        vec3 dielectricLost = (1.0 - energy) * (specular + (1.0 - specular) / 21.0);
+        vec3 diffuse = diffuseColor * (1.0 - dielectricSingle / (1.0 - dielectricLost));
         vec3 reflected = reflect(-viewDirection, n);
-        float irradiance = mix(0.06, 0.26, n.y * 0.5 + 0.5);
-        float softbox = 0.05 + 0.85 * smoothstep(0.0, 0.7, reflected.y);
-        float radiance = mix(softbox, mix(0.06, 0.26, reflected.y * 0.5 + 0.5), roughness);
-        vec3 linearColor = direct + diffuseColor * irradiance * (1.0 - environmentSpecular) + radiance * environmentSpecular;
+        float irradiance = room(n, 1.0);
+        float radiance = room(normalize(mix(reflected, n, alphaSquared)), roughness);
+        float ao = hasOcclusion ? texture(occlusionImage, coordinates).r : 1.0;
+        float specularAo = clamp(pow(viewFacing + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
+        vec3 indirect = ao * diffuse * irradiance + specularAo * (radiance * singleScatter + irradiance * multiScatter);
         if (texel.a < alphaCutoff) { discard; }
-
-        vec3 mapped = linearColor;
-        float peak = max(mapped.r, max(mapped.g, mapped.b));
-        if (peak >= 0.76) {
-            float compressedPeak = 1.0 - 0.0576 / (peak - 0.52);
-            mapped *= compressedPeak / peak;
-            float desaturation = 1.0 - 1.0 / (0.15 * (peak - compressedPeak) + 1.0);
-            mapped = mix(mapped, vec3(compressedPeak), desaturation);
-        }
-        color = vec4(pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+        color = vec4(displayRgb(direct + indirect), 1.0);
         return;
     }
     if (surfaceMode == 10) { color = vec4(surfacePaint, 1.0); return; }
-    if (surfaceMode == 8 || surfaceMode == 9) {
+    if (surfaceMode == 8 || surfaceMode == 13 || surfaceMode == 9) {
         if (surfaceUv.z < 0.5) { color = vec4(1.0, 0.0, 1.0, 1.0); return; }
-        if (surfaceMode == 8) {
-            float odd = mod(floor(surfaceUv.x * 8.0) + floor(surfaceUv.y * 8.0), 2.0);
+        if (surfaceMode == 8 || surfaceMode == 13) {
+            float cells = surfaceMode == 13 ? 48.0 : 8.0;
+            float odd = mod(floor(surfaceUv.x * cells) + floor(surfaceUv.y * cells), 2.0);
             color = vec4(vec3(odd > 0.5 ? 48.0 / 255.0 : 224.0 / 255.0), 1.0);
         } else if (hasTexture) {
             ivec2 size = textureSize(textureImage, 0);
@@ -269,6 +347,17 @@ void main() {
     color = vec4(pow(mapped, vec3(1.0 / 2.2)), 1.0);
 }`;
 
+// Built-in style bindings reuse the original sampling and lighting modes.
+function styleMode(slot) {
+    switch (slot) {
+        case -1: return 11;
+        case -2: return 14;
+        case -3: return 15;
+        case -4: return 9;
+        default: return 16;
+    }
+}
+
 export class ModelViewer {
     constructor(canvas) {
         this.canvas = canvas;
@@ -277,7 +366,7 @@ export class ModelViewer {
 
         this.program = this.createProgram();
         this.locations = {};
-        for (const name of ['projection', 'camera', 'viewportSize', 'eye', 'mode', 'showGrid', 'groundCenter', 'groundRadius', 'surfaceMode', 'towardCamera', 'depthRange', 'textureImage', 'singleSided', 'hasTexture', 'alphaCutoff', 'normalImage', 'roughnessImage', 'metallicImage', 'specularImage', 'hasNormal', 'hasRoughness', 'hasMetallic', 'hasSpecular']) {
+        for (const name of ['styleSlot', 'projection', 'camera', 'viewportSize', 'eye', 'mode', 'showGrid', 'groundCenter', 'groundRadius', 'surfaceMode', 'towardCamera', 'depthRange', 'textureImage', 'singleSided', 'hasTexture', 'alphaCutoff', 'normalImage', 'roughnessImage', 'metallicImage', 'specularImage', 'hasNormal', 'hasRoughness', 'hasMetallic', 'hasSpecular', 'hasOcclusion', 'occlusionImage', 'studioImage', 'scatteringImage', 'keyDirectionPbr', 'environmentIntensity', 'exposure', 'parallelView']) {
             this.locations[name] = this.gl.getUniformLocation(this.program, name);
         }
         this.mesh = null;
@@ -303,13 +392,16 @@ export class ModelViewer {
         this.turntable = false;
         this.wireframe = false;
         this.displayMode = 'shaded';
+        this.lightDirection = 128;
+        this.exposure = -0.6;
+        this.environmentIntensity = 0.5;
         this.depthPoints = [];
         this.posedVertices = null;
         this.poseEdgesDirty = false;
         this.hiddenObjects = new Set();
         this.groups = [];
         this.textures = new Map();
-        this.fallbackTexture = this.createTexture(1, 1, new Uint8Array([255, 255, 255, 255]));
+        this.createDefaults();
         this.vertexOwners = new Map();
         this.dirty = true;
         this.disposed = false;
@@ -338,12 +430,46 @@ export class ModelViewer {
         this.gl.deleteProgram(this.program);
         for (const texture of this.textures.values()) { this.deleteTexture(texture); }
         this.gl.deleteTexture(this.fallbackTexture);
+        this.gl.deleteTexture(this.studioTexture);
+        this.gl.deleteTexture(this.scatteringTexture);
     }
 
-    createProgram() {
+    createDefaults() {
+        this.fallbackTexture = this.createTexture(1, 1, new Uint8Array([255, 255, 255, 255]));
         const gl = this.gl;
+        this.studioTexture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, this.studioTexture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 768, 0, gl.RED, gl.UNSIGNED_BYTE, inlinePixels(studioPixels));
+
+        this.scatteringTexture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, this.scatteringTexture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 16, 16, 0, gl.RG, gl.UNSIGNED_BYTE, inlinePixels(dfg));
+    }
+
+    setStyle(style) {
+        if (this.style?.source !== style?.source) {
+            const next = this.createProgram(style);
+            this.gl.deleteProgram(this.program);
+            this.program = next;
+            for (const name of Object.keys(this.locations)) {
+                this.locations[name] = this.gl.getUniformLocation(next, name);
+            }
+        }
+        this.style = style;
+        this.dirty = true;
+    }
+
+    createProgram(style = this.style) {
+        const gl = this.gl;
+        const fragment = fragmentSource(style);
         const shaders = [];
-        for (const [type, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragmentSource]]) {
+        for (const [type, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragment]]) {
             const shader = gl.createShader(type);
             gl.shaderSource(shader, source);
             gl.compileShader(shader);
@@ -352,6 +478,10 @@ export class ModelViewer {
         }
         const program = gl.createProgram();
         for (const shader of shaders) { gl.attachShader(program, shader); }
+        // Preserve VAO layouts across style swaps and context restoration.
+        for (const [index, name] of ['position','normal','faceColor','objectColor','collectionColor','uvCoordinate','vertexColor'].entries()) {
+            gl.bindAttribLocation(program, index, name);
+        }
         gl.linkProgram(program);
         for (const shader of shaders) { gl.deleteShader(shader); }
         if (gl.getProgramParameter(program, gl.LINK_STATUS) === false) { throw new Error(gl.getProgramInfoLog(program)); }
@@ -394,14 +524,20 @@ export class ModelViewer {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter === 'linear' ? gl.LINEAR : gl.NEAREST);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        if (ArrayBuffer.isView(pixels)) {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        } else {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        }
         if (filter === 'linear') { gl.generateMipmap(gl.TEXTURE_2D); }
         return texture;
     }
 
     syncTextures(mesh) {
+        // The restoration handler rebuilds the mesh and starts the uploads.
+        if (this.contextLost) { return; }
         for (const [name, texture] of this.textures) {
-            if (JSON.stringify(mesh.textures?.[name]) !== texture.key) {
+            if (!matchesTexture(texture.source, mesh.textures?.[name])) {
                 this.deleteTexture(texture);
                 this.textures.delete(name);
             }
@@ -409,20 +545,46 @@ export class ModelViewer {
         for (const [name, texture] of Object.entries(mesh.textures || {})) {
             if (this.textures.has(name) === true) { continue; }
 
-            const bytes = Uint8Array.from(atob(texture.rgba_base64), character => character.charCodeAt(0));
-            const handle = this.createTexture(texture.width, texture.height, bytes, texture.filter);
-            const maps = {};
-            for (const channel of ['normal', 'roughness', 'metallic', 'specular']) {
-                if (texture.maps?.[channel] === undefined) { continue; }
-                const pixels = Uint8Array.from(atob(texture.maps[channel]), character => character.charCodeAt(0));
-                maps[channel] = this.createTexture(texture.width, texture.height, pixels, texture.filter);
+            const entry = { source: { ...texture, maps: { ...texture.maps } }, maps: {}, singleSided: texture.double_sided === false,
+                opacity: texture.opacity ?? 1, alphaCutoff: texture.alpha_cutoff ?? -1, controller: new AbortController() };
+            this.textures.set(name, entry);
+            const jobs = [this.loadImage(entry, texture.rgba_base64, entry, 'handle')];
+            for (const channel of textureChannels) {
+                const image = texture.maps?.[channel];
+                if (image !== undefined) { jobs.push(this.loadImage(entry, image, entry.maps, channel)); }
             }
-            this.textures.set(name, { handle, maps, singleSided: texture.double_sided === false, opacity: texture.opacity ?? 1, alphaCutoff: texture.alpha_cutoff ?? -1, key: JSON.stringify(texture) });
+            entry.ready = Promise.all(jobs).catch(error => {
+                if (entry.controller.signal.aborted || this.contextLost) { return; }
+                this.canvas.dispatchEvent(new CustomEvent('viewer-error', { detail: 'Texture ' + name + ': ' + error.message }));
+            });
+        }
+        this.texturesReady = Promise.all([...this.textures.values()].map(texture => texture.ready));
+    }
+
+    async loadImage(entry, image, target, key) {
+        const { width, height, filter } = entry.source;
+        if (typeof image === 'string') {
+            target[key] = this.createTexture(width, height, inlinePixels(image), filter);
+            return;
+        }
+        if (!/^textures\/[a-f0-9]{64}\.png$/.test(image?.file)) { throw new Error('Invalid texture reference'); }
+        const { signal } = entry.controller;
+        const response = await fetch('/' + image.file + this.textureQuery, { signal });
+        if (!response.ok) { throw new Error('Could not load ' + image.file); }
+        const bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+        try {
+            if (signal.aborted || this.contextLost) { return; }
+            if (bitmap.width !== width || bitmap.height !== height) { throw new Error('Unexpected image dimensions'); }
+            target[key] = this.createTexture(width, height, bitmap, filter);
+            this.dirty = true;
+        } finally {
+            bitmap.close();
         }
     }
 
     deleteTexture(texture) {
-        this.gl.deleteTexture(texture.handle);
+        texture.controller.abort();
+        if (texture.handle) { this.gl.deleteTexture(texture.handle); }
         for (const handle of Object.values(texture.maps || {})) { this.gl.deleteTexture(handle); }
     }
 
@@ -693,6 +855,10 @@ export class ModelViewer {
         canvas.addEventListener('webglcontextlost', event => {
             event.preventDefault();
             this.contextLost = true;
+            this.texturesReady = new Promise(resolve => {
+                canvas.addEventListener('viewer-restored', () => resolve(this.mesh ? this.texturesReady : undefined), { once: true });
+            });
+            for (const texture of this.textures.values()) { texture.controller.abort(); }
             canvas.dispatchEvent(new CustomEvent('viewer-error', { detail: 'Graphics context lost. Waiting for the browser to restore it…' }));
         }, options);
         canvas.addEventListener('webglcontextrestored', () => {
@@ -705,7 +871,7 @@ export class ModelViewer {
             this.formGuideGeometry = null;
             this.contextLost = false;
             this.textures.clear();
-            this.fallbackTexture = this.createTexture(1, 1, new Uint8Array([255, 255, 255, 255]));
+            this.createDefaults();
             if (this.mesh !== null) { this.setMesh(this.mesh); }
             canvas.dispatchEvent(new CustomEvent('viewer-restored'));
         }, options);
@@ -754,7 +920,7 @@ export class ModelViewer {
 
     render() {
         const gl = this.gl;
-        const modes = { shaded: 0, topology: 0, normals: 1, depth: 2, silhouette: 3, orientation: 4, face_ids: 5, object_ids: 6, collection_ids: 7, uv_checker: 8, textured: 9, vertex_colors: 10, material: 11, vertex_color_shaded: 12 };
+        const modes = { style: this.style ? 16 : 11, shaded: 0, topology: 0, normals: 1, depth: 2, silhouette: 3, orientation: 4, face_ids: 5, object_ids: 6, collection_ids: 7, uv_checker: 8, uv_fine: 13, painted: 14, painted_soft: 15, textured: 9, vertex_colors: 10, material: 11, vertex_color_shaded: 12 };
         const surfaceMode = modes[this.displayMode] ?? 0;
         const background = this.displayMode === 'depth' ? [0, 0, 0] : this.displayMode === 'silhouette' ? [1, 1, 1] : [0.090, 0.102, 0.125];
         gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -770,19 +936,34 @@ export class ModelViewer {
         const aspect = this.canvas.width / this.canvas.height;
         const projection = this.orthographic ? orthographic(this.distance * Math.tan(Math.PI / 8), aspect, -far, far) : perspective(Math.PI / 4, aspect, near, far);
         gl.useProgram(this.program);
+        gl.activeTexture(gl.TEXTURE7);
+        gl.bindTexture(gl.TEXTURE_2D, this.scatteringTexture);
+        gl.uniform1i(this.locations.scatteringImage, 7);
+        gl.activeTexture(gl.TEXTURE6);
+        gl.bindTexture(gl.TEXTURE_2D, this.studioTexture);
+        gl.uniform1i(this.locations.studioImage, 6);
+        if (surfaceMode === 11 || surfaceMode === 15 || surfaceMode === 16) {
+            const angle = this.lightDirection * Math.PI / 180;
+            gl.uniform3fv(this.locations.keyDirectionPbr, [0.8 * Math.cos(angle), 0.8 * Math.sin(angle), 0.6]);
+            gl.uniform1f(this.locations.environmentIntensity, this.environmentIntensity);
+            gl.uniform1f(this.locations.exposure, this.exposure);
+            gl.uniform1i(this.locations.parallelView, this.orthographic);
+            gl.uniform3fv(this.locations.towardCamera, eye.map((value, axis) => (value - this.target[axis]) / this.distance));
+        }
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.fallbackTexture);
         gl.uniform1i(this.locations.textureImage, 0);
         gl.uniform1i(this.locations.hasTexture, false);
         gl.uniform1f(this.locations.alphaCutoff, -1);
-        for (const name of ['hasNormal', 'hasRoughness', 'hasMetallic', 'hasSpecular']) { gl.uniform1i(this.locations[name], false); }
+        for (const name of ['hasNormal', 'hasRoughness', 'hasMetallic', 'hasSpecular', 'hasOcclusion']) { gl.uniform1i(this.locations[name], false); }
         gl.uniformMatrix4fv(this.locations.projection, false, projection);
         gl.uniformMatrix4fv(this.locations.camera, false, camera);
         gl.uniform3fv(this.locations.eye, eye);
         gl.uniform1i(this.locations.showGrid, this.grid);
         gl.uniform3fv(this.locations.groundCenter, this.bounds.center);
         gl.uniform1f(this.locations.groundRadius, this.bounds.radius);
-        gl.uniform1i(this.locations.surfaceMode, surfaceMode);
+        gl.uniform1i(this.locations.surfaceMode, surfaceMode === 16 ? styleMode(this.style.default) : surfaceMode);
+        gl.uniform1i(this.locations.styleSlot, this.style?.default ?? -1);
         if (this.displayMode === 'depth') {
             const towardCamera = [Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch)];
             let minimumDepth = Infinity;
@@ -803,7 +984,8 @@ export class ModelViewer {
         }
         gl.enable(gl.DEPTH_TEST);
         gl.disable(gl.CULL_FACE);
-        const litSurface = surfaceMode === 0 || surfaceMode === 11 || surfaceMode === 12;
+        const baseMode = surfaceMode === 16 ? styleMode(this.style.default) : surfaceMode;
+        const litSurface = [0, 11, 12, 15, 16].includes(baseMode);
         if (litSurface === true && eye[1] > this.bounds.groundY) {
             const groundProjection = this.orthographic ? projection : perspective(Math.PI / 4, aspect, this.bounds.radius * 0.001, far);
             gl.uniformMatrix4fv(this.locations.projection, false, groundProjection);
@@ -948,13 +1130,19 @@ export class ModelViewer {
 
     drawGroup(mode, edges, group) {
         if (edges === false) {
+            if (this.displayMode === 'style' && this.style) {
+                const { bindings } = this.style;
+                const slot = Object.hasOwn(bindings, group.texture) ? bindings[group.texture] : this.style.default;
+                this.gl.uniform1i(this.locations.surfaceMode, styleMode(slot));
+                this.gl.uniform1i(this.locations.styleSlot, slot);
+            }
             const texture = this.textures.get(group.texture);
             this.gl.activeTexture(this.gl.TEXTURE0);
             this.gl.bindTexture(this.gl.TEXTURE_2D, texture?.handle || this.fallbackTexture);
-            this.gl.uniform1i(this.locations.hasTexture, texture !== undefined);
+            this.gl.uniform1i(this.locations.hasTexture, texture?.handle !== undefined);
             this.gl.uniform1i(this.locations.singleSided, texture?.singleSided === true);
             this.gl.uniform1f(this.locations.alphaCutoff, texture?.alphaCutoff ?? -1);
-            for (const [index, channel] of ['normal', 'roughness', 'metallic', 'specular'].entries()) {
+            for (const [index, channel] of textureChannels.entries()) {
                 const handle = texture?.maps?.[channel];
                 const title = channel[0].toUpperCase() + channel.slice(1);
                 this.gl.activeTexture(this.gl.TEXTURE0 + index + 1);

@@ -100,8 +100,11 @@ impl Prepared {
     pub fn new(texture: &Texture) -> Result<Self, String> {
         let linear = texture.filter == Some(crate::uv::Filter::Linear);
         let mut maps = BTreeMap::new();
-        for name in ["base_color", "normal", "roughness", "metallic", "specular"] {
-            let pixels = crate::painting::map_pixels(texture, name)?;
+        for name in ["base_color", "normal", "roughness", "metallic", "specular", "occlusion"] {
+            if name == "occlusion" && !texture.maps.contains_key(name) {
+                continue;
+            }
+            let pixels = crate::texture_channels::map_pixels(texture, name)?;
             let mut levels = vec![Level {
                 width: texture.width,
                 height: texture.height,
@@ -176,6 +179,8 @@ pub(super) fn frame(points: [[f64; 3]; 3], uvs: [[f64; 2]; 3]) -> Option<[[f64; 
 pub(super) struct Studio {
     yaw: (f64, f64),
     gain: f64,
+    light: [f64; 3],
+    environment: f64,
 }
 
 impl Studio {
@@ -197,8 +202,13 @@ impl Studio {
 
     pub(super) fn parse(request: &serde_json::Value) -> Result<Self, String> {
         let angle = request.get("light_yaw").map_or(Ok(0.0), |v| v.as_f64().ok_or("expected light_yaw in degrees"))?;
-        let stops = request.get("exposure").map_or(Ok(0.0), |v| v.as_f64().filter(|x| x.abs() <= 6.).ok_or("exposure must be -6..6 stops"))?;
-        Ok(Self { yaw: angle.to_radians().sin_cos(), gain: stops.exp2() })
+        let stops = request.get("exposure").map_or(Ok(-0.6), |v| v.as_f64().filter(|x| x.abs() <= 6.).ok_or("exposure must be -6..6 stops"))?;
+        let direction = request.get("light_direction").map_or(Ok(128.0), |v| v.as_f64().ok_or("expected light_direction in degrees"))?;
+        let environment = request.get("environment_intensity").map_or(Ok(0.5), |v| v.as_f64().filter(|x| (0.0..=3.0).contains(x)).ok_or("environment_intensity must be 0..3"))?;
+        let (s, c) = angle.to_radians().sin_cos();
+        let (y, x) = direction.to_radians().sin_cos();
+        let light = [0.8*x*c + 0.6*s, 0.8*y, 0.6*c - 0.8*x*s];
+        Ok(Self { yaw: (s,c), gain: stops.exp2(), light, environment })
     }
 }
 
@@ -220,8 +230,8 @@ pub(super) fn shade(
         })
     };
     let base = sample("base_color", [0.5; 3]);
-    let base: [f64; 3] = std::array::from_fn(|axis| (base[axis] * paint[axis]).powf(2.2));
-    let roughness = sample("roughness", [0.65; 3])[0].clamp(0.04, 1.0);
+    let base: [f64; 3] = std::array::from_fn(|axis| studio::linear(base[axis]) * studio::linear(paint[axis]));
+    let roughness = sample("roughness", [0.65; 3])[0].clamp(0.045, 1.0);
     let metallic = sample("metallic", [0.0; 3])[0];
     let specular = sample("specular", [0.04; 3]);
     let mut n = normal;
@@ -251,19 +261,12 @@ pub(super) fn shade(
         std::array::from_fn(|axis| specular[axis] * (1.0 - metallic) + base[axis] * metallic);
     let diffuse_color = base.map(|channel| channel * (1.0 - metallic));
 
+    let [scale, bias] = studio::scattering(roughness, view_facing);
+    let energy = (scale + bias).max(0.0001);
     let mut direct = [0.0; 3];
-    for (direction, weight) in [
-        ([-3.0, 5.0, 4.0], 0.8),
-        ([4.0, 2.0, 1.0], 0.27),
-        ([1.0, 3.0, -4.0], 0.38),
-    ] {
-        let (s, c) = studio.yaw;
-        let [x, y, z] = direction;
-        let light = unit([x*c + z*s, y, z*c - x*s]);
-        let light_facing = dot(n, light);
-        if light_facing <= 0.0 {
-            continue;
-        }
+    let light = studio.light;
+    let light_facing = dot(n, light);
+    if light_facing > 0.0 {
         let halfway = unit(std::array::from_fn(|axis| light[axis] + view[axis]));
         let halfway_facing = dot(n, halfway).max(0.0);
         let view_halfway = dot(view, halfway).max(0.0);
@@ -276,53 +279,37 @@ pub(super) fn shade(
                     * (light_facing * light_facing * (1.0 - alpha_squared) + alpha_squared).sqrt());
         for axis in 0..3 {
             let fresnel = f0[axis] + (1.0 - f0[axis]) * (1.0 - view_halfway).powi(5);
-            let reflectance =
-                (1.0 - fresnel) * diffuse_color[axis] / pi + distribution * visibility * fresnel;
-            direct[axis] += reflectance * light_facing * weight * pi;
+            let dielectric = specular[axis] + (1.0 - specular[axis]) * (1.0 - view_halfway).powi(5);
+            let compensation = 1.0 + f0[axis] * (1.0 / energy - 1.0);
+            let reflectance = (1.0 - dielectric) * diffuse_color[axis] / pi
+                + distribution * visibility * fresnel * compensation;
+            direct[axis] += reflectance * light_facing * 2.5;
         }
     }
 
-    let response = [
-        1.0 - roughness,
-        0.0425 - 0.0275 * roughness,
-        1.04 - 0.572 * roughness,
-        0.022 * roughness - 0.04,
-    ];
-    let scale_bias =
-        (response[0] * response[0]).min((-9.28 * view_facing).exp2()) * response[0] + response[1];
-    let environment_brdf = [
-        -1.04 * scale_bias + response[2],
-        1.04 * scale_bias + response[3],
-    ];
-    let reflected_height = 2.0 * dot(n, view) * n[1] - view[1];
-    let irradiance = 0.06 + 0.2 * (n[1] * 0.5 + 0.5);
-    let softbox = 0.05 + 0.85 * smoothstep(0.0, 0.7, reflected_height);
-    let blurred = 0.06 + 0.2 * (reflected_height * 0.5 + 0.5);
-    let radiance = softbox + (blurred - softbox) * roughness;
-    let linear: [f64; 3] = std::array::from_fn(|axis| {
-        let environment_specular = f0[axis] * environment_brdf[0] + environment_brdf[1];
-        direct[axis]
-            + diffuse_color[axis] * irradiance * (1.0 - environment_specular)
-            + radiance * environment_specular
-    });
-
-    let mut mapped = linear.map(|c| c * studio.gain);
-    let peak = mapped.into_iter().fold(f64::NEG_INFINITY, f64::max);
-    if peak >= 0.76 {
-        let compressed_peak = 1.0 - 0.0576 / (peak - 0.52);
-        let desaturation = 1.0 - 1.0 / (0.15 * (peak - compressed_peak) + 1.0);
-        mapped = mapped.map(|channel| {
-            let compressed = channel * compressed_peak / peak;
-            compressed + (compressed_peak - compressed) * desaturation
-        });
+    let mut reflected = std::array::from_fn(|i| 2.0 * dot(n, view) * n[i] - view[i]);
+    for i in 0..3 {
+        reflected[i] += (n[i] - reflected[i]) * alpha_squared;
     }
-
-    mapped.map(|channel| {
-        (channel.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0)
-            .round()
-            .clamp(0.0, 255.0) as u8
-    })
+    let ao = material.filter(|m| m.maps.contains_key("occlusion"))
+        .map_or(1.0, |m| m.sample("occlusion", uv, lod)[0]);
+    let irradiance = studio::room(n, 1.0) * studio.environment;
+    let radiance = studio::room(unit(reflected), roughness) * studio.environment;
+    let specular_ao = ((view_facing + ao).powf((-16.0 * roughness - 1.0).exp2()) - 1.0 + ao).clamp(0.0, 1.0);
+    let linear = std::array::from_fn(|axis| {
+        let lost = |f: f64| (1.0 - energy) * (f + (1.0 - f) / 21.0);
+        let single = f0[axis] * scale + bias;
+        let multiple = single * lost(f0[axis]) / (1.0 - lost(f0[axis]));
+        let dielectric = (specular[axis] * scale + bias) / (1.0 - lost(specular[axis]));
+        let diffuse = diffuse_color[axis] * (1.0 - dielectric);
+        let indirect = ao * diffuse * irradiance + specular_ao * (radiance * single + irradiance * multiple);
+        (direct[axis] + indirect) * studio.gain
+    });
+    studio::display(linear)
 }
+
+#[path = "studio.rs"]
+mod studio;
 
 fn smoothstep(edge0: f64, edge1: f64, value: f64) -> f64 {
     let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);

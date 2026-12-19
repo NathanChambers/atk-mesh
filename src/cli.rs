@@ -43,10 +43,11 @@ fn main() {
             "interfaces": {"schema":1,"args":["--interfaces","SESSION"],"root":"cwd"},
             "exchange": {
                 "schema": 1,
-                "inputs": [{"format":"image/png","command":"texture_import","mode":"file","usage":"Stage a nonanimated PNG inside the Mesh workspace, pass relative path. Maximum 1024x1024 and 8 MiB. Requires editor."},
+                "inputs": [{"format":"atk/material-v1","command":"material_import","mode":"snapshot","usage":"Import from the same project with session and material_revision. Requires packed ORM. Use a new name or replace:true with current Mesh revision."},
+                    {"format":"image/png","command":"texture_import","mode":"file","usage":"Stage a nonanimated PNG inside the Mesh workspace, pass relative path. Maximum 4096x4096 and 80 MiB. Requires editor."},
                     {"format":"atk/cad-snapshot-v1","command":"import_obj","mode":"adapter","usage":"Use the CAD adapter, not raw JSON. Converts Z-up mm to Y-up metres and retains placement names."},
                     {"format":"atk/registered-contours-v1","command":"extrude_polygon","mode":"mapping","usage":"Map a simple closed contour to points, use its axis and supply depth in metres. Handle holes separately."}],
-                "outputs": [{"format":"image/png","command":"capture","usage":"Use editor port and --output preview.png"}]
+                "outputs": [{"format":"atk/material-source-v1","command":"material_source","usage":"Supply the Mesh revision and texture or UV scope, then call texture_from_mesh in Materials."},{"format":"image/png","command":"capture","usage":"Use editor port and --output preview.png"}]
             },
             "discovery": {"schema":1,"args":["--discover"],"root":"cwd"},
             "schema": 1,
@@ -273,7 +274,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
         }
         let fixed_port = if session.is_none() { Some(read_port()?) } else { None };
         let tools = mesh_mcp::catalog(compact);
-        return Ok(mcp::serve("atk-mesh", &tools, batch_guidance, |name, arguments| {
+        return Ok(mcp::serve("atk-mesh", &tools, batch_guidance, |name, arguments, params| {
             if name == "mesh_schema" {
                 return mesh_mcp::schema(arguments);
             }
@@ -292,7 +293,21 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
                     lease["result"]["port"].as_u64().ok_or("missing managed editor port")? as u16
                 }
             };
-            mesh_mcp::call(name, arguments, port, timeout)
+            let summarize = compact && params["_meta"]["atk-mesh/raw"] != true;
+            // Keep the overlay inline and compact the selection only after resolving the pick.
+            let mut pick;
+            let input = if summarize && name == "pick" && arguments.get("response").is_none() {
+                pick = arguments.clone();
+                pick["response"] = json!("full");
+                &pick
+            } else {
+                arguments
+            };
+            let mut reply = mesh_mcp::call(name, input, port, timeout)?;
+            if summarize {
+                mesh_mcp::compact_feedback(name, &params["arguments"], &mut reply);
+            }
+            Ok(reply)
         })?);
     }
 
@@ -491,7 +506,12 @@ fn execute_mcp_tool(name: &str, arguments: &Value, port: u16, timeout: Option<Du
         return request_json("POST", route, Some(&request), port, timeout);
     }
     let mut request = if name == "batch" {
-        json!(mcp::batch_commands(arguments)?)
+        let commands = mcp::batch_commands(arguments)?;
+        if ["compact", "save_once", "summary"].iter().any(|key| arguments.get(key).is_some()) {
+            mcp::native_command(name, arguments)?
+        } else {
+            json!(commands)
+        }
     } else {
         mcp::native_command(name, arguments)?
     };
@@ -627,6 +647,7 @@ fn write_requested_output(
             return Err(format!("artifact could not be saved: {error}").into());
         }
         let result = &response["result"];
+        let binary_output=if request["command"]=="capture" && request["sheet"]["animated"]==true{Some("webp")}else{binary_output};
         let png_output = std::path::Path::new(path)
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));

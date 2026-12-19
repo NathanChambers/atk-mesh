@@ -138,12 +138,29 @@
       },
       {
         "name": "animation_set",
-        "description": "Save a named animation clip with optional shared curve data.",
+        "description": "Transfer a workspace reference or author sparse clip.motion prop grips, mixes, poses, gait and moving IK or supply raw tracks. Read help topic motion-authoring.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "transfer":{"type":"object","description":"Read motion-authoring. For walk/run set contacts:true for full-body transfer with sole correction. Omit for direct FK. Explicit speed or stance requests procedural leg replacement. Workspace project path, clip, optional phase or phases, samples and step."},
             "clip": {
-              "type": "object"
+              "type": "object",
+              "description": "Duration in seconds, looping and either motion or tracks. Motion phases are normalized.",
+              "properties": {
+                "duration":{"type":"number"},
+                "looping":{"type":"boolean"},
+                "motion":{"type":"object","properties":{
+                  "prop":{"type":"object","description":"Shared prop bone, keys and named grips. See motion-authoring."},"mixes":{"type":"array","items":{"type":"object"}},
+                  "fps":{"type":"integer","minimum":1,"maximum":240},
+                  "poses":{"type":"array","items":{"type":"object","properties":{"phase":{"type":"number"},"label":{"type":"string"},"arms":{"type":"object","description":"L and R triples in degrees [swing back, bend forward, spread outward] relative to hanging arms."},"rotations":{"type":"object"},"translations":{"type":"object"},"rotation_rates":{"type":"object"},"translation_rates":{"type":"object"}}}},
+                  "layers":{"type":"array","items":{"type":"object"}},"correctives":{"type":"object"},"arm_chains":{"type":"object","description":"Optional L/R name pairs [upper arm, forearm]."},
+                  "lag":{"type":"object"},
+                  "ik":{"type":"array","items":{"type":"object","required":["chain","pole","targets"]}},
+                  "gait":{"type":"object","required":["stride","stance"],"description":"Y-up +Z in-place travel per cycle and planted fraction. Optional left/right chains, pelvis, width, lift, sink, bounce, sway, floor, roll, heel and toe."}
+                }},
+                "tracks":{"type":"object"},
+                "interpolation":{"type":"object"}
+              }
             },
             "name": {
               "type": "string"
@@ -152,10 +169,7 @@
               "type": "object"
             }
           },
-          "required": [
-            "name",
-            "clip"
-          ]
+          "required": ["name"]
         }
       },
       {
@@ -205,10 +219,14 @@
       },
       {
         "name": "animation_update",
-        "description": "Update a named clip's duration or looping flag.",
+        "description": "Use pose to pin and edit, block to sample editable keys, retime to move beats. Update duration or looping. Merge motion_patch into an authored source and rebake. Use detach:true alone to keep only raw tracks.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "pose":{"type":"object"},"block":{"type":"array","items":{"type":"number"}},
+            "retime":{"type":"object"},
+            "motion_patch":{"type":"object"},
+            "detach":{"type":"boolean"},
             "duration": {
               "type": "number"
             },
@@ -257,6 +275,9 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "compact": {"type":"boolean","description":"Return shared result fields once in common_result."},
+            "summary": {"type":"boolean","description":"Return completed count, revision, counts and validation for revolve, sweep, object_create_box, object_add_box, uv_project, texture_assign, texture_assign_many and material_import. Pair with save_once for one inspection."},
+            "save_once": {"type":"boolean","description":"Save successful edits together at batch exit, including on step failure. Debug sessions still save per step."},
             "commands": {
               "type": "array",
               "minItems": 1,
@@ -404,8 +425,11 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "sheet":{"type":"object","description":"Pose sheet or animated WebP. Auto-fits all frames unless center or zoom is supplied. Width and height apply per frame.","properties":{"animated":{"type":"boolean"},"speed":{"type":"number"},"support":{"type":"boolean"},"curve":{"type":"string"},"compare":{"type":"string"},"frames":{"type":"integer"},"columns":{"type":"integer"},"start":{"type":"number"},"end":{"type":"number"},"onion":{"type":"boolean"},"trails":{"type":"array","items":{"type":"string"}}}},
+            "light_direction": {"type":"number","default":128,"description":"Material key direction in degrees in the XY plane"},
+            "environment_intensity": {"type":"number","minimum":0,"maximum":3,"default":0.5},
             "light_yaw": {"type":"number","description":"Material studio lighting rotation in degrees"},
-            "exposure": {"type":"number","description":"Material studio exposure in stops (-6..6)"},
+            "exposure": {"type":"number","description":"Material studio exposure in stops (-6..6, default -0.6)"},
             "form_guides": {"oneOf":[{"type":"boolean"},{"type":"array","items":{"type":"string"}}]},
             "landmark_pairs": {"type":"array","maxItems":32,"items":{"type":"object","required":["target","actual"],"properties":{"target":{"type":"string"},"actual":{"type":"string"}}}},
             "subdivision": {
@@ -932,7 +956,7 @@
       },
       {
         "name": "extrude_polygon",
-        "description": "name (or destination object), points:[[u,v],...], positive depth, optional axis, center, origin, bevel, bevel_segments (1â€“16, default 3), holes. Require 0 <= bevel < depth/2 (strict upper bound; default 0).",
+        "description": "name (or destination object), points:[[u,v],...], positive depth, optional axis, center, origin, bevel, bevel_segments (1ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“16, default 3), holes. Require 0 <= bevel < depth/2 (strict upper bound; default 0).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1114,10 +1138,11 @@
       },
       {
         "name": "import_fbx",
-        "description": "path inside the active model workspace Append static binary or ASCII FBX polygon geometry as editable objects, undoable; preserves existing geometry and IDs",
+        "description": "path inside the active model workspace Inspect takes, import static polygons, skinned character or animation. See motion-authoring.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "mode":{"enum":["static","inspect","character","animation"]},"clips":{"type":"array","items":{"type":"object"}},"meshes":{"type":"array","items":{"type":"string"}},
             "path": {
               "type": "string"
             }
@@ -1847,6 +1872,9 @@
             "object"
           ],
           "properties": {
+            "footprint": {"type":"object","description":"Rectangular patch on one object half. Set side (+Z, -Z, +X, -X, +Y, -Y), center and size in remaining XYZ axes. Use with depth."},
+            "depth": {"type":"number","description":"Positive inward distance. Fits the rim to footprint size and offsets the curved floor."},
+            "transition": {"type":"number","description":"Optional positive ramp width in world units, less than half the smaller dimension. Defaults to one edge ring."},
             "slide": {
               "type": "number"
             },
@@ -2372,10 +2400,16 @@
       },
       {
         "name": "query_animation",
-        "description": "Page through clips, tracks or a track's exact keyframes.",
+        "description": "Page clips, tracks or keys. Use kind quality for sampled grip, wrist, balance and continuity diagnostics. Use kind analysis for reference comparison. Use kind fbx for original curves or strain for deformation. With clip, request kind source for editable motion or kind motion to inspect paths, contact drift, rhythm and loop errors.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "compare":{"type":"string"},"path":{"type":"string"},
+            "fps":{"type":"integer","minimum":1,"maximum":240},"velocity":{"type":"array"},"prop":{"type":"object"},"height":{"type":"number"},
+            "kind":{"enum":["source","motion","strain","fbx","analysis","quality"]},
+            "samples":{"type":"integer","minimum":2,"maximum":240},
+            "paths":{"type":"boolean"},
+            "bones":{"type":"array","items":{"type":"string"}},
             "bone": {
               "type": "string"
             },
@@ -2507,6 +2541,7 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "if_revision": {"type":"integer","description":"For objects, return unchanged when this same-session query is cached at this revision."},
             "collection": {},
             "ids": {
               "type": "array",
@@ -2601,6 +2636,7 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "kind":{"enum":["roles"]},
             "response": {
               "type": "string",
               "enum": [
@@ -2634,44 +2670,6 @@
               "type": "integer"
             },
             "region": {}
-          }
-        }
-      },
-      {
-        "name": "query_texture_layers",
-        "description": "texture, optional revision, offset, limit (1â€“256, default 32). Exact layer metadata and masks, image dimensions without pixel payloads, channel names and height-to-normal settings.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "limit": {
-              "type": "integer"
-            },
-            "offset": {
-              "type": "integer"
-            },
-            "revision": {
-              "type": "integer"
-            },
-            "texture": {}
-          }
-        }
-      },
-      {
-        "name": "query_texture_masks",
-        "description": "texture, optional revision, offset, limit. Exact paged definitions in name order, including references, filters and transform.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "limit": {
-              "type": "integer"
-            },
-            "offset": {
-              "type": "integer"
-            },
-            "revision": {
-              "type": "integer"
-            },
-            "texture": {}
           }
         }
       },
@@ -3265,7 +3263,7 @@
       },
       {
         "name": "revolve",
-        "description": "name (or destination object), profile, segments (8â€“512), optional axis (X/Y/Z, default Y), center, origin, start (degrees), sweep (greater than 0, at most 360), closed_profile. Creates shared rings, welded poles and a welded full-sweep seam.",
+        "description": "name (or destination object), profile, segments (8ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“512), optional axis (X/Y/Z, default Y), center, origin, start (degrees), sweep (greater than 0, at most 360), closed_profile. Creates shared rings, welded poles and a welded full-sweep seam.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3308,10 +3306,11 @@
       },
       {
         "name": "rig_rotation_limits_set",
-        "description": "Assign bone rotation limits on the rig.",
+        "description": "Set rig swing/twist limits and optional limb preferences. Read motion-authoring.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "preferences":{"type":"object"},
             "limits": {
               "type": "object"
             }
@@ -3324,13 +3323,12 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "roles":{"type":"object"},
             "rig": {
               "type": "object"
             }
           },
-          "required": [
-            "rig"
-          ]
+          "required": []
         }
       },
       {
@@ -3428,10 +3426,12 @@
       },
       {
         "name": "select_box",
-        "description": "Select vertices within inclusive XYZ bounds.",
+        "description": "Select by inclusive XYZ min/max or object and rectangular footprint on one half of its bounds.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "object": {"type":"integer"},
+            "footprint": {"type":"object","description":"side (+Z, -Z, +X, -X, +Y, -Y), center and size as pairs in remaining XYZ axes."},
             "max": {
               "type": "array",
               "items": {
@@ -3458,10 +3458,7 @@
               ]
             }
           },
-          "required": [
-            "min",
-            "max"
-          ]
+          "oneOf": [{"required":["min","max"]},{"required":["object","footprint"]}]
         }
       },
       {
@@ -3627,10 +3624,11 @@
       },
       {
         "name": "shade_smooth",
-        "description": "object, angle (0â€“180 degrees, default 60): crease-controlled, angle-weighted corner normals in CPU captures, WebGL and native FBX. Zero restores flat normals.",
+        "description": "object, angle (0ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“180 degrees, default 60): crease-controlled, angle-weighted corner normals in CPU captures, WebGL and native FBX. Zero restores flat normals.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "area_weighted":{"type":"boolean"},
             "angle": {},
             "collection": {},
             "object": {
@@ -3641,10 +3639,12 @@
       },
       {
         "name": "skin_weights_set",
-        "description": "Assign bone influence weights to vertices or use a ramp.",
+        "description": "Assign bone influence weights to vertices, a ramp or auto bone segments.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "smooth":{"type":"object"},
+            "auto":{"type":"object"},
             "bone": {
               "type": "string"
             },
@@ -3668,7 +3668,7 @@
       },
       {
         "name": "solid_boolean",
-        "description": "base, tools:[...] (1â€“64 distinct object IDs), and operation of union, difference, or intersection. Combines closed, outward-wound solids in tool order and reports the volume in cubic mesh units.",
+        "description": "Combine closed outward-wound solids using base, 1 to 64 distinct tools and operation. Creates a uniquely named result unless name or a distinct destination object is supplied. Preserves inputs. Chain using the returned operation.object as the next base.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3892,6 +3892,26 @@
         }
       },
       {
+        "name": "texture_assign_many",
+        "description": "Assign textures in order as one undoable edit. A faces override requires exactly one object. Null clears a texture.",
+        "inputSchema": {
+          "type":"object",
+          "properties":{
+            "revision":{"type":"integer","minimum":0},
+            "assignments":{"type":"array","minItems":1,"maxItems":1024,"items":{
+              "type":"object","required":["texture","objects"],"additionalProperties":false,
+              "properties":{
+                "texture":{"type":["string","null"]},
+                "objects":{"type":"array","minItems":1,"items":{"type":"integer"}},
+                "faces":{"type":"array","minItems":1,"items":{"type":"integer"}}
+              }
+            }}
+          },
+          "required":["assignments"],
+          "additionalProperties":false
+        }
+      },
+      {
         "name": "texture_assign",
         "description": "Named image resources and face assignments Direct texture mapping and PNG export; see the same appearance help topic",
         "inputSchema": {
@@ -3914,24 +3934,6 @@
         }
       },
       {
-        "name": "texture_bake",
-        "description": "Recompute layered textures with optional stack flattening.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "flatten": {
-              "type": "boolean"
-            },
-            "texture": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "texture"
-          ]
-        }
-      },
-      {
         "name": "texture_bake_normals",
         "description": "Bake mesh normals to a texture.",
         "inputSchema": {
@@ -3944,43 +3946,6 @@
               "type": "string"
             }
           }
-        }
-      },
-      {
-        "name": "texture_create",
-        "description": "texture, width, height (1â€“1024), color:[r,g,b,a] in 0â€“1. Creates a solid image; rejects an existing name.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "color": {
-              "type": "array",
-              "items": {
-                "type": "number"
-              },
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "double_sided": {
-              "type": "boolean"
-            },
-            "filter": {
-              "type": "string"
-            },
-            "height": {
-              "type": "integer"
-            },
-            "texture": {
-              "type": "string"
-            },
-            "width": {
-              "type": "integer"
-            }
-          },
-          "required": [
-            "texture",
-            "width",
-            "height"
-          ]
         }
       },
       {
@@ -4005,6 +3970,7 @@
             "name": {
               "type": "string"
             },
+            "maps": {"type":"object","additionalProperties":{"type":"string"},"description":"Baked channel names mapped to base64 RGBA images of the same dimensions."},
             "rgba_base64": {
               "type": "string"
             },
@@ -4039,8 +4005,66 @@
         }
       },
       {
+        "name": "material_source",
+        "description": "Write a revision-checked texture and/or selected surface for atk-materials texture_from_mesh. Set style_only for a read-only Project style query.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "style_only": {"type":"boolean"},
+            "revision": {
+              "type": "integer"
+            },
+            "texture": {
+              "type": "string"
+            },
+            "geometry": {
+              "type": "boolean"
+            },
+            "object": {
+              "type": "integer"
+            },
+            "faces": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "region": {"type":"string"},
+            "filter": {
+              "type": "object"
+            },
+            "expand": {
+              "type": "string"
+            },
+            "seed_face": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "revision"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "material_import",
+        "description": "Import a saved Materials revision. Use a new name or pass replace:true and the current Mesh revision to refresh a binding.",
+        "inputSchema": {
+          "type":"object",
+          "properties":{
+            "session":{"type":"string"},
+            "name":{"type":"string"},
+            "material_revision":{"type":"integer","minimum":1},
+            "replace":{"type":"boolean","description":"Requires the current Mesh revision."},
+            "revision":{"type":"integer","minimum":0}
+          },
+          "required":["session","material_revision"],
+          "additionalProperties":false
+        }
+      },
+      {
         "name": "texture_import",
-        "description": "Import a workspace PNG. Same-name imports update base color beneath existing layers and preserve sibling maps at matching dimensions.",
+        "description": "Import a workspace PNG. Matching dimensions preserve sibling maps on flat textures. Export legacy stacks with material_source before replacement.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -4065,341 +4089,6 @@
           "required": [
             "name",
             "path"
-          ]
-        }
-      },
-      {
-        "name": "texture_layer_add",
-        "description": "texture, layer:{name,channel?,color?,opacity?,blend?,visible?,mask?}. Channel defaults to base_color; color to white RGBA; opacity to 1; blend to normal; visible to true.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "layer": {
-              "type": "object"
-            },
-            "source_texture": {
-              "type": "string"
-            },
-            "texture": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "texture",
-            "layer"
-          ]
-        }
-      },
-      {
-        "name": "texture_layer_capture",
-        "description": "texture, layer. Read-only grayscale mask PNG using the usual artifact reply and CLI --output mask.png.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "layer": {
-              "type": "string"
-            },
-            "texture": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "texture",
-            "layer"
-          ]
-        }
-      },
-      {
-        "name": "texture_layer_mask_faces",
-        "description": "texture, layer, optional object, faces, filter; mode:\"faces\" (default) or \"boundary\". Replaces the mask with filled UV polygons or strokes along edges incident to exactly one face in the requested set.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "faces": {
-              "type": "array",
-              "items": {
-                "type": "integer"
-              }
-            },
-            "layer": {
-              "type": "string"
-            },
-            "mode": {
-              "type": "string"
-            },
-            "object": {
-              "type": "integer"
-            },
-            "radius": {},
-            "texture": {
-              "type": "string"
-            }
-          }
-        }
-      },
-      {
-        "name": "texture_layer_move",
-        "description": "Move a texture layer to a zero-based index.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "index": {
-              "type": "integer"
-            },
-            "layer": {
-              "type": "string"
-            },
-            "texture": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "texture",
-            "layer",
-            "index"
-          ]
-        }
-      },
-      {
-        "name": "texture_layer_paint",
-        "description": "Append UV brush strokes to a texture layer mask.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "layer": {
-              "type": "string"
-            },
-            "strokes": {
-              "type": "array",
-              "items": {}
-            },
-            "texture": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "texture",
-            "layer",
-            "strokes"
-          ]
-        }
-      },
-      {
-        "name": "texture_layer_remove",
-        "description": "Remove a layer and recomposite the texture.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "layer": {
-              "type": "string"
-            },
-            "texture": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "texture",
-            "layer"
-          ]
-        }
-      },
-      {
-        "name": "texture_layer_set",
-        "description": "texture, layer:\"name\", changes:{color?,opacity?,blend?,visible?,mask?}. Mask changes merge named fields into the existing mask, so adjusting noise preserves strokes/polygons.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "changes": {
-              "type": "object"
-            },
-            "layer": {
-              "type": "string"
-            },
-            "texture": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "texture",
-            "layer",
-            "changes"
-          ]
-        }
-      },
-      {
-        "name": "texture_map_set",
-        "description": "Snapshot another registered image as a texture channel base.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "channel": {
-              "type": "string"
-            },
-            "source_texture": {
-              "type": "string"
-            },
-            "texture": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "texture",
-            "channel",
-            "source_texture"
-          ]
-        }
-      },
-      {
-        "name": "texture_mask_capture",
-        "description": "texture, name. Read-only grayscale PNG of the resolved definition.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "texture": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "texture",
-            "name"
-          ]
-        }
-      },
-      {
-        "name": "texture_mask_paint",
-        "description": "texture, name, strokes:[...]. Appends mask strokes using the existing UV radius/hardness/opacity/value schema.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "strokes": {
-              "type": "array",
-              "items": {}
-            },
-            "texture": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "texture",
-            "name",
-            "strokes"
-          ]
-        }
-      },
-      {
-        "name": "texture_mask_remove",
-        "description": "texture, name. Deletes an unreferenced named mask.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "texture": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "texture",
-            "name"
-          ]
-        }
-      },
-      {
-        "name": "texture_mask_set",
-        "description": "texture, name, mask:{...}. Creates or replaces a named definition.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "mask": {
-              "type": "object"
-            },
-            "name": {
-              "type": "string"
-            },
-            "texture": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "texture",
-            "name",
-            "mask"
-          ]
-        }
-      },
-      {
-        "name": "texture_mask_stamp",
-        "description": "texture, name, source_texture, center:[u,v], size:[u,v], optional rotation, opacity (1), value (1). Snapshots the registered image's baked base color as a brush alpha.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "center": {},
-            "name": {
-              "type": "string"
-            },
-            "opacity": {},
-            "rotation": {},
-            "size": {},
-            "source_texture": {},
-            "texture": {},
-            "value": {}
-          }
-        }
-      },
-      {
-        "name": "texture_mask_surface",
-        "description": "Set a named mask with texture, name, a complete shape, and the same optional scope and expansion fields. Reissuing the command without a scope keeps the existing position/UV snapshot.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "shape": {},
-            "texture": {}
-          }
-        }
-      },
-      {
-        "name": "texture_mask_transform",
-        "description": "texture, name, optional offset:[u,v], scale:[u,v], center:[u,v] (default [0.5,0.5]), rotation in counterclockwise degrees. Sets an absolute transform; omitted values reset to identity.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "center": {},
-            "name": {
-              "type": "string"
-            },
-            "offset": {},
-            "rotation": {},
-            "scale": {},
-            "texture": {
-              "type": "string"
-            }
-          }
-        }
-      },
-      {
-        "name": "texture_normal_from_height",
-        "description": "texture, strength (0â€“64, or null to disable). Derives a tangent-space normal map after compositing height.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "strength": {},
-            "texture": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "texture",
-            "strength"
           ]
         }
       },
@@ -4560,6 +4249,7 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "texels_per_unit":{"type":"number","exclusiveMinimum":0},
             "faces": {
               "type": "array",
               "items": {
@@ -4705,10 +4395,12 @@
       },
       {
         "name": "uv_unwrap",
-        "description": "Select an object, faces, or named region. Optionally pass seams:[[a,b],...], square atlas resolution (16â€“4096, default 1024), and padding in pixels (default 2).",
+        "description": "Unwrap unique proportional charts with optional cylinder_axis (0 X, 1 Y, 2 Z) or seams. Set texels_per_unit for fixed density.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "texels_per_unit":{"type":"number","exclusiveMinimum":0},
+            "cylinder_axis":{"type":"integer","minimum":0,"maximum":2},
             "faces": {
               "type": "array",
               "items": {
@@ -4813,6 +4505,9 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "edge_light":{"type":"number","minimum":0,"maximum":1},
+            "cavity":{"type":"number","minimum":0,"maximum":1},
+            "color":{"type":"array"},
             "absolute_axes": {},
             "ambient": {},
             "blend": {

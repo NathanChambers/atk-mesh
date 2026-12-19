@@ -191,8 +191,7 @@ impl Construction {
             Some("loft") => self.lofts += 1,
             Some("object_create_box" | "extrude_polygon" | "revolve") => self.solids += 1,
             Some("move_vertices" | "sculpt_stroke" | "sculpt_profile" | "shape_region" | "sculpt_grab") => self.refined = true,
-            Some("texture_define" | "texture_import" | "texture_map_set") => self.mapped = true,
-            Some("texture_create") => (),
+            Some("material_import" | "texture_define" | "texture_import") => self.mapped = true,
             _ => return false,
         }
         true

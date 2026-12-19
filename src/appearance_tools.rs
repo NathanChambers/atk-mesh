@@ -229,9 +229,22 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         if absolute.iter().any(|axis| *axis > 2) {
             return Err("absolute_axes must contain 0, 1 or 2".into());
         }
+        let edge = number(request, "edge_light", 0.)?;
+        let cavity = number(request, "cavity", 0.)?;
+        if !(0.0..=1.0).contains(&edge) || !(0.0..=1.0).contains(&cavity) {
+            return Err("edge_light and cavity must be in 0..1".into());
+        }
+        let mut neighbors = BTreeMap::<u64, BTreeSet<u64>>::new();
         let mut normals = BTreeMap::new();
         for (face, corners) in &mesh.faces {
             let n = normal(mesh, *face);
+            if edge > 0. || cavity > 0. {
+                for (i, &a) in corners.iter().enumerate() {
+                    let b = corners[(i + 1) % corners.len()];
+                    neighbors.entry(a).or_default().insert(b);
+                    neighbors.entry(b).or_default().insert(a);
+                }
+            }
             for id in corners {
                 if vertices.contains(id) {
                     let sum = normals.entry(*id).or_insert([0.0; 3]);
@@ -243,12 +256,28 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         }
         for id in &vertices {
             let mut n = unit(normals[id])?;
+            // Signed one-ring curvature, independent of the painted light direction.
+            let mut bend = 0.0;
+            if let Some(ring) = neighbors.get(id) {
+                for other in ring {
+                    let chord = crate::geometry::sub(mesh.vertices[id], mesh.vertices[other]);
+                    if let Ok(v) = unit(chord) {
+                        bend += crate::geometry::dot(v, n);
+                    }
+                }
+                bend = (bend * 4. / ring.len() as f64).clamp(-1., 1.);
+            }
             for axis in &absolute {
                 n[*axis] = n[*axis].abs();
             }
             let dot: f64 = (0..3).map(|axis| n[axis] * direction[axis]).sum();
             let factor = (ambient + strength * dot.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            colors.insert(*id, tint.map(|value| value * factor));
+            let mut paint = tint.map(|value| value * factor);
+            for (channel, value) in paint.iter_mut().enumerate() {
+                *value *= 1. - cavity * (-bend).max(0.) * [0.85, 1., 0.52][channel];
+                *value += (1. - *value) * edge * bend.max(0.) * [1., 0.85, 0.54][channel];
+            }
+            colors.insert(*id, paint);
         }
     }
     for (id, mut color) in colors {

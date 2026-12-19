@@ -258,33 +258,69 @@ pub(super) fn thumbnail(mesh: &Mesh) -> Result<Vec<u8>, String> {
 }
 
 fn fit_thumbnail_camera(mesh: &Mesh, camera: &crate::projection::Camera, request: &mut Value) -> Result<(), String> {
-    let anchor = *mesh.vertices.values().next().ok_or("saved mesh has no vertices to preview")?;
-    let mut lower = [f64::INFINITY; 2];
-    let mut upper = [f64::NEG_INFINITY; 2];
-    for id in mesh.faces.values().flatten() {
-        let point = mesh.vertices[id];
-        let offset = std::array::from_fn(|axis| point[axis] - anchor[axis]);
-        let projected = [dot(offset, camera.right), dot(offset, camera.up)];
-        for axis in 0..2 {
-            lower[axis] = lower[axis].min(projected[axis]);
-            upper[axis] = upper[axis].max(projected[axis]);
+    let mut bounds = FrameBounds::new(camera.clone());
+    bounds.include(mesh.faces.values().flatten().map(|id| mesh.vertices[id]));
+    bounds.fit(request)
+}
+
+pub(crate) struct FrameBounds {
+    camera: crate::projection::Camera,
+    anchor: Option<[f64; 3]>,
+    lower: [f64; 2],
+    upper: [f64; 2],
+}
+
+impl FrameBounds {
+    fn new(camera: crate::projection::Camera) -> Self {
+        Self { camera, anchor: None, lower: [f64::INFINITY; 2], upper: [f64::NEG_INFINITY; 2] }
+    }
+
+    pub(crate) fn animation(request: &Value) -> Result<Option<Self>, String> {
+        let manual = request.get("center").is_some() || request.get("zoom").is_some();
+        let fit = request.get("fit").map(|v| v.as_bool().ok_or("fit must be boolean")).transpose()?.unwrap_or(!manual);
+        if !fit || request["projection"] == "perspective" {
+            return Ok(None);
+        }
+        Ok(Some(Self::new(crate::projection::Camera::parse(request)?)))
+    }
+
+    fn include(&mut self, points: impl Iterator<Item = [f64; 3]>) {
+        for point in points {
+            let anchor = *self.anchor.get_or_insert(point);
+            let offset = std::array::from_fn(|axis| point[axis] - anchor[axis]);
+            let projected = [dot(offset, self.camera.right), dot(offset, self.camera.up)];
+            for axis in 0..2 {
+                self.lower[axis] = self.lower[axis].min(projected[axis]);
+                self.upper[axis] = self.upper[axis].max(projected[axis]);
+            }
         }
     }
 
-    let scale = (camera.width as f64 / 800.0).min(camera.height as f64 / 600.0);
-    let pixels_per_unit = (camera.width as f64 / (upper[0] - lower[0]))
-        .min(camera.height as f64 / (upper[1] - lower[1])) * 0.84;
-    let zoom = pixels_per_unit / scale;
-    if !zoom.is_finite() || zoom <= 0.0 {
-        return Err("saved mesh falls outside the thumbnail camera range".into());
+    pub(crate) fn include_pose(&mut self, mesh: &Mesh, vertices: &BTreeMap<u64, [f64; 3]>, request: &Value) -> Result<(), String> {
+        let visible = CaptureVisibility::parse(request, mesh)?;
+        self.include(vertices.iter().filter(|(id, _)| visible.includes_vertex(id)).map(|(_, point)| *point));
+        Ok(())
     }
 
-    let x = lower[0].midpoint(upper[0]);
-    let y = lower[1].midpoint(upper[1]);
-    let center: [f64; 3] = std::array::from_fn(|axis| anchor[axis] + x * camera.right[axis] + y * camera.up[axis]);
-    request["center"] = json!(center);
-    request["zoom"] = json!(zoom);
-    Ok(())
+    pub(crate) fn fit(self, request: &mut Value) -> Result<(), String> {
+        let Self { camera, anchor, lower, upper } = self;
+        let anchor = anchor.ok_or("no visible vertices to frame")?;
+
+        let scale = (camera.width as f64 / 800.0).min(camera.height as f64 / 600.0);
+        let pixels_per_unit = (camera.width as f64 / (upper[0] - lower[0]))
+            .min(camera.height as f64 / (upper[1] - lower[1])) * 0.84;
+        let zoom = pixels_per_unit / scale;
+        if !zoom.is_finite() || zoom <= 0.0 {
+            return Err("visible geometry has no finite projected extent".into());
+        }
+
+        let x = lower[0].midpoint(upper[0]);
+        let y = lower[1].midpoint(upper[1]);
+        let center: [f64; 3] = std::array::from_fn(|axis| anchor[axis] + x * camera.right[axis] + y * camera.up[axis]);
+        request["center"] = json!(center);
+        request["zoom"] = json!(zoom);
+        Ok(())
+    }
 }
 
 pub(super) fn inspect_patch_view(mesh: &Mesh, view: &View, request: &Value) -> Result<Value, String> {

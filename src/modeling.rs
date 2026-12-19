@@ -85,8 +85,6 @@ pub(super) fn resolve_request(mesh: &Mesh, mut request: Value) -> Result<Value, 
                 | "inspect_uv"
                 | "capture_uv"
                 | "texture_assign"
-                | "texture_layer_mask_faces"
-                | "texture_mask_surface"
                 | "query_texture_faces"
                 | "select_related"
         ) {

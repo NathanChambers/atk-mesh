@@ -104,7 +104,20 @@ pub(super) fn generate(mesh: &mut Mesh, request: &Value) -> Result<Value, String
     }
 
     let result = solid.get_mesh_gl64(-1);
-    let object = objects::destination_object(mesh, request)?;
+    let object = if request.get("object").is_none() && request.get("name").is_none() {
+        let names: BTreeSet<_> = mesh.objects.values().map(|object| object.name.as_str()).collect();
+        let mut index = 1;
+        let mut name = format!("Boolean {index}");
+        while names.contains(name.as_str()) {
+            index += 1;
+            name = format!("Boolean {index}");
+        }
+        let mut destination = request.clone();
+        destination["name"] = json!(name);
+        objects::destination_object(mesh, &destination)?
+    } else {
+        objects::destination_object(mesh, request)?
+    };
     let mut vertices = Vec::with_capacity(result.num_vert());
     // MeshGL can duplicate a vertex across property seams. Restore shared topology.
     let merges: BTreeMap<_, _> = result

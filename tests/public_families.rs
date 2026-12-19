@@ -142,6 +142,16 @@ fn explicit_false_fit_is_preview_only() {
 }
 
 #[test]
+fn help_accepts_standalone_commands_without_inventing_actions() {
+    let mut doc = Document::empty();
+    let help = doc.execute(json!({"command":"help","family":"sweep"})).unwrap();
+    assert_eq!(help["name"], "sweep");
+    assert!(help["inputSchema"]["properties"]["path"].is_object());
+    assert!(doc.execute(json!({"command":"help","family":"sweep","action":"unknown"})).is_err());
+    assert!(doc.execute(json!({"command":"help","family":"unknown"})).is_err());
+}
+
+#[test]
 fn family_help_and_selection_guards() {
     let mut d = sheet();
     let before = save(&mut d);

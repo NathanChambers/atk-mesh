@@ -101,6 +101,11 @@ fn extract_images(value: &mut Value, content: &mut Vec<Value>) {
             }
         }
         Value::Object(fields) => {
+            if fields.get("webp_base64").and_then(Value::as_str).is_some_and(|s|s.starts_with("UklGR")){
+                let data=fields.remove("webp_base64").unwrap();
+                fields.insert("image_content_index".into(),json!(content.len()));
+                content.push(json!({"type":"image","mimeType":"image/webp","data":data}));
+            }
             if fields.get("png_base64").and_then(Value::as_str).is_some_and(|s| s.starts_with("iVBORw0KGgo")) {
                 let data = fields.remove("png_base64").unwrap();
                 fields.insert("image_content_index".into(), json!(content.len()));
@@ -116,7 +121,7 @@ fn extract_images(value: &mut Value, content: &mut Vec<Value>) {
 
 // Compact editor replies move PNGs to files. Request image bytes at source for MCP.
 fn inline_capture(name: &str, args: &mut Value) {
-    if matches!(name, "capture" | "capture_uv" | "inspect_section" | "texture_layer_capture" | "texture_mask_capture") {
+    if matches!(name, "capture" | "capture_uv" | "inspect_section") {
         if let Some(fields) = args.as_object_mut() {
             fields.entry("response").or_insert(json!("full"));
         }
@@ -205,13 +210,15 @@ pub fn serve(
     server: &str,
     catalog: &[Value],
     batch_guidance: bool,
-    mut dispatch: impl FnMut(&str, &Value) -> Result<Value, String>,
+    mut dispatch: impl FnMut(&str, &Value, &Value) -> Result<Value, String>,
 ) -> io::Result<()> {
     let mut output = io::stdout().lock();
     for line in io::stdin().lock().lines() {
         let line = line?;
         let response = match serde_json::from_str(&line) {
-            Ok(request) => dispatch_request(&request, server, catalog, batch_guidance, &mut dispatch),
+            Ok(request) => dispatch_request(&request, server, catalog, batch_guidance, &mut |name, args| {
+                dispatch(name, args, &request["params"])
+            }),
             Err(_) => Some(json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})),
         };
         if let Some(response) = response {

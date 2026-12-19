@@ -2,6 +2,11 @@ use crate::{Mesh, geometry::{add, cross, dot, length, lerp, mul, sub}, responses
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+mod motion;
+mod preview;
+pub(crate) mod study;
+mod skin;
+pub(crate) mod review;
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +57,10 @@ pub(super) enum Interpolation {
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Clip {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) fbx: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    motion: Option<Value>,
     pub(super) duration: f64,
     #[serde(default)]
     pub(super) looping: bool,
@@ -118,6 +127,14 @@ impl RotationLimit {
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Rig {
+    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
+    preferences: BTreeMap<String,motion::Preference>,
+    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
+    roles:BTreeMap<String,String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) bind: BTreeMap<String, [f64;12]>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) source_weights: BTreeMap<u64, Vec<Influence>>,
     pub(super) bones: Vec<Bone>,
     #[serde(default)]
     pub(super) weights: BTreeMap<u64, Vec<Influence>>,
@@ -258,6 +275,14 @@ fn sample_joints<'a>(rig: &'a Rig, clip: &Clip, time: f64) -> BTreeMap<&'a str, 
     joints
 }
 
+fn skin_point(point: [f64; 3], influences: &[Influence], joints: &BTreeMap<&str, Joint>) -> [f64; 3] {
+    influences.iter().fold([0.0; 3], |sum, influence| {
+        let joint = &joints[influence.bone.as_str()];
+        let transformed = add(joint.origin, joint.rotation.rotate(sub(point, joint.rest)));
+        add(sum, mul(transformed, influence.weight))
+    })
+}
+
 fn pose_vertices(mesh: &Mesh, rig: &Rig, joints: &BTreeMap<&str, Joint>) -> Result<BTreeMap<u64, [f64; 3]>, String> {
     if joints.values().any(|joint| joint.origin.iter().any(|value| !value.is_finite())) {
         return Err("pose produces non-finite bone positions".into());
@@ -265,11 +290,7 @@ fn pose_vertices(mesh: &Mesh, rig: &Rig, joints: &BTreeMap<&str, Joint>) -> Resu
     let mut vertices = mesh.vertices.clone();
     for (id, influences) in &rig.weights {
         let point = mesh.vertices[id];
-        let position = influences.iter().fold([0.0; 3], |sum, influence| {
-            let joint = &joints[influence.bone.as_str()];
-            let transformed = add(joint.origin, joint.rotation.rotate(sub(point, joint.rest)));
-            add(sum, mul(transformed, influence.weight))
-        });
+        let position = skin_point(point, influences, joints);
         if position.iter().any(|value| !value.is_finite()) {
             return Err(format!("pose produces non-finite coordinates at vertex {id}"));
         }
@@ -299,6 +320,8 @@ fn valid_name(name: &str) -> bool {
 
 pub(super) fn validate(mesh: &Mesh) -> Result<(), String> {
     let Some(rig) = &mesh.rig else { return Ok(()); };
+    motion::validate_preferences(rig)?;
+    if !rig.roles.is_empty(){study::characterize(rig)?;}
     if !(1..=256).contains(&rig.bones.len()) {
         return Err("a rig requires 1 to 256 bones".into());
     }
@@ -379,6 +402,7 @@ pub(super) fn validate(mesh: &Mesh) -> Result<(), String> {
 
 pub(super) fn reconcile(mesh: &mut Mesh) {
     if let Some(rig) = &mut mesh.rig {
+        rig.source_weights.retain(|vertex, _| mesh.vertices.contains_key(vertex));
         rig.weights.retain(|vertex, _| mesh.vertices.contains_key(vertex));
     }
 }
@@ -421,7 +445,7 @@ pub(super) fn sample_query(mesh: &Mesh, request: &Value, revision: u64) -> Resul
             }
             let items = vertices.iter().filter(|(id, _)| ids.as_ref().is_none_or(|ids| ids.contains(id)));
             let page: Vec<_> = items.clone().skip(offset).take(limit)
-                .map(|(id, position)| json!({"id":id,"position":position})).collect();
+                .map(|(id, position)| json!({"id":id,"position":position,"weights":rig.weights.get(id),"fbx_weights":rig.source_weights.get(id)})).collect();
             (items.count(), page)
         }
         _ => return Err("pose kind must be bones or vertices".into()),
@@ -511,6 +535,10 @@ fn default_bake_rate() -> u32 { 30 }
 
 fn bake_ik(rig: &mut Rig, name: &str, request: &Value) -> Result<Value, String> {
     let input: IkBake = serde_json::from_value(request.clone()).map_err(|error| error.to_string())?;
+    solve_ik(rig, name, &input, |_| (input.target,input.tip_rotation,1.))
+}
+
+fn solve_ik(rig: &mut Rig, name: &str, input: &IkBake, sample: impl Fn(f64) -> ([f64;3],Option<[f64;3]>,f64)) -> Result<Value,String> {
     let [root, middle, tip] = input.chain.each_ref().map(String::as_str);
     let clip = rig.clips.get(name).ok_or_else(|| format!("unknown clip {name}"))?;
     if input.start < 0.0 || input.start > input.end || input.end > clip.duration || !(1..=240).contains(&input.fps) {
@@ -536,7 +564,8 @@ fn bake_ik(rig: &mut Rig, name: &str, request: &Value) -> Result<Value, String> 
         let joints = sample_joints(rig, clip, time);
         let parent = root_bone.parent.as_deref().map_or(Rotation::IDENTITY, |bone| joints[bone].rotation);
         let pivot = joints[root].origin;
-        let target = sub(input.target, pivot);
+        let (goal, orientation, mix) = sample(time);
+        let target = sub(goal, pivot);
         let distance = length(target);
         let (middle_local, middle_translation) = middle_bone.sample(clip, time);
         let (_, tip_translation) = clip.track(tip, time);
@@ -562,8 +591,14 @@ fn bake_ik(rig: &mut Rig, name: &str, request: &Value) -> Result<Value, String> 
         let root_world = Rotation::from_to(joints[root].rotation.rotate(upper), elbow, bend).compose(joints[root].rotation);
         let middle_guess = root_world.compose(middle_local);
         let middle_world = Rotation::from_to(middle_guess.rotate(lower), forearm, bend).compose(middle_guess);
-        let tip_world = input.tip_rotation.map_or(joints[tip].rotation, Rotation::xyz);
+        let tip_world = orientation.map_or(joints[tip].rotation, Rotation::xyz);
+        let (middle_world,tip_world)=rig.preferences.get(tip).map_or((middle_world,tip_world),|preference|{
+            motion::preferred_tip(preference,middle_world,tip_world,lower)
+        });
         let rotations = [parent.inverse().compose(root_world), root_world.inverse().compose(middle_world), middle_world.inverse().compose(tip_world)];
+        let rotations=if mix==1.{rotations}else{
+            std::array::from_fn(|i|clip.track(&input.chain[i],time).0.interpolate(rotations[i],mix))
+        };
         let posed_root = parent.compose(root_bone.rotation_limit.map_or(rotations[0], |limit| limit.apply(rotations[0])));
         let posed_middle = posed_root.compose(middle_bone.rotation_limit.map_or(rotations[1], |limit| limit.apply(rotations[1])));
         let posed_target = add(posed_root.rotate(upper), posed_middle.rotate(lower));
@@ -594,7 +629,7 @@ fn bake_ik(rig: &mut Rig, name: &str, request: &Value) -> Result<Value, String> 
         }
     }
     let clip = rig.clips.get_mut(name).unwrap();
-    for (bone, baked) in input.chain.into_iter().zip(baked) {
+    for (bone, baked) in input.chain.iter().cloned().zip(baked) {
         let keys = clip.tracks.entry(bone).or_default();
         keys.retain(|key| key.time < input.start || key.time > input.end);
         keys.extend(baked);
@@ -733,6 +768,12 @@ fn animation_clip(request: &Value) -> Result<Clip, String> {
 pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Value, String> {
     let mut operation = None;
     match command {
+        "rig_set" if request.get("roles").is_some() => {
+            if request.get("rig").is_some(){return Err("set roles on the existing rig separately".into());}
+            let rig=mesh.rig.as_mut().ok_or("missing rig")?;
+            rig.roles=serde_json::from_value(request["roles"].clone()).map_err(|e|e.to_string())?;
+            operation=Some(study::characterize(rig)?);
+        }
         "rig_set" => {
             let rig: Rig = serde_json::from_value(request["rig"].clone()).map_err(|error| error.to_string())?;
             mesh.rig = Some(rig);
@@ -750,22 +791,34 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         }
         "rig_rotation_limits_set" => {
             let rig = mesh.rig.as_mut().ok_or("define a rig first")?;
+            if let Some(value) = request.get("preferences") {
+                rig.preferences = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+            }
             let limits: BTreeMap<String, Option<RotationLimit>> =
-                serde_json::from_value(request["limits"].clone()).map_err(|error| error.to_string())?;
+                serde_json::from_value(request.get("limits").cloned().unwrap_or(json!({}))).map_err(|error| error.to_string())?;
             for (name, limit) in limits {
                 let bone = rig.bones.iter_mut().find(|bone| bone.name == name)
                     .ok_or_else(|| format!("unknown bone {name}"))?;
                 bone.rotation_limit = limit;
             }
+            validate(mesh)?;
+            let rig=mesh.rig.as_mut().unwrap();
+            motion::refresh(rig,None)?;
         }
         "skin_weights_set" => {
-            let weights: BTreeMap<u64, Vec<Influence>> = match (request.get("weights"), request.get("ramp"), request.get("bone")) {
+            let weights: BTreeMap<u64, Vec<Influence>> = if let Some(s)=request.get("smooth"){
+                if ["auto","weights","ramp","bone","object","vertices"].iter().any(|k|request.get(*k).is_some()){return Err("smooth requires its own object scope".into());}
+                skin::smooth(mesh,s)?
+            }else if let Some(auto)=request.get("auto"){
+                if ["weights","ramp","bone","object","vertices"].iter().any(|k| request.get(*k).is_some()){return Err("auto defines its own objects and bones".into());}
+                skin::automatic(mesh,auto)?
+            }else{match (request.get("weights"), request.get("ramp"), request.get("bone")) {
                 (Some(weights), None, None) => serde_json::from_value(weights.clone())
                     .map_err(|error| error.to_string())?,
                 (None, Some(_), None) => weight_ramp(mesh, request)?,
                 (None, None, Some(bone)) => rigid_weights(mesh, request, bone)?,
-                _ => return Err("provide exactly one of weights, ramp or bone".into()),
-            };
+                _ => return Err("provide exactly one of weights, auto, ramp or bone".into()),
+            }};
             let rig = mesh.rig.as_mut().ok_or("define a rig first")?;
             for (id, influences) in weights {
                 if !mesh.vertices.contains_key(&id) {
@@ -781,25 +834,76 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         "animation_set" | "animation_update" | "animation_remove" | "animation_track_set" | "animation_track_remove" | "animation_keys_edit" | "animation_ik_bake" => {
             let rig = mesh.rig.as_mut().ok_or("define a rig first")?;
             let name = request["name"].as_str().filter(|name| valid_name(name)).ok_or("clip name is required")?;
+            let authored = rig.clips.get(name).is_some_and(|c| c.motion.is_some());
+            if authored && !matches!(command,"animation_set" | "animation_remove" | "animation_update") {
+                return Err("edit this source with animation_update motion_patch, or animation_update detach:true before direct track edits".into());
+            }
             match command {
+                "animation_set" if request.get("transfer").is_some()=>{
+                    let spec=&request["transfer"];
+                    if spec.get("path").is_some(){return Err("external reference requires a workspace session".into());}
+                    let clip=study::transfer(rig,rig,&mesh.vertices,spec)?;
+                    operation=Some(motion::compile(rig,name,clip["duration"].as_f64().unwrap(),clip["looping"]==true,clip["motion"].clone())?);
+                }
                 "animation_set" => {
-                    let clip = animation_clip(request)?;
-                    rig.clips.insert(name.into(), clip);
+                    if let Some(source) = request["clip"].get("motion") {
+                        if request.get("shared_curve").is_some() || request["clip"].get("tracks").is_some() || request["clip"].get("interpolation").is_some() {
+                            return Err("motion generates tracks. Supply duration, looping and motion only".into());
+                        }
+                        let duration=request["clip"]["duration"].as_f64().ok_or("duration required")?;
+                        let looping:bool=serde_json::from_value(request["clip"].get("looping").cloned().unwrap_or(json!(false))).map_err(|e|e.to_string())?;
+                        operation=Some(motion::compile(rig,name,duration,looping,source.clone())?);
+                    } else {
+                        let clip = animation_clip(request)?;
+                        rig.clips.insert(name.into(), clip);
+                    }
                 }
                 "animation_remove" => {
                     if rig.clips.remove(name).is_none() {
                         return Err(format!("unknown clip {name}"));
                     }
                 }
+                "animation_update" if request.get("block").is_some()=>{
+                    let source=study::block(rig,name,&request["block"])?;
+                    let clip=&rig.clips[name];
+                    operation=Some(motion::compile(rig,name,clip.duration,clip.looping,source)?);
+                }
+                "animation_update" if request.get("pose").is_some()=>{
+                    operation=Some(study::sculpt(rig,name,&request["pose"])?);
+                }
                 "animation_update" => {
                     let clip = rig.clips.get_mut(name).ok_or_else(|| format!("unknown clip {name}"))?;
                     let duration = request.get("duration").map(|value| value.as_f64().ok_or("duration must be a number")).transpose()?;
                     let looping = request.get("looping").map(|value| value.as_bool().ok_or("looping must be a boolean")).transpose()?;
-                    if duration.is_none() && looping.is_none() {
+                    if request.get("detach").is_some() {
+                        if !authored || request.get("retime").is_some() || request["detach"]!=true || request.get("motion_patch").is_some() || duration.is_some() || looping.is_some() {
+                            return Err("use detach:true alone on a motion clip".into())
+                        }
+                        clip.motion=None;
+                    } else if let Some(mut source)=clip.motion.clone() {
+                        if let Some(patch)=request.get("motion_patch"){
+                            if !patch.is_object(){return Err("motion_patch requires an object".into())}
+                            motion::merge(&mut source,patch);
+                        }
+                        if let Some(timing)=request.get("retime"){
+                            let changes=timing.as_object().ok_or("retime maps labels to phases")?;
+                            let poses=source["poses"].as_array_mut().ok_or("retime needs poses")?;
+                            for (label,phase) in changes{
+                                let pose=poses.iter_mut().find(|p|p["label"]==*label).ok_or_else(||format!("unknown pose {label}"))?;
+                                pose["phase"]=phase.clone();
+                            }
+                        }
+                        let duration=duration.unwrap_or(clip.duration);
+                        let looping=looping.unwrap_or(clip.looping);
+                        operation=Some(motion::compile(rig,name,duration,looping,source)?);
+                    } else if request.get("motion_patch").is_some() || request.get("retime").is_some() {
+                        return Err("motion_patch requires a motion clip".into());
+                    } else if duration.is_none() && looping.is_none() {
                         return Err("provide duration or looping".into());
+                    } else {
+                        clip.duration = duration.unwrap_or(clip.duration);
+                        clip.looping = looping.unwrap_or(clip.looping);
                     }
-                    clip.duration = duration.unwrap_or(clip.duration);
-                    clip.looping = looping.unwrap_or(clip.looping);
                 }
                 "animation_keys_edit" => {
                     let clip = rig.clips.get_mut(name).ok_or_else(|| format!("unknown clip {name}"))?;
@@ -832,6 +936,12 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         _ => unreachable!(),
     }
     validate(mesh)?;
+    if command.starts_with("animation_") {
+        if let (Some(rig),Some(name))=(&mut mesh.rig,request["name"].as_str()){
+            motion::refresh(rig,Some(name))?;
+            validate(mesh)?;
+        }
+    }
     Ok(operation.unwrap_or_else(|| summary(mesh)))
 }
 
@@ -844,6 +954,22 @@ pub(super) fn query(mesh: &Mesh, request: &Value) -> Value {
 }
 
 pub(super) fn query_animation(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value, String> {
+    if let Some(kind) = request.get("kind") {
+        if kind=="quality" {return motion::quality(mesh.rig.as_ref().ok_or("missing rig")?,request);}
+        if kind=="analysis" {
+            return study::analyze(mesh.rig.as_ref().ok_or("missing rig")?,request["clip"].as_str().ok_or("clip required")?,request,None);
+        }
+        if kind == "strain" {return skin::strain(mesh,request);}
+        if kind == "fbx" {
+            let rig = mesh.rig.as_ref().ok_or("missing rig")?;
+            let name = request["clip"].as_str().ok_or("clip required")?;
+            let src = rig.clips.get(name).and_then(|c| c.fbx.as_ref()).ok_or("no FBX source")?;
+            let bone = request["bone"].as_str().ok_or("bone required")?;
+            return Ok(json!({"revision":revision,"bone":bone,"bind":rig.bind.get(bone),"take":src["take"],
+                "frames":src["frames"],"fps":src["fps"],"curves":src["curves"][bone]}));
+        }
+        return review::query(mesh,request,kind,revision);
+    }
     let (offset, limit) = responses::page(request)?;
     let name = request.get("clip").map(|clip| clip.as_str().ok_or("clip must be a name")).transpose()?;
     let bone = request.get("bone").map(|bone| bone.as_str().ok_or("bone must be a name")).transpose()?;
@@ -886,11 +1012,13 @@ pub(super) fn query_animation(mesh: &Mesh, request: &Value, revision: u64) -> Re
 }
 
 fn clip_summary(name: &str, clip: &Clip) -> Value {
-    json!({"name":name,"duration":clip.duration,"looping":clip.looping,"tracks":clip.tracks.len()})
+    let mut info=json!({"name":name,"duration":clip.duration,"looping":clip.looping,"tracks":clip.tracks.len()});
+    if clip.motion.is_some(){info["authored"]=json!(true);}
+    info
 }
 
 fn summary(mesh: &Mesh) -> Value {
     let Some(rig) = &mesh.rig else { return json!({"bones":[],"weighted_vertices":0,"clips":[]}); };
     let clips: Vec<_> = rig.clips.iter().map(|(name, clip)| clip_summary(name, clip)).collect();
-    json!({"bones":rig.bones,"weighted_vertices":rig.weights.len(),"clips":clips})
+    json!({"preferences":rig.preferences,"bones":rig.bones,"weighted_vertices":rig.weights.len(),"clips":clips})
 }

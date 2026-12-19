@@ -70,27 +70,6 @@ fn removing_metadata_preserves_geometry_and_supports_undo() {
 }
 
 #[test]
-fn layer_order_queries_are_read_only() {
-    let mut d = Document::default();
-    d.execute(json!({"command":"texture_create","texture":"coat","width":16,"height":16,"color":[0,0,1,1]})).unwrap();
-    for name in ["first", "second"] {
-        d.execute(json!({"command":"texture_layer_add","texture":"coat","layer":{"name":name,"color":[1,0,0,1]}})).unwrap();
-    }
-    d.execute(json!({"command":"texture_layer_move","texture":"coat","layer":"second","index":0}))
-        .unwrap();
-    let rev = d.revision();
-    let layers = d
-        .execute(json!({"command":"query_texture_layers","texture":"coat"}))
-        .unwrap();
-    assert_eq!(layers["items"][0]["name"], "second");
-    assert_eq!(
-        d.execute(json!({"command":"query_constructions"})).unwrap()["total"],
-        0
-    );
-    assert_eq!(rev, d.revision());
-}
-
-#[test]
 fn rotate_keeps_connectivity_while_dissolve_keeps_positions() {
     let mut d = Document::empty();
     d.execute(json!({"command":"surface_add","name":"fan","points":[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],"polygons":[[0,1,2],[0,2,3]]})).unwrap();

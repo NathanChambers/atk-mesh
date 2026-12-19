@@ -114,14 +114,15 @@ fn bake_is_atomic_and_lighting_is_capture_only() {
     let mut d = cube();
     d.execute(json!({"command":"vertex_color_set","vertices":[1,2,3],"color":[1,0,0]}))
         .unwrap();
-    let layer = json!({"name":"cloth","objects":[1],"tile":0.5,"size":32,"color":[0.3,0.4,0.5],"pattern":"weave","roughness":0.75});
+    d.execute(json!({"command":"texture_define","name":"cloth","width":1,"height":1,"rgba_base64":"TWZ//w==","maps":{"normal":"gID//w==","roughness":"v7+//w==","metallic":"AAAA/w=="}})).unwrap();
+    let layer = json!({"name":"cloth","objects":[1],"tile":0.5});
     let before = d.execute(json!({"command":"save"})).unwrap();
     assert!(
-        d.execute(json!({"command":"bake_materials","layers":[layer,layer]}))
+        d.execute(json!({"command":"material_bind","layers":[layer,layer]}))
             .is_err()
     );
     assert_eq!(d.execute(json!({"command":"save"})).unwrap(), before);
-    d.execute(json!({"command":"bake_materials","layers":[layer],"clear_tint":true}))
+    d.execute(json!({"command":"material_bind","layers":[layer],"clear_tint":true}))
         .unwrap();
     let save = d.execute(json!({"command":"save"})).unwrap();
     assert!(save["mesh"]["vertex_colors"].is_null());

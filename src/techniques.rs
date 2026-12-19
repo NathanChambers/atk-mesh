@@ -12,6 +12,22 @@ struct Technique {
 
 const CARDS: &[Technique] = &[
     Technique {
+        name: "Measured rectangular recess",
+        terms: "recess indent inset rectangular rectangle shallow depression panel pocket opening dimensions depth curved front shell preserve topology select footprint",
+        approach: r#"Use {"command":"deform","action":"region","object":1,"footprint":{"side":"+Z","center":[0,0],"size":[1,0.5]},"depth":0.05}. Replace object and dimensions. For selection alone use select_box with object and footprint."#,
+        avoid: "Use a single grid-like surface on the chosen half of the object. The rim fits existing rows and the floor follows the curvature.",
+        commands: &["select_box","shape_region"],
+        topic: "action-parameters",
+    },
+    Technique {
+        name: "Pose animation",
+        terms: "animate animation FBX skinned import retarget retargeting transfer role roles reference character motion spatial pose timing layers keyframes clips idle stand walk walking run running gait locomotion rig rigging bones character cycle contact foot feet planted IK poses motion timing tangents movement transitions trails two-handed grip sword wrists prop blending masks inertial",
+        approach: "Use motion.prop for shared grips and motion.mixes for masked transitions. Review query_animation kind quality. Use query_rig kind roles and animation_set transfer with contacts:true to preserve full walk/run motion with local sole corrections. Omit contacts for direct FK. Clip captures auto-fit. Edit animation_update pose and review capture sheet animated. Read query_rig. Use skin_weights_set auto for segment weights. Block labeled mirrored poses, hold and retime. Author sparse clip.motion poses in animation_set. Use pose arms for bind-relative swing and bend, gait for rolling foot contacts, ik for targets. Review capture sheet and query_animation kind motion. Adjust with animation_update motion_patch.",
+        avoid: "Keep timing and contacts editable. Let Mesh bake the sampled tracks. Direct animation_set tracks are for raw keys.",
+        commands: &["query_rig","animation_set","animation_update","query_animation","capture"],
+        topic: "motion-authoring",
+    },
+    Technique {
         name: "Axial taper",
         terms: "taper narrow widening nozzle radial scaling profile fluted end",
         approach: "Measure the object with help family deform action taper. Select the intended vertices. Use an uppercase axis and increasing profile triples [position,scale1,scale2].",
@@ -135,6 +151,14 @@ const CARDS: &[Technique] = &[
         topic: "attached-folds",
     },
     Technique {
+        name: "Hard-surface modeling",
+        terms: "industrial machinery mechanical manufactured vehicle spacecraft freighter robot equipment hard surface bevel bevels trim greebles",
+        approach: "Test one assembly in plain shading and grazing light. Model visible gaps and load paths, then use mapped relief for shallow detail. Check the finished master before repeating it.",
+        avoid: "Clipping the corners of a profile leaves the edges around its front and back faces sharp.",
+        commands: &["extrude_polygon", "bevel_edges", "object_instance", "uv_project", "material_import", "capture"],
+        topic: "hard-surface-modeling",
+    },
+    Technique {
         name: "Feature-first construction",
         terms: "anatomy anatomical organic character characters creature alien humanoid portrait bust muzzle eyes eye face facial head heads cheek mouth lips jaw brow topology flow",
         approach: "Read anatomical-edge-flow and edge-networks. Start with surface_add flow.curves. Specify ellipses, offset profiles and smooth sections. Mesh samples paths, bridges partial orbital and muzzle arcs across the cheek and mirrors quads. Check the shaded profile separately.",
@@ -240,7 +264,7 @@ const CARDS: &[Technique] = &[
         terms: "finish materials textures material texture realistic realism weathering wear roughness pbr weave",
         approach: "Separate relief from reflectance. Compare texture scale and highlights across adjacent parts at the intended distance.",
         avoid: "Flat colour changes alone can make different materials look identical.",
-        commands: &["uv_project", "texture_define", "texture_map_set", "capture"],
+        commands: &["uv_project", "material_source", "material_import", "texture_assign", "capture"],
         topic: "layered-textures-and-material-previews",
     },
     Technique {

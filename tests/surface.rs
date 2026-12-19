@@ -1,6 +1,49 @@
 use atk_mesh::Document;
 use serde_json::{Value, json};
 
+#[test]
+fn measured_recess_preserves_shell_connectivity_and_back() {
+    let mut doc = Document::empty();
+    for step in [
+        json!({"command":"object_create_box","name":"Seed","min":[-2,-2,-0.6],"max":[2,2,0.6]}),
+        json!({"command":"refine","action":"subdivide","source":1,"levels":4,"name":"Shell"}),
+        json!({"command":"object_delete","object":1}),
+    ] {
+        doc.execute(step).unwrap();
+    }
+    let footprint = json!({"side":"+Z","center":[0,0],"size":[2,1]});
+    doc.execute(json!({"command":"select_box","object":2,"footprint":footprint})).unwrap();
+    let before = doc.execute(json!({"command":"save"})).unwrap();
+    let selected = before["mesh"]["selection"].as_array().unwrap();
+    assert!(!selected.is_empty());
+    let mut edit = json!({"command":"deform","action":"region","object":2,"footprint":footprint,"depth":0.16});
+    doc.execute(edit.clone()).unwrap();
+    let after = doc.execute(json!({"command":"save"})).unwrap();
+    assert_eq!(before["mesh"]["faces"], after["mesh"]["faces"]);
+    let mut floor = 0;
+    let mut rim = [false; 4];
+    for (id, p) in before["mesh"]["vertices"].as_object().unwrap() {
+        let q = &after["mesh"]["vertices"][id];
+        if p == q {
+            continue;
+        }
+        assert!(p[2].as_f64().unwrap() > 0.0);
+        let depth = p[2].as_f64().unwrap() - q[2].as_f64().unwrap();
+        if depth > 0.0 {
+            assert!((depth - 0.16).abs() < 1e-9);
+            floor += 1;
+        } else {
+            for (i, edge) in [-1.0, 1.0, -0.5, 0.5].iter().enumerate() {
+                rim[i] |= (q[i / 2].as_f64().unwrap() - edge).abs() < 1e-9;
+            }
+        }
+    }
+    assert!(floor > 0 && rim.iter().all(|v| *v));
+    edit["footprint"]["size"] = json!([0.01,0.01]);
+    assert!(doc.execute(edit).is_err());
+    assert_eq!(after, doc.execute(json!({"command":"save"})).unwrap());
+}
+
 fn patch(height: f64) -> Document {
     let mut document = Document::default();
     let project = json!({"version":1,"mesh":{

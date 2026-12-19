@@ -1,5 +1,53 @@
 # atk-mesh command reference
 
+## Repeated edits and material transfer
+
+For a measured recess on a grid-like shell use `{"command":"deform","action":"region","object":1,"footprint":{"side":"+Z","center":[0,0],"size":[1,0.5]},"depth":0.05}`. The side selects one half of the object bounds. Center and size use the remaining world axes in XYZ order. Use a single exposed surface. Folded layers are not visibility filtered. The rim fits nearby rows, so it can include vertices just outside the rectangle. Positive depth moves the curved floor inward. Optional `transition` sets a ramp width in world units. Check the result with `inspect_defects` for intersections. For strict inclusive selection alone use `select_box` with object and footprint.
+
+MCP `mesh_schema` accepts `command` as an alias for `name` and an optional family `action`. A mixed `names` list returns valid entries alongside individual lookup errors.
+
+Compact MCP `pick` shows the selection overlay inline by default. Review it before editing. Use the returned `apply` as the first command in `mesh_edit` or `batch`. Large selections use a temporary reference in `select` or `selection_define`. The editor retains the eight most recent large picks until the revision changes or the session ends. Recapture and pick again if expired. Older editors return `apply.commands` to run together instead. Request `response:"full"` for explicit IDs.
+
+Keep one editor open for the entire session and reuse its port. With MCP, keep the same project and session selected. After an initial `query_mesh` with `kind:"objects"`, clients can repeat that exact query with `if_revision` set to the cached revision. Reuse the cached result only when the reply has `unchanged:true`. Discard the cache when switching editors or changing query parameters.
+
+For visual iteration, group commands in one `mesh_edit` up to the next decision that needs an image. The compact MCP client sends the PNG once and replaces capture object vertex lists with counts. Request `view.response:"full"` on mesh_edit or `response:"full"` on capture for the SVG and vertex lists. Use `save_once:true` on mesh_edit to persist the completed prefix at the end, even if a later command fails. Leave it off when intermediate saves matter. This does not merge undo steps.
+
+With compact MCP, use `mesh_schema` with `names` for parameter lists for up to 16 commands. Use `name` for a complete schema when choosing values. Reuse the editor's active selection or named selections and batch bindings instead of returning IDs to the model and sending them back.
+
+Compact `mesh_edit` reports operation IDs, selection counts and final mesh checks. Its object list is limited to reported IDs on the current page. Request `query_mesh` with `kind:"objects"` for inventory. Set `view.response:"full"` before editing to retain the usual step replies and full preview metadata. Use `batch` for commands that need their individual results without automatic feedback.
+
+Direct compact `inspect_defects` shows overall checks and examples from the first page. Repeat at the same revision with `offset:0` for that complete page, then follow `next_offset`. Explicit pagination and native batch queries preserve details. Check `complete` before interpreting a clean result.
+
+Use an explicit batch object to opt into smaller replies and fewer saves.
+
+```json
+{"command":"batch","compact":true,"save_once":true,"commands":[
+  {"command":"material_import","session":"olive","material_revision":1},
+  {"command":"texture_assign","object":1,"texture":"olive"}
+]}
+```
+
+- With `compact`, merge `common_result` into each successful step's result when present. Per-step operations, revisions and errors stay in `replies`.
+- With `save_once`, successful edits are written at batch exit, including the successful prefix on a command failure. Step revisions and undo history are preserved. A process crash before the save can lose the entire batch. Debug sessions retain per-step saves. Check `persistence` on write failure and inspect the editor before retrying.
+- `material_import` reads a current packed-ORM bake from the same project's Materials session and snapshots its color, normal and unpacked ORM channels as one texture. The destination name defaults to the session. Choose a fresh `name` for a new version. Optional `revision` guards the Mesh edit separately from `material_revision`.
+
+### Summary receipts and bulk assignments
+
+Use `summary:true` when the caller only needs the completed step count, final revision, mesh counts and validation. This takes precedence over `compact`. Supported steps are `revolve`, `sweep`, `object_create_box`, `object_add_box`, `uv_project`, `material_import`, `texture_assign` and `texture_assign_many`. Unsupported commands and step-level response overrides reject the batch before editing.
+
+Pair `summary:true` with `save_once:true` to inspect once at batch exit. Each edit still checks its revision and validates the mesh. Named bindings and debug sessions retain per-step inspection. If a step fails, check the one-based `failed_command` before retrying. Earlier successful edits remain applied. Use regular batches when per-step operation IDs, suggestions or captures are needed.
+
+```json
+{"command":"batch","summary":true,"save_once":true,"commands":[
+  {"command":"texture_assign_many","assignments":[
+    {"objects":[1,2,3],"texture":"olive"},
+    {"objects":[1],"faces":[25,26],"texture":"marked"}
+  ]}
+]}
+```
+
+`texture_assign_many` applies up to 1024 object scopes in order as one revision and one undo step. Later assignments override earlier ones. A face list requires a single object. Use a null texture to clear assignments. Invalid scopes or textures roll back the entire command.
+
 ## Modeling families
 
 Use a family as command and a single action. Put the action's fields at the top level. Ask `{"command":"help","family":"connect","action":"strip"}` for a focused schema. Omit action from help to compare routes.
@@ -123,12 +171,12 @@ Before assigning UVs, use one of these alternatives on a closed object.
 Simplification checks sampled distances in both directions. Voxel fusion can bridge neighbouring fingers and increase density. Inspect the result before keeping it. Both replace topology and interpolate colours and skin influences from the source surface. Refresh component IDs afterwards. For edits preserving topology, relax_surface also accepts tangential and pinned.
 
 ```json
-{"command":"bake_materials","clear_tint":true,"layers":[{"name":"Canvas","objects":[22],"pattern":"weave","color":[0.32,0.28,0.18],"roughness":0.82,"tile":0.075,"size":256}]}
+{"command":"material_bind","clear_tint":true,"layers":[{"name":"Canvas","objects":[22],"tile":0.075}]}
 ```
 
 For a transparent shell, assign a UV-mapped texture with `opacity` between 0 and 1. Use `texture_settings` with null to restore opaque rendering. Choose either opacity or alpha_cutoff. Material, textured and lit_vertex_colors captures composite the nearest transparent surface over opaque geometry. Inspection modes show solid geometry. The viewer blends translucent groups in draw order. GLB uses BLEND and uniform base colour alpha. Neither preview models refraction.
 
-Layers apply in order to objects or faces. Omit tile to use existing UVs. Setting tile projects box UVs for repeating maps. Use replace to intentionally overwrite named textures. Inspect material captures with light_yaw in degrees and exposure in stops. These controls affect the preview only.
+Layers apply in order to objects or faces. Omit tile to use existing UVs. Setting tile projects box UVs for repeating maps. Use material_import with replace:true and the current Mesh revision to update a texture. Inspect material captures with light_yaw in degrees and exposure in stops. These controls affect the preview only.
 
 ## Discovering saved shape information
 
@@ -177,6 +225,8 @@ The editor's port selects the mesh for every command or batch. Run each addition
 See [project integration](project-integration.md) for Codex instructions, command files, scripting, backups, and limitations.
 
 ## Rigging and animation
+
+For editable poses, contact timing, locomotion, motion diagnostics and contact sheets read `help topic motion-authoring`. Use `animation_set` with `clip.motion` to generate ordinary playback tracks and retain the source. Use the raw track commands below for manual keyframe control.
 
 A native workspace can store a bone hierarchy, per-vertex skin weights, and named clips. The geometry editor uses the rest mesh. In the viewer header, open **Animation**, then use the search button beside the current clip to choose another clip. Press **Play** or scrub with the timeline slider. **Bones** draws octahedra for authored tails, **Hierarchy** draws parent links, and **Joints** marks the pivots. Toggle mesh visibility to isolate the rig. Switching to **Mesh** in the header shows the rest pose. Returning to **Animation** restores the paused pose.
 
@@ -778,7 +828,7 @@ To recover an exact array or object from a previous compact reply, send `query_r
 | `save` | optional `response:"full"` | Default: `artifacts.project` path and size; full: versioned native project |
 | `load` | `project: {version:6,mesh:...}` | Validate and replace document, undoable; versions 1â€“5 also load |
 | `import_glb` | `path` inside the active model workspace | Append static GLB 2.0 triangle geometry as editable objects, undoable; preserves existing geometry and IDs |
-| `import_fbx` | `path` inside the active model workspace | Append static binary or ASCII FBX polygon geometry as editable objects, undoable; preserves existing geometry and IDs |
+| `import_fbx` | `path` inside the active model workspace | Import static geometry or inspect takes and load skinned characters. See motion-authoring |
 | `import_obj` | `path` inside the active model workspace | Append Wavefront OBJ polygon geometry as editable objects, undoable; preserves existing geometry and IDs |
 | `export` | optional `format: "fbx"`, `"glb"`, `"stl"` or `"obj"`, `response:"full"` | Compact replies provide a file path and size under `artifacts`. Full replies return `fbx_base64`, `glb_base64`, `stl_base64` or `obj`. The API defaults to OBJ. CLI output extensions `.fbx`, `.glb` and `.stl` select their corresponding formats. |
 
@@ -790,7 +840,7 @@ Place the source GLB inside the model workspace and send `{"command":"import_glb
 
 For OBJ, send `{"command":"import_obj","path":"scan.obj"}`. Coordinates retain their original scale. Import keeps polygon geometry and skips degenerate faces. UVs, materials and source normals are omitted. OBJ input is limited to 512 MiB, two million vertices, two million faces and eight million face corners.
 
-For FBX, send `{"command":"import_fbx","path":"cargo.fbx"}`. The same workspace path and undo rules apply. FBX import keeps polygon boundaries and transforms each mesh node into an independent object with its node origin as pivot. Coordinates convert to right-handed Y-up meters. Import takes base geometry and omits UVs, source normals, colors, materials, textures, rigs and animation. FBX sources are limited to 512 MiB. Polygons with repeated vertex references or degenerate area are skipped and counted in the import result. FBX export remains available through `export` with `format:"fbx"`.
+For animated FBX use the motion-authoring topic for inspect, character and animation modes. For static FBX, send `{"command":"import_fbx","path":"cargo.fbx"}`. The same workspace path and undo rules apply. FBX import keeps polygon boundaries and transforms each mesh node into an independent object with its node origin as pivot. Coordinates convert to right-handed Y-up meters. Static import takes base geometry and omits UVs, source normals, colors, materials, textures, rigs and animation. FBX sources are limited to 512 MiB. Polygons with repeated vertex references or degenerate area are skipped and counted in the import result. FBX export remains available through `export` with `format:"fbx"`.
 
 Import is geometry only: UVs, textures, materials, vertex colors and source normals are not retained; the tool recomputes shading. Keep the original GLB alongside the project. Animation, skins, morph targets, required extensions, sparse/normalized geometry accessors, external buffers and non-triangle primitives are rejected. Imports are limited to 64 MiB and one million vertices/faces. Container and transform conventions follow the [Khronos glTF 2.0 specification](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html).
 
@@ -1021,6 +1071,14 @@ For an embossed cap, diagnose first, repair triangle quality if needed, preserve
 
 Obtain seed IDs from the current mesh or a capture. Normal deviation is expected on curved surfaces, so it is a diagnostic rather than a mesh-validity failure. Triangle quality is `4âˆš3 Ã— area / sum(edge_lengthÂ²)`, from 0 (degenerate) to 1 (equilateral); fan triangles are measured for polygons. Narrow outlines can legitimately retain low-quality triangles. A support ring is an alternative that confines interpolated bevel shading to a narrow perimeter strip without a flat override. These repairs do not perform general remeshing or global self-intersection checks.
 
+**Moulded hardware.** Use `mold_panel` for rounded housings with blind recesses or through slots. Center is on the rear plane. Size axes cycle after the extrusion axis (default Y). Bevel gives independent rear and front widths. Set segments per quarter turn (1 to 16), subdivisions (0 to 3 doublings of curved profiles), support loop spacing and smooth front taper inset. Groove takes [axial position, width, inset].
+
+```json
+{"command":"mold_panel","name":"Escutcheon","axis":"Z","size":[60,38],"depth":6,"radius":5,"bevel":[0.6,1.2],"support":0.3,"taper":0.5,"groove":[2,0.7,0.4],"features":[{"center":[0,5],"size":[40,5],"radius":2.5,"sink":[0.4,0.4]},{"center":[0,-7],"size":[6,6],"radius":3,"depth":3,"clearance":0.15,"sink":[1,1]}]}
+```
+
+Features use local centers and finished opening size. Clearance expands each side. Omit depth for through cuts. Sink gives radial widening and axial depth. Keep mouths inside the narrowest section. Use equal width and height with half-width radius for circular sockets. Panels use area and angle weighted normals. Use `shade_smooth` with `area_weighted:true` and angle in degrees for other objects. Legacy objects retain angle weighting.
+
 Revolve profiles contain `[radius,height]` points and/or sampled arcs, for example:
 
 ```json
@@ -1038,7 +1096,7 @@ Build the sources first. Use their returned object IDs on the next command. A de
 
 | Command | Inputs and behavior |
 | --- | --- |
-| `solid_boolean` | `base`, `tools:[...]` (1â€“64 distinct object IDs), and `operation` of `union`, `difference`, or `intersection`. Combines closed, outward-wound solids in tool order and reports the volume in cubic mesh units. An empty result rejects the edit. Each triangle inherits its source face material and interpolated complete UVs, including cut walls from the tool. Paint geometry with vertex colors or skin weights after the boolean. |
+| `solid_boolean` | Supply `base`, `tools` (1 to 64 distinct IDs) and `operation` (`union`, `difference` or `intersection`). A new result gets a unique name unless you supply `name`. To target a distinct existing object use `object` and `mode`. Inputs remain intact. Chain operations by using the returned `operation.object` as the next base. Combines closed, outward-wound solids in tool order and reports the volume in cubic mesh units. An empty result rejects the edit. Each triangle inherits its source face material and interpolated complete UVs, including cut walls from the tool. Paint geometry with vertex colors or skin weights after the boolean. |
 | `subdivision_surface` | `source`, optional `levels` (1â€“6, default 1), and optional `creases:[[a,b],...]` using source edge IDs. Evaluates Catmullâ€“Clark quads up to one million output faces. Boundaries and explicit creases follow the crease rule, and three sharp edges pin a corner. Carries complete face UVs across seams with linear interpolation, material assignments, vertex colors and up to four normalized bone influences. |
 | `regenerate_component` | `object`, `region`, optional `overrides` containing generator arguments. Re-evaluates the saved recipe from current source geometry. The region name and component ID survive. New topology gets fresh IDs. Same-generator primitive replacements transfer UVs, materials, flat faces, paint and weights when ordered face connectivity matches. The reply reports `finish_transferred` for that case. Generated booleans and subdivision derive their finish from the current sources. |
 | `uv_unwrap` | Select an `object`, `faces`, or named `region`. Optionally pass `seams:[[a,b],...]`, square atlas `resolution` (16â€“4096, default 1024), and `padding` in pixels (default 2). Creates charts and packs them into 0â€“1, respecting material boundaries. Returns chart count and texels per mesh unit. Geometry and face IDs survive. UV changes affect existing texture placement. |
@@ -1060,7 +1118,7 @@ To compare subdivision levels, create a named result at level 1, inspect the sil
 {"command":"stretch_band","axis":"X","span":[-0.05,0.05],"delta":0.15,"objects":[1],"rigid_groups":[[2,3],[4,5]]}
 ```
 
-**Bake surface detail.** Assign an unwrapped target its texture, keep the detailed source at the same world position, then run `{"command":"texture_bake_normals","texture":"Finish","source":4,"target":3,"max_distance":0.02}`. The nearest same-facing source hit in either direction along the target shading normal supplies the tangent-space normal. The result becomes the shared texture stack's base normal channel. Existing layers still apply. Inspect the reported hits and misses. Missed texels get neutral normals. Optional `padding:0..16` dilates successful samples into uncovered texels for filtering.
+**Bake surface detail.** Assign an unwrapped target its texture, keep the detailed source at the same world position, then run `{"command":"texture_bake_normals","texture":"Finish","source":4,"target":3,"max_distance":0.02}`. The nearest same-facing source hit in either direction along the target shading normal supplies the tangent-space normal. This writes the baked normal on a flat texture. Send it to Materials before layering. Inspect the reported hits and misses. Missed texels get neutral normals. Optional `padding:0..16` dilates successful samples into uncovered texels for filtering.
 
 For a separate PNG, use `bake_surface_map` with the same source, target and distance, `channel:"normal"` or `"displacement"`, and `resolution:1..4096`. Optional `texture` limits the target faces to that assignment. Use CLI `--output detail.png`. Normal PNGs use the native UV convention. Displacement PNGs use linear 16-bit grayscale. Convert a sample code to mesh units with `(code - zero_code) * units_per_code`, using the returned values. This read-only bake leaves the working texture stack and revision intact.
 
@@ -1432,7 +1490,7 @@ This toolset exposes explicit values. An agent chooses coordinates, colors, seam
 | `query_uv` | Optional `object`, `faces`, `revision`, `offset`, `limit` (1â€“256, default 32). Exact face records in ID order, with each corner's vertex and UV (null if unmapped), completeness and texture name. `kind:"textures"` instead pages texture names/dimensions without pixel payloads. |
 | `inspect_uv` | Optional `object`, `faces`, `offset`, `limit`. Counts incomplete, degenerate, mirrored and outside-0â€“1 faces; pages the issues. Mirroring, tiling and overlap can be intentional. Does not automatically classify overlap/distortion or repair anything. |
 | `capture_uv` | Optional `object`, `faces`, `texture`, `size` (64â€“2048, default 512), `bounds:[min_u,min_v,max_u,max_v]` (default `[0,0,1,1]`). PNG/SVG layout with pink mapped edges over the named texture or checker. Missing endpoints leave gaps. Includes revision, inspection summary and a query template for exact corner IDs/values. |
-| `texture_import` | `name`, `path` to a PNG inside the model workspace. Reimport updates base colour beneath editable layers on every assigned face. Existing maps and layers require matching dimensions. Use a new name for another size or explicitly discard maps and layers with `replace_stack:true`. |
+| `texture_import` | `name`, `path` to a PNG inside the model workspace. Reimport updates flat base colour on every assigned face. Existing maps require matching dimensions. Export legacy layers with material_source before replacing a stack. Use a new name for another size or explicitly discard maps and layers with `replace_stack:true`. |
 | `texture_define` | `name`, `width`, `height`, `rgba_base64`: direct pixel assignment for experiments. RGBA8 bytes, top-to-bottom rows, four bytes per pixel. |
 | `material_handoff` | Optional `object`, `faces` or `region`, `offset`, `limit`, `revision`. [Read-only material coverage](material-handoff.md), GLB channel packing and losses for face-averaged colour pipelines. |
 | `texture_settings` | `texture:"name"`, optional `filter:"linear"|"nearest"`, `double_sided:true|false`. Updates the shared material used by every face assigned to that texture. Creation and import commands accept both settings. Query them with `query_uv {kind:"textures"}`. Its sidedness suggestion records open boundary edges on assigned faces. |
@@ -1475,6 +1533,8 @@ Basic UV/texture/vertex-paint data requires at least version 3; layers/maps use 
 
 `filter` is available on face-based UV queries/edits, texture assignment, and the new gradient/shade commands. Its fields intersect: `bounds:[[min_x,min_y,min_z],[max_x,max_y,max_z]]` tests the face centroid, `flat:true/false` tests the authored flat-face flag, and `normal:{direction:[x,y,z],range:[min,max],absolute:false}` tests the normalized face normal against a normalized direction. Ranges are inclusive dot products; `absolute:true` includes both sides. Empty matches fail clearly. Query with `query_uv` first to inspect exact IDs, corners, area-weighted `area_normal` and `flat` before editing. Painting affects shared geometric vertices, including their other incident faces.
 
+For proportional cylindrical charts use `uv_unwrap` with `cylinder_axis` (0 X, 1 Y, 2 Z) on axis-aligned objects. Sidewalls use arc length and axial distance. Caps use planar projection. For unique space unwrap or repack all faces sharing a texture together. Both `uv_unwrap` and `uv_pack` accept positive `texels_per_unit` with square pixel resolution. Omit it for automatic fit. Check `inspect_uv` density.stretch_over_2_area_fraction for the share of measured surface exceeding 2:1 stretch. Refresh Materials geometry after UV edits.
+
 Cylindrical projection measures `atan2(second_radial_axis,first_radial_axis)` using cyclic radial axes (Y cylinder: Z then X). `phase` offsets this angle in turns. Adjacent seam faces get independent corner values; seam-crossing faces unwrap by subtracting one turn from high U values. This can put coordinates slightly outside the atlas region; inspect the layout when moving a seam through a face. The cylinder fits an ellipse to the scope bounds. With `fit_sections:true`, vertices sorted by axial position are grouped within `section_tolerance` of each group's first vertex, and each group fits its own radial bounds. Default tolerance is zero. Use this for sampled rings, including gently tilted rings with an appropriate tolerance; arbitrary meshes may need different mapping or direct UV assignments. Map caps separately with planar/box projection. These are optional coordinate operations, not an unwrap/packing pipeline; overlap and mirrored faces can be intentional.
 
 Save a JSON array of native commands and run it with `atk-mesh-cli --port 17891 --batch --input recipe.json`. See [batch commands](#batch-commands) for reply and failure behavior. Texture import paths resolve from the server workspace.
@@ -1494,108 +1554,18 @@ For example, on an inspected starter cube:
 
 ## Layered textures and material previews
 
-Texture resources can retain editable layer stacks and baked base-color, tangent normal, roughness, metallic, specular and height images. Faces continue to bind a texture name; UVs and vertex colors remain directly editable. This is a native CLI painting workflow with optional masks, not a required unwrap or material-generation algorithm.
+Use atk-materials `painted` with a three-colour palette and import the saved revision as usual. Project each plank or fitting separately to place painted borders. Optional `vertex_color_shade` controls `edge_light` and `cavity` (0..1) use signed local curvature to lift convex rims and cool creases. Use blend multiply over existing gradients. Reapply after geometry edits. Painted unlit displays the baked illustration and vertex paint. Painted soft adds a broad warm key and cool shadow with the studio direction. Both viewer modes ignore PBR maps.
 
-| Command | Fields and behavior |
-| --- | --- |
-| `texture_create` | `texture`, `width`, `height` (1â€“1024), `color:[r,g,b,a]` in 0â€“1. Creates a solid image; rejects an existing name. |
-| `texture_layer_add` | `texture`, `layer:{name,channel?,color?,opacity?,blend?,visible?,mask?}`. Channel defaults to `base_color`; color to white RGBA; opacity to 1; blend to `normal`; visible to true. Optional `source_texture` snapshots another registered image into the layer. Images resample over the whole destination canvas using nearest sampling. The snapshot remains editable with the stack and is independent of later source edits/removal. |
-| `texture_layer_set` | `texture`, `layer:"name"`, `changes:{color?,opacity?,blend?,visible?,mask?}`. Mask changes merge named fields into the existing mask, so adjusting noise preserves strokes/polygons. Supported blends are `normal`, `multiply`, `add` and `screen`. |
-| `texture_layer_paint` | `texture`, `layer`, `strokes:[{points:[[u,v],...],radius,hardness?,opacity?,value?},...]`. Appends continuous polyline strokes to the layer mask. Radius is 0.000001â€“2 UV units; hardness/opacity/value are 0â€“1 (defaults 0/1/1). Value 0 erases; value 1 reveals. A single point makes a circular dab. |
-| `texture_layer_mask_faces` | `texture`, `layer`, optional `object`, `faces`, `filter`; `mode:"faces"` (default) or `"boundary"`. Replaces the mask with filled UV polygons or strokes along edges incident to exactly one face in the requested set. Boundary mode requires UV `radius`, optional `hardness` (default 0.5). Requires complete UVs and snapshots their current positions. Internal mesh edges do not become wear automatically. |
-| `texture_layer_move` | `texture`, `layer`, zero-based destination `index`. Layers composite from index 0 upward, independently per channel. |
-| `texture_layer_remove` | `texture`, `layer`. Removes the layer and recomposites from the stored base. |
-| `query_texture_layers` | `texture`, optional `revision`, `offset`, `limit` (1â€“256, default 32). Exact layer metadata and masks, image dimensions without pixel payloads, channel names and height-to-normal settings. |
-| `texture_layer_capture` | `texture`, `layer`. Read-only grayscale mask PNG using the usual artifact reply and CLI `--output mask.png`. |
-| `texture_map_set` | `texture`, `channel`, `source_texture`. Snapshots the source image as this channel's base beneath layers. Dimensions must match. Use `texture_import` to register a workspace PNG first; remove an unassigned temporary source afterward if desired. |
-| `texture_normal_from_height` | `texture`, `strength` (0â€“64, or `null` to disable). Derives a tangent-space normal map after compositing height. This overrides the normal-channel layers while enabled. Central differences use neighboring texels with clamped atlas edges; strength controls the slope per texel. |
-| `texture_bake` | `texture`, optional `flatten:false`. Recomputes images, preserving the editable stack by default. `flatten:true` discards the stack after baking, with normal undo available. Every layer edit also bakes automatically. |
-| `texture_export` | `texture`, optional `channel` (default `base_color`). Saves that channel as a standalone RGBA PNG; use CLI `--output atlas-normal.png`, etc. Missing channels export their documented neutral defaults. |
+Author paint, patterns, PBR maps and masks in atk-materials. Mesh keeps UVs, texture bindings, sampling, projection from geometry, preview and export. Existing embedded stacks stay readable with their saved pixels.
 
-Channels are `base_color`, `normal`, `roughness`, `metallic`, `specular` and `height`. Base color uses display RGB; numeric maps use linear values. Roughness, metallic and height use the red channel; specular uses RGB reflectance (default 0.04). Default roughness is 0.65, metallic/height zero, normal approximately `[0.5,0.5,1]`. Normal maps use tangent space, positive green along increasing V (+Y convention). Normal vectors are normalized during shading. Normal map green is independent of the PNG's top-to-bottom row order. Scalar/normal alpha is ignored by the renderer.
-
-A layer mask accepts `fill` (default 1), `polygons` (UV point arrays, filled using even/odd crossings), `strokes`, and optional `noise:{scale,seed,amount,threshold}`. Polygons reveal the mask; strokes then blend toward their value in order; deterministic three-octave value noise multiplies the result last. Scale is 1â€“4096 cells per UV unit, seed is a u32, amount is 0â€“1. Threshold is 0â€“1 or null for continuous noise. UV origin is bottom-left. Masks are clipped to the 0â€“1 canvas and do not wrap. Faces sharing UVs share paint, so allocate separate atlas space where independent detail is needed. Mesh/UV edits do not move previously sampled masks; reissue the mask command to resample geometry.
-
-For example, after inspecting face IDs and assigning UVs:
-
-```json
-[
-  {"command":"texture_create","texture":"head","width":512,"height":512,"color":[0.25,0.18,0.26,1]},
-  {"command":"texture_layer_add","texture":"head","layer":{"name":"edge-wear","color":[0.75,0.65,0.72,1],"mask":{"fill":0}}},
-  {"command":"texture_layer_mask_faces","texture":"head","layer":"edge-wear","faces":[2],"mode":"boundary","radius":0.015},
-  {"command":"texture_layer_set","texture":"head","layer":"edge-wear","changes":{"mask":{"noise":{"scale":80,"seed":7,"amount":1,"threshold":0.45}}}},
-  {"command":"texture_layer_add","texture":"head","layer":{"name":"rough-metal","channel":"roughness","color":[0.7,0.7,0.7,1]}},
-  {"command":"texture_assign","faces":[2],"texture":"head"},
-  {"command":"texture_layer_capture","texture":"head","layer":"edge-wear"},
-  {"command":"capture","mode":"material","yaw":20,"pitch":10},
-  {"command":"texture_export","texture":"head","channel":"base_color"}
-]
-```
-
-Supply actual mapped face IDs. Run an array with CLI `--batch --input FILE`. Inspect mask, atlas and mesh captures; command success is not evidence of a reference match.
+1. For an existing stack, run `{"command":"material_source","revision":12,"texture":"Canvas","geometry":true}` in Mesh. Omit geometry for image-only work. For geometry only, omit texture and select mapped faces. Use query_texture_faces to check the scope.
+2. In a fresh Materials session named cloth under the same project, run `{"command":"texture_from_mesh","texture":"Canvas","mesh_session":"model","mesh_revision":12,"expected_revision":0}`. Use the actual session and revision. Edit layers there.
+3. Return the published result with `{"command":"material_import","session":"cloth","material_revision":2,"name":"Canvas","revision":12,"replace":true}`. Replacement keeps face bindings and stores baked pixels. The editable stack lives in Materials. Omit replace for new names.
+4. Use texture_assign with existing UVs or material_bind with objects or faces and an optional tile size. Check capture in material mode and material_handoff before export.
 
 `capture` mode `material` and the viewer's **Lit material + detail maps** share one physically based, non-raytraced shading model: gamma-2.2 base-color conversion, linear data maps and UV-derived tangents with mirrored handedness feed a metallic-roughness Cookâ€“Torrance BRDF (GGX distribution with alpha = roughnessÂ², height-correlated Smith visibility and Schlick Fresnel) with Fresnel-weighted Lambert diffuse under three fixed studio lights. Ambient light comes from an analytic sky/ground hemisphere and a procedural overhead softbox sampled along the reflection vector, blurred by roughness and weighted by the split-sum environment BRDF approximation. Output applies the highlight compression and desaturation of the Khronos PBR Neutral tone mapper without its shadow toe, so values below the 0.76 knee keep their base color exactly. There is no ray tracing, shadowing or image-based environment map. The prior `textured` mode remains unlit for base-color/vertex-paint inspection. Degenerate UV triangles ignore normal perturbation; missing UVs remain magenta. The preview uses a procedural reflection with a brighter overhead region.
 
-Texture definitions own stacks and baked images; both renderers consume the baked images. Editing a shared texture updates every assigned face, including linked instances. Define a separate texture name for independent materials. Ordinary commands participate in revision guards, atomic rollback, undo/redo, save/load, workspace recording and appearance-evidence invalidation. `texture_import`/`texture_define` replace the resource, including its stack. Models containing stacks or additional maps save as version 4; versions 1â€“3 remain readable. Older executables cannot open version 4.
-
-Limits are 64 layers per texture, 4096 mask shapes and 16384 mask points per layer, 1024Ã—1024 per image, 4,194,304 canvas pixels across textures, and 32 MiB decoded images across baked maps, stored bases and image layer sources. These are prototype limits; embedded maps and recording snapshots can grow workspace size substantially. Layer blends operate in stored normalized channel values, use straight alpha, and quantize to RGBA8 after each layer. Height and roughness details are texture detail and do not change the mesh silhouette.
-
 In Textured and Textured lit previews, textures without an alpha cutoff use their RGB as opaque color. An explicit alpha cutoff still discards masked texels. Textured lit and CLI material captures use the same procedural softbox environment and GGX highlights.
-
-### Shared masks and material layers
-
-A material layer writes several channels through one mask. Use `channels:{base_color:[r,g,b,a],roughness:[v,v,v,a],metallic:[v,v,v,a],height:[v,v,v,a],...}` on `texture_layer_add`; supply only the channels to change. Omit legacy `channel`/`color` when providing `channels`. Shared opacity, visibility, blend mode, optional image multiplier and mask apply to all outputs. `texture_layer_set` accepts a nonempty replacement `channels` map. The existing single-channel layer commands remain valid.
-
-Named masks belong to the texture's paint stack. A layer or another named mask can reference one with `mask:{source:"damage"}`. This is a live reference, not a copied raster: edits recompute every dependent layer/channel and the derived normal map in the same undoable command. References stay within the texture. Unknown sources and cycles are rejected atomically. Removing a referenced mask fails until its references are changed or removed, including references from hidden layers.
-
-| Command | Fields and behavior |
-| --- | --- |
-| `texture_mask_set` | `texture`, `name`, `mask:{...}`. Creates or replaces a named definition. Mask fields include existing fill/polygons/strokes/noise, plus optional `source`, `filters`, `marks` and `transform`. |
-| `texture_mask_transform` | `texture`, `name`, optional `offset:[u,v]`, `scale:[u,v]`, `center:[u,v]` (default `[0.5,0.5]`), `rotation` in counterclockwise degrees. Sets an absolute transform; omitted values reset to identity. Scale about center, then rotate, then offset. Negative scale mirrors; zero scale is rejected. Use identity parameters to reset. |
-| `texture_mask_paint` | `texture`, `name`, `strokes:[...]`. Appends mask strokes using the existing UV radius/hardness/opacity/value schema. Value 0 erases and value 1 reveals. |
-| `texture_mask_stamp` | `texture`, `name`, `source_texture`, `center:[u,v]`, `size:[u,v]`, optional `rotation`, `opacity` (1), `value` (1). Snapshots the registered image's baked base color as a brush alpha. Red multiplied by alpha determines coverage. Size is the full stamp dimensions in UV units; rotated sampling is bilinear. A source PNG can be registered with `texture_import`. Later source edits/removal do not change the stamp. |
-| `texture_mask_remove` | `texture`, `name`. Deletes an unreferenced named mask. |
-| `query_texture_masks` | `texture`, optional `revision`, `offset`, `limit`. Exact paged definitions in name order, including references, filters and transform. Embedded stamp images expose dimensions, not pixel payloads; the complete project retains the source pixels. |
-| `texture_mask_capture` | `texture`, `name`. Read-only grayscale PNG of the resolved definition. Layer-mask captures also resolve shared references and filters. |
-
-`filters` is an ordered list: `{op:"invert"}`, `{op:"levels",low:0,high:1,gamma:1}`, `{op:"blur",radius:0.004}`, `{op:"dilate",radius:0.004}`, `{op:"erode",radius:0.004}`, or `{op:"outline",radius:0.004,side:"inner"|"outer"|"both"}`. Levels remap/clamp lowâ€“high, then apply exponent `1/gamma`. Blur is a separable box filter; dilation/erosion use square max/min neighborhoods. Outer outline is expanded mask minus original; inner outline is original minus contracted mask; both is expanded minus contracted. Radius is in units of the shorter canvas dimension, rounded to whole texels, limited to 0â€“0.0625 (at most 64 texels at 1024px). Outside-canvas samples are zero. Filters clip to 0â€“1 and do not wrap.
-
-Evaluation order is local legacy polygons/strokes/noise, then ordered `marks`, intersection with `source` when present, transform, then filters. Paint/stamp commands append ordered marks so an erase stroke after a stamp removes its coverage. Serialized marks have `op:"stroke"` plus stroke fields, or `op:"stamp"` plus stamp fields and an embedded `image`. A referenced mask with the default local fill 1 passes the source through unchanged. For a stripe clipped to intact paint, use local stripe polygons with fill 0 and `source:"intact-paint"`.
-
-For chipped paint, keep a complete metal material beneath a paint material. Define damage once; invert it for intact paint and derive an outer outline for a raised rim:
-
-```json
-[
-  {"command":"texture_mask_set","texture":"panel","name":"damage","mask":{"fill":0,"polygons":[[[0.2,0.4],[0.3,0.42],[0.28,0.5],[0.22,0.48]]]}},
-  {"command":"texture_mask_set","texture":"panel","name":"intact-paint","mask":{"source":"damage","filters":[{"op":"invert"}]}},
-  {"command":"texture_mask_set","texture":"panel","name":"paint-rim","mask":{"source":"damage","filters":[{"op":"outline","side":"outer","radius":0.006},{"op":"blur","radius":0.002}]}},
-  {"command":"texture_layer_add","texture":"panel","layer":{"name":"metal","channels":{"base_color":[0.4,0.43,0.46,1],"roughness":[0.3,0.3,0.3,1],"metallic":[1,1,1,1],"height":[0.5,0.5,0.5,1]}}},
-  {"command":"texture_layer_add","texture":"panel","layer":{"name":"paint","channels":{"base_color":[0.08,0.43,0.49,1],"roughness":[0.75,0.75,0.75,1],"metallic":[0,0,0,1],"height":[0.52,0.52,0.52,1]},"mask":{"source":"intact-paint"}}},
-  {"command":"texture_layer_add","texture":"panel","layer":{"name":"lifted-rim","channel":"height","color":[0.56,0.56,0.56,1],"mask":{"source":"paint-rim"}}},
-  {"command":"texture_normal_from_height","texture":"panel","strength":3},
-  {"command":"texture_mask_transform","texture":"panel","name":"damage","offset":[0.1,0]}
-]
-```
-
-Create the named texture and assign UVs before this example. Moving `damage` moves the exposed metal, coating cutout and raised rim together.
-
-### Selecting and painting the surface
-
-| Command | Fields and behavior |
-| --- | --- |
-| `query_texture_faces` | Preview the face scope with optional `object`, `faces` or `region`, `filter`, `offset` and `limit`. Add `seed_face` and `expand:"connected"` to follow shared edges, or `expand:"uv_island"` to follow only edges with matching UVs at both corners. Expansion stays within the supplied scope and requires the seed to be in that scope. |
-| `texture_layer_mask_faces` | Accepts the same scope and expansion fields. Use `mode:"faces"` to fill the result or `mode:"boundary"` to outline its geometric boundary. |
-| `texture_mask_surface` | Set a named mask with `texture`, `name`, a complete `shape`, and the same optional scope and expansion fields. Reissuing the command without a scope keeps the existing position/UV snapshot. Supply a scope to resample after geometry or UV edits. Existing filters, marks, and layer references are retained. |
-
-Surface parameters use mesh coordinates and units. The selected faces require complete, nondegenerate UVs inside the unit square. If selected faces overlap in UV space, the maximum coverage at each texel wins.
-
-- **Band** uses `shape:{kind:"band",center:[x,y,z],axis:[x,y,z],width,feather?}`. Width is the full solid width. Feather extends outward on both sides in mesh units and defaults to zero.
-- **Gradient** uses `shape:{kind:"gradient",start:[x,y,z],end:[x,y,z]}`. Coverage ramps linearly from zero to one along the line and clamps beyond the endpoints.
-- **Decal** uses `shape:{kind:"decal",center:[x,y,z],right:[x,y,z],up:[x,y,z],size:[width,height],depth}`. The first call also needs `source_texture`, which snapshots the source image's red channel times alpha as coverage. Color comes from the referencing layer. The projector affects faces pointing toward `right Ã— up` within half the depth on either side of the center plane. Use face scope and depth to control which surfaces receive it. Later edits can reuse the snapshotted image.
-
-The surface mask multiplies the local fill, polygon, stroke, and noise result before ordered marks, shared mask references, transforms, and filters. Native projects with surface masks save as version 8.
-
-Stacks using named masks, material-channel bundles, mask filters, transforms or stamps save as project version 5. Older projects still save at their previous format level when these features are absent. There are at most 32 named masks per texture, 16 filters and 256 ordered marks per mask; existing shape/point and image budgets also apply. Masks resolve as floating-point coverage, while baked output channels remain RGBA8. Height and thin rims still need appropriate texel density. Native recordings and workflow appearance checks include the definitions as well as baked results.
 
 ## Linked mesh instances
 
@@ -1859,3 +1829,7 @@ inspect_topology accepts constraints for the whole object, including when qualit
 - subdivide true repeats checks on a disposable one-level refinement. Review failed sample indices and worst_index. Subdivision face IDs belong to the temporary copy.
 
 Object previews of connect strip, retopologize preview and fit reference accept the same constraints. A failed check returns measurements without an apply. Change the proposal and preview again. These checks are opt-in, with no persistent constraint state.
+
+## Project styles
+
+Use material_source with style_only true and the current mesh revision for a read-only style check. Author styles in atk-materials in the same project. Bindings resolve by texture name, with the default for unmatched faces. Use the Project style viewer mode, refocus or reselect to refresh, and compare to Material or Painted at the same camera and light. No reimport is needed for shader-only changes. Texture edits still require material_import. Project style is a WebGL viewer option and is independent of offline capture and GLB export.

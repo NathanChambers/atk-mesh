@@ -4,6 +4,8 @@
 
 For existing work, start with `{"command":"query_mesh","kind":"objects"}` for object IDs. Use `query_resources` for linked sources and work-in-progress images and `query_reviews` for saved inspection setups. Link a new source with `resource_add`.
 
+For manufactured objects read {"command":"help","topic":"hard-surface-modeling"}. Test one assembly at the intended viewing distance to choose between geometry, edge treatment and mapped detail.
+
 For organic character heads read {"command":"help","topic":"anatomical-edge-flow"} and {"command":"help","topic":"edge-networks"}. Establish front and profile volumes. Use surface_add flow to build the orbital and muzzle loops and shared cheek rows first. Check a shaded study at three angles before filling the skull. Judge the final shaded forms separately from the topology.
 
 For connected features, sketch the paths between them as well as their outlines. On a face, follow the brow through the nose and the lower orbit through the cheek to the mouth corner. A narrow row at every junction leaves no room to redirect flow. Inspect the first opening in wire view and check correspondence.rows[].spacing for bunched samples. Adjust the surrounding surface together with the rim. For a partly free fold, verify a flush root, a gap behind the released portion and shared edges with the support. Run inspect_defects across all objects as well as the individual surfaces.

@@ -26,6 +26,8 @@ pub struct MeshObject {
     pub vertices: BTreeSet<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smooth_angle: Option<f64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub area_weighted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<crate::instances::MeshInstance>,
     #[serde(default, skip_serializing_if = "ObjectStage::is_blockout")]
@@ -67,6 +69,7 @@ pub(super) fn initialize(mesh: &mut Mesh) {
                 origin: [0.0; 3],
                 vertices: mesh.vertices.keys().copied().collect(),
                 smooth_angle: None,
+            area_weighted: false,
                 instance: None,
                 stage: ObjectStage::default(),
                 stage_note: None,
@@ -380,6 +383,7 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
             let copied = mesh.objects.get_mut(&destination).unwrap();
             copied.vertices = vertices.values().copied().collect();
             copied.smooth_angle = object.smooth_angle;
+            copied.area_weighted = object.area_weighted;
             mesh.selection = copied.vertices.clone();
             for collection in mesh.collections.values_mut() {
                 if collection.objects.contains(&id) {
@@ -549,6 +553,7 @@ pub(super) fn destination_object(mesh: &mut Mesh, request: &Value) -> Result<u64
             origin,
             vertices: BTreeSet::new(),
             smooth_angle: None,
+            area_weighted: false,
             instance: None,
             stage: ObjectStage::default(),
             stage_note: None,

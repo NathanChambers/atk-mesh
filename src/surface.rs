@@ -203,7 +203,13 @@ fn view_delta(mesh: &Mesh, request: &Value, seeds: &BTreeSet<u64>) -> Result<Opt
 }
 
 /// Shapes an authored polygon region without changing vertex IDs or skin weights.
+mod footprint;
+pub(super) use footprint::select_footprint;
+
 pub(super) fn shape_region(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
+    if ["footprint", "depth", "transition"].iter().any(|key| request.get(key).is_some()) {
+        return footprint::recess(mesh, request);
+    }
     let id = request["object"].as_u64().ok_or("object must be an ID")?;
     let object = mesh.objects.get(&id).ok_or("unknown object")?;
     let read_ids = |key: &str| -> Result<BTreeSet<u64>, String> {

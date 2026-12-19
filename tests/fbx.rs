@@ -330,7 +330,7 @@ fn consolidated_fbx_and_obj_preserve_appearance_and_source_instances() {
         .execute(json!({"command":"uv_project","mode":"box","object":1}))
         .unwrap();
     for (name, face) in [("Blue", 1), ("Red", 2)] {
-        document.execute(json!({"command":"texture_create","texture":name,"width":1,"height":1,"color":[1,0,0,1]})).unwrap();
+        document.execute(json!({"command":"texture_define","name":name,"width":1,"height":1,"rgba_base64":atk_mesh::base64::encode(&[255, 0, 0, 255].repeat(1))})).unwrap();
         document
             .execute(json!({"command":"texture_assign","texture":name,"faces":[face]}))
             .unwrap();

@@ -267,7 +267,16 @@ pub(crate) fn contextual_help(mesh: &Mesh, r: &Value, revision: u64) -> Result<V
         .get("action")
         .map(|v| v.as_str().ok_or("action must be a string"))
         .transpose()?;
-    let mut help = explain(name, action)?;
+    let mut help = if family(name).is_some() {
+        explain(name, action)?
+    } else {
+        let tool = command_catalog::editor_tools().iter().find(|tool| tool["name"] == name)
+            .ok_or_else(|| format!("Unknown command or family {name}. Use help with intent to find commands."))?;
+        if action.is_some() {
+            return Err(format!("{name} is a standalone command. Omit action."));
+        }
+        tool.clone()
+    };
     if ["object", "faces", "vertices", "region"]
         .iter()
         .any(|key| r.get(key).is_some())

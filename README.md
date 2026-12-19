@@ -2,6 +2,12 @@
 
 Build, edit, and inspect 3D meshes with an AI agent. Review saved models in a local browser viewer.
 
+### Textured workspaces
+
+Keep `project.json` and its sibling `textures/` folder together when moving or backing up a workspace. Opening an older workspace in the editor moves embedded pixels into lossless PNGs. The editor shares identical images across channels and snapshots. It retains older images for recorded states. Treat these files as immutable and use `texture_import` to replace a texture. A missing or modified image prevents the affected project from opening.
+
+Use the `save` command for a portable JSON artifact with embedded images. The viewer and command responses continue to supply complete texture data.
+
 **Status:** Experimental and under active development. The command API and workspace format may change.
 
 ## Find modeling techniques

@@ -63,6 +63,25 @@ fn pixels(document: &Value, binary: &[u8], binding: &Value) -> Vec<u8> {
 }
 
 #[test]
+fn boolean_default_names_avoid_existing_objects_and_keep_inputs() {
+    let mut doc = Document::empty();
+    doc.execute(json!({"command":"object_create_box","name":"Boolean 1","min":[0,0,0],"max":[2,2,2]})).unwrap();
+    doc.execute(json!({"command":"object_create_box","name":"Tool","min":[1,1,1],"max":[3,3,3]})).unwrap();
+    let request = json!({"command":"solid_boolean","base":1,"tools":[2],"operation":"union"});
+    for id in [3, 4] {
+        let result = doc.execute(request.clone()).unwrap();
+        assert_eq!(result["operation"]["object"], id);
+        assert_eq!(result["operation"]["source_objects_preserved"], true);
+        assert_eq!(result["mesh"]["objects"][id.to_string()]["name"], format!("Boolean {}", id - 1));
+        assert_eq!(result["mesh"]["objects"]["1"]["name"], "Boolean 1");
+        assert_eq!(result["mesh"]["objects"]["2"]["name"], "Tool");
+    }
+    let mut invalid = request;
+    invalid["name"] = json!("");
+    assert!(doc.execute(invalid).is_err());
+}
+
+#[test]
 fn solid_operations_and_regeneration_keep_operands_and_transfer_face_bindings() {
     let mut doc = Document::empty();
     doc.execute(json!({"command":"object_create_box","region":"body","name":"Housing","min":[-1,-1,-1],"max":[1,1,1]})).unwrap();
@@ -72,7 +91,7 @@ fn solid_operations_and_regeneration_keep_operands_and_transfer_face_bindings() 
     .unwrap();
     doc.execute(json!({"command":"uv_project","object":1,"mode":"box"}))
         .unwrap();
-    doc.execute(json!({"command":"texture_create","texture":"Paint","width":2,"height":2,"color":[1,0,0,1]})).unwrap();
+    doc.execute(json!({"command":"texture_define","name":"Paint","width":2,"height":2,"rgba_base64":atk_mesh::base64::encode(&[255, 0, 0, 255].repeat(4))})).unwrap();
     doc.execute(json!({"command":"texture_assign","object":1,"texture":"Paint"}))
         .unwrap();
     for (name, volume) in [
@@ -131,8 +150,7 @@ fn atlas_and_static_glb_preserve_corner_topology_and_pack_pbr_channels() {
         doc.execute(json!({"command":"uv_unwrap","object":1,"seams":[[1,7]]}))
             .is_err()
     );
-    doc.execute(json!({"command":"texture_create","texture":"Finish","width":1,"height":1,"color":[1,0,0,1]})).unwrap();
-    doc.execute(json!({"command":"texture_layer_add","texture":"Finish","layer":{"name":"finish","channels":{"normal":[0.5,0.25,1,1],"roughness":[0.25,0.25,0.25,1],"metallic":[0.75,0.75,0.75,1]}}})).unwrap();
+    doc.execute(json!({"command":"texture_define","name":"Finish","maps":{"normal":"gED//w==","roughness":"QEBA/w==","metallic":"v7+//w=="},"width":1,"height":1,"rgba_base64":atk_mesh::base64::encode(&[255, 0, 0, 255].repeat(1))})).unwrap();
     doc.execute(json!({"command":"texture_assign","object":1,"texture":"Finish"}))
         .unwrap();
     doc.execute(json!({"command":"object_set_origin","object":1,"origin":[2,0,0]}))
@@ -209,7 +227,7 @@ fn baking_projects_high_normals_into_the_target_tangent_frame() {
         json!({"command":"uv_project","object":1,"faces":[2],"mode":"planar","axes":[0,1]}),
     )
     .unwrap();
-    doc.execute(json!({"command":"texture_create","texture":"Panel","width":16,"height":16,"color":[1,1,1,1]})).unwrap();
+    doc.execute(json!({"command":"texture_define","name":"Panel","width":16,"height":16,"rgba_base64":atk_mesh::base64::encode(&[255, 255, 255, 255].repeat(256))})).unwrap();
     doc.execute(json!({"command":"texture_assign","object":1,"faces":[2],"texture":"Panel"}))
         .unwrap();
     let bake = json!({"command":"texture_bake_normals","texture":"Panel","source":2,"target":1,"max_distance":0.4});

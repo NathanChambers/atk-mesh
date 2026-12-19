@@ -186,11 +186,12 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
             if !(0.0..=180.0).contains(&angle) {
                 return Err("angle must be between 0 and 180".into());
             }
-            mesh.objects
-                .get_mut(&id)
-                .ok_or("unknown object")?
-                .smooth_angle = Some(angle);
-            json!({"object":id,"angle":angle})
+            let object = mesh.objects.get_mut(&id).ok_or("unknown object")?;
+            if let Some(value) = request.get("area_weighted") {
+                object.area_weighted = value.as_bool().ok_or("area_weighted must be boolean")?;
+            }
+            object.smooth_angle = Some(angle);
+            json!({"object":id,"angle":angle,"area_weighted":object.area_weighted})
         }
         _ => return Err("unknown shaping command".into()),
     };
@@ -675,7 +676,7 @@ pub(super) fn polygon_triangles(points: &[[f64; 2]]) -> Result<Vec<[usize; 3]>, 
             });
             if crosses && overlaps {
                 return Err(format!(
-                    "polygon intersects itself at outline edges {i}–{j} and {k}–{l} (zero-based point indices)"
+                    "polygon intersects itself at outline edges {i}â€“{j} and {k}â€“{l} (zero-based point indices)"
                 ));
             }
         }
@@ -940,73 +941,9 @@ fn extrude_with_holes(
     depth: f64,
     caps: [bool; 2],
 ) -> Result<Value, String> {
-    let total = outer.len() + holes.iter().map(Vec::len).sum::<usize>();
-    if total > 1024 || holes.len() > 32 {
-        return Err("polygon holes support at most 32 holes and 1024 total points".into());
-    }
-    let mut contours = vec![outer];
-    for mut hole in holes {
-        polygon_triangles(&hole)?;
-        if !outline_contains(&contours[0], hole[0]) || outlines_touch(&contours[0], &hole) {
-            return Err("each hole must lie strictly inside the outer outline".into());
-        }
-        for other in &contours[1..] {
-            if outlines_touch(other, &hole)
-                || outline_contains(other, hole[0])
-                || outline_contains(&hole, other[0])
-            {
-                return Err("holes may not touch, overlap or contain one another".into());
-            }
-        }
-        if outline_area(&hole) > 0.0 {
-            hole.reverse();
-        }
-        contours.push(hole);
-    }
+    let (contours, triangles) = cap_geometry(outer, holes, caps.into_iter().any(|cap| cap))?;
     let points: Vec<_> = contours.iter().flatten().copied().collect();
-    let mut triangles = Vec::new();
-    if caps.into_iter().any(|cap| cap) {
-        let polygons = contours
-            .iter()
-            .map(|contour| {
-                contour
-                    .iter()
-                    .map(|&[x, y]| manifold_rust::linalg::Vec2::new(x, y))
-                    .collect()
-            })
-            .collect();
-        let raw = manifold_rust::polygon::triangulate(&polygons, 0.0, false);
-        let expected_area = contours
-            .iter()
-            .map(|contour| outline_area(contour))
-            .sum::<f64>();
-        let mut area = 0.0;
-        for triangle in raw {
-            let indices = [
-                triangle.x as usize,
-                triangle.y as usize,
-                triangle.z as usize,
-            ];
-            if indices.iter().any(|&index| index >= points.len()) {
-                return Err("polygon cap tessellation produced an invalid vertex".into());
-            }
-            let [a, b, c] = indices.map(|index| points[index]);
-            let triangle_area = orient(a, b, c) * 0.5;
-            if !triangle_area.is_finite() || triangle_area <= 0.0 {
-                return Err(
-                    "polygon cap tessellation produced a degenerate or reversed triangle".into(),
-                );
-            }
-            area += triangle_area;
-            triangles.push(indices);
-        }
-        if !expected_area.is_finite()
-            || (area - expected_area).abs() > expected_area * 1e-8
-            || triangles.len() != total + 2 * (contours.len() - 1) - 2
-        {
-            return Err("polygon caps could not be tessellated with the requested holes".into());
-        }
-    }
+    let total = points.len();
     let axis = axis(request)?;
     let center = center(request)?;
     let object = objects::destination_object(mesh, request)?;
@@ -1191,4 +1128,80 @@ fn bisect(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
     Ok(
         json!({"cut_vertices":mesh.selection,"face_splits":splits,"snapped_vertices":snapped,"snap_tolerance":tolerance,"plane":{"normal":normal,"offset":offset}}),
     )
+}
+
+
+pub(super) mod molded;
+
+type CapGeometry = (Vec<Vec<[f64; 2]>>, Vec<[usize; 3]>);
+
+fn cap_geometry(outer: Vec<[f64;2]>, holes: Vec<Vec<[f64;2]>>, triangulate:bool) -> Result<CapGeometry,String> {
+    let total = outer.len() + holes.iter().map(Vec::len).sum::<usize>();
+    if total > 1024 || holes.len() > 32 {
+        return Err("polygon holes support at most 32 holes and 1024 total points".into());
+    }
+    let mut contours = vec![outer];
+    for mut hole in holes {
+        polygon_triangles(&hole)?;
+        if !outline_contains(&contours[0], hole[0]) || outlines_touch(&contours[0], &hole) {
+            return Err("each hole must lie strictly inside the outer outline".into());
+        }
+        for other in &contours[1..] {
+            if outlines_touch(other, &hole)
+                || outline_contains(other, hole[0])
+                || outline_contains(&hole, other[0])
+            {
+                return Err("holes may not touch, overlap or contain one another".into());
+            }
+        }
+        if outline_area(&hole) > 0.0 {
+            hole.reverse();
+        }
+        contours.push(hole);
+    }
+    let points: Vec<_> = contours.iter().flatten().copied().collect();
+    let mut triangles = Vec::new();
+    if triangulate {
+        let polygons = contours
+            .iter()
+            .map(|contour| {
+                contour
+                    .iter()
+                    .map(|&[x, y]| manifold_rust::linalg::Vec2::new(x, y))
+                    .collect()
+            })
+            .collect();
+        let raw = manifold_rust::polygon::triangulate(&polygons, 0.0, false);
+        let expected_area = contours
+            .iter()
+            .map(|contour| outline_area(contour))
+            .sum::<f64>();
+        let mut area = 0.0;
+        for triangle in raw {
+            let indices = [
+                triangle.x as usize,
+                triangle.y as usize,
+                triangle.z as usize,
+            ];
+            if indices.iter().any(|&index| index >= points.len()) {
+                return Err("polygon cap tessellation produced an invalid vertex".into());
+            }
+            let [a, b, c] = indices.map(|index| points[index]);
+            let triangle_area = orient(a, b, c) * 0.5;
+            if !triangle_area.is_finite() || triangle_area <= 0.0 {
+                return Err(
+                    "polygon cap tessellation produced a degenerate or reversed triangle".into(),
+                );
+            }
+            area += triangle_area;
+            triangles.push(indices);
+        }
+        if !expected_area.is_finite()
+            || (area - expected_area).abs() > expected_area * 1e-8
+            || triangles.len() != total + 2 * (contours.len() - 1) - 2
+        {
+            return Err("polygon caps could not be tessellated with the requested holes".into());
+        }
+    }
+    Ok((contours,triangles))
 }

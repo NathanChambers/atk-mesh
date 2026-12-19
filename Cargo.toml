@@ -8,6 +8,7 @@ license = "MIT"
 repository = "https://github.com/NathanChambers/mesh-workbench"
 
 [dependencies]
+atk-render = { path = "vendor/atk-render" }
 flate2 = "1.1"
 manifold-rust = "0.19.6"
 rstar = "0.14.0"
@@ -15,8 +16,10 @@ uvunwrap = { version = "0.3.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 png = "0.17.16"
+sha2 = "0.10"
 ufbx = "0.11.5"
 spade = "2.15.1"
+image-webp = "0.2.5"
 
 [[bin]]
 name = "atk-mesh"

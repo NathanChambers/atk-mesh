@@ -204,6 +204,7 @@ pub(super) fn separate(mesh: &mut Mesh, request: &Value) -> Result<Value, String
             }
         }
         mesh.objects.get_mut(&destination).unwrap().smooth_angle = object.smooth_angle;
+        mesh.objects.get_mut(&destination).unwrap().area_weighted = object.area_weighted;
         for collection in mesh.collections.values_mut() {
             if collection.objects.contains(&source) {
                 collection.objects.insert(destination);

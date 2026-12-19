@@ -15,6 +15,32 @@ pub(super) fn edit(mesh: &mut Mesh, request: &Value, repack: bool) -> Result<Val
         .map_or(Some(2), Value::as_u64)
         .filter(|v| *v < u64::from(resolution / 2))
         .ok_or("padding must be below half the resolution")? as u32;
+    let axis = request
+        .get("cylinder_axis")
+        .map(|v| {
+            v.as_u64()
+                .filter(|x| *x < 3)
+                .ok_or("cylinder_axis must be 0, 1 or 2")
+        })
+        .transpose()?;
+    if repack && axis.is_some() {
+        return Err("cylinder_axis requires uv_unwrap".into());
+    }
+    let density = match request.get("texels_per_unit") {
+        None => Density::Auto {
+            page_size: resolution,
+        },
+        Some(v) => {
+            let scale = v.as_f64().ok_or("expected numeric texels_per_unit")? as f32;
+            if !scale.is_finite() || scale <= 0. {
+                return Err("texels_per_unit must be positive and finite".into());
+            }
+            Density::Fixed {
+                texels_per_unit: scale,
+                page_size: Some(resolution),
+            }
+        }
+    };
     let seams: Vec<[u64; 2]> = request
         .get("seams")
         .map(|v| serde_json::from_value(v.clone()))
@@ -41,12 +67,30 @@ pub(super) fn edit(mesh: &mut Mesh, request: &Value, repack: bool) -> Result<Val
         .iter()
         .flat_map(|(id, obj)| obj.vertices.iter().map(move |v| (*v, *id)))
         .collect();
+    let mut cylinders = BTreeMap::new();
+    if let Some(axis) = axis {
+        if !seams.is_empty() {
+            return Err("cylinder_axis generates its own seams".into());
+        }
+        for &id in &faces {
+            let owner = owners[&mesh.faces[&id][0]];
+            cylinders
+                .entry(owner)
+                .or_insert_with(|| Cylinder::new(mesh, owner, axis as usize));
+        }
+    }
     for (polygon, &face_id) in faces.iter().enumerate() {
         let face = &mesh.faces[&face_id];
         if repack && !uv::complete(mesh, face_id) {
             return Err(format!("face {face_id} needs complete UVs before packing"));
         }
-        let key = (owners[&face[0]], mesh.face_textures.get(&face_id));
+        let owner = owners[&face[0]];
+        let projection = cylinders.get(&owner).map(|c| c.project(mesh, face_id));
+        let key = (
+            owner,
+            mesh.face_textures.get(&face_id),
+            projection.as_ref().map(|p| p.0),
+        );
         let next_id = material_ids.len() as u32;
         let material = *material_ids.entry(key).or_insert(next_id);
         for i in 0..face.len() {
@@ -63,7 +107,9 @@ pub(super) fn edit(mesh: &mut Mesh, request: &Value, repack: bool) -> Result<Val
                 seams.contains(&edge(ids[i], ids[(i + 1) % 3]))
             }));
             for id in ids {
-                let old = if repack {
+                let old = if let Some((_, coords)) = &projection {
+                    coords[&id]
+                } else if repack {
                     mesh.uvs[&face_id][&id].map(|v| v as f32)
                 } else {
                     [0.0; 2]
@@ -87,13 +133,11 @@ pub(super) fn edit(mesh: &mut Mesh, request: &Value, repack: bool) -> Result<Val
         polygons: Some(&polygons),
         seams: Some(&splits),
         face_materials: Some(&materials),
-        existing_uvs: repack.then_some(&old_uvs),
+        existing_uvs: (repack || axis.is_some()).then_some(&old_uvs),
         ..MeshInput::new(&positions, &indices)
     };
     let options = Options {
-        density: Density::Auto {
-            page_size: resolution,
-        },
+        density,
         padding,
         ..Options::default()
     };
@@ -128,4 +172,76 @@ pub(super) fn edit(mesh: &mut Mesh, request: &Value, repack: bool) -> Result<Val
     Ok(
         json!({"faces":faces.len(),"charts":atlas.chart_count,"resolution":resolution,"padding":padding,"texels_per_unit":atlas.texels_per_unit}),
     )
+}
+
+struct Cylinder {
+    axis: usize,
+    center: [f64; 3],
+    radius: f64,
+}
+
+impl Cylinder {
+    fn new(mesh: &Mesh, owner: u64, axis: usize) -> Self {
+        let mut low = [f64::INFINITY; 3];
+        let mut high = [f64::NEG_INFINITY; 3];
+        for id in &mesh.objects[&owner].vertices {
+            let point = mesh.vertices[id];
+            for i in 0..3 {
+                low[i] = low[i].min(point[i]);
+                high[i] = high[i].max(point[i]);
+            }
+        }
+        let center = std::array::from_fn(|i| (low[i] + high[i]) * 0.5);
+        let u = (axis + 1) % 3;
+        let v = (axis + 2) % 3;
+        let radius = (high[u] - low[u] + high[v] - low[v]) * 0.25;
+        Self {
+            axis,
+            center,
+            radius,
+        }
+    }
+
+    fn project(&self, mesh: &Mesh, face: u64) -> (i8, BTreeMap<u64, [f32; 2]>) {
+        let normal = crate::appearance_tools::normal(mesh, face);
+        let axial = normal[self.axis];
+        let cap = if axial.abs() > 0.70710678 * crate::geometry::length(normal) {
+            axial.signum() as i8
+        } else {
+            0
+        };
+        let mut coords = BTreeMap::new();
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        for &id in &mesh.faces[&face] {
+            let p = crate::geometry::sub(mesh.vertices[&id], self.center);
+            let x = p[(self.axis + 1) % 3];
+            let y = p[(self.axis + 2) % 3];
+            let angle = y.atan2(x);
+            low = low.min(angle);
+            high = high.max(angle);
+            let uv = if cap == 0 {
+                [angle, p[self.axis]]
+            } else {
+                [x, y * f64::from(cap)]
+            };
+            coords.insert(id, uv);
+        }
+        // Unroll across the branch cut before converting arc length to atlas units.
+        if cap == 0 {
+            for uv in coords.values_mut() {
+                if high - low > std::f64::consts::PI && uv[0] < 0. {
+                    uv[0] += std::f64::consts::TAU;
+                }
+                uv[0] *= self.radius;
+            }
+        }
+        (
+            cap,
+            coords
+                .into_iter()
+                .map(|(id, p)| (id, p.map(|v| v as f32)))
+                .collect(),
+        )
+    }
 }

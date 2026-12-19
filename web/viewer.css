@@ -168,3 +168,6 @@ select:focus-visible { outline: 2px solid #8ca9c4; outline-offset: 2px; }
 
 .object-row .object-select { text-align: left; min-height: 0; padding: 0 3px; border-color: transparent; background: transparent; }
 .object-row .object-select[aria-pressed="true"] { color: #e5fff0; background: #354f50; }
+#material-studio { margin: 4px; padding: 8px; border: 1px solid #526075; border-radius: 7px; font-size: 12px; color: #b6bfcb; }
+#material-studio output { float: right; color: #d6e7f7; }
+#material-studio input { display: block; width: 154px; margin: 5px 0 8px; accent-color: #8ca9c4; }

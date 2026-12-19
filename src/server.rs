@@ -381,6 +381,23 @@ fn handle(
             };
             capture_response(result)
         }
+        ["GET", "/project-style", _] => {
+            let result = match &*host {
+                WorkspaceHost::Editor { session, .. } => session.workspace()
+                    .ok_or_else(|| "missing workspace".to_string())
+                    .and_then(atk_render::mesh_style),
+                WorkspaceHost::Viewer { root, .. } => parse_workspace_query(query)
+                    .and_then(|workspace| host.project_file(workspace.as_deref()))
+                    .and_then(|(_, directory, _)| {
+                        if directory.ancestors().nth(3).is_some_and(|p| p.starts_with(root.as_path())) {
+                            atk_render::mesh_style(&directory)
+                        } else {
+                            Ok(Value::Null)
+                        }
+                    }),
+            };
+            capture_response(result)
+        }
         ["GET", "/workspaces", _] => (200, "application/json", host.list().to_string()),
         ["GET", "/workspace-thumbnail", _] if matches!(&host, WorkspaceHost::Viewer { .. }) => {
             let result = parse_workspace_query(query)
@@ -413,10 +430,23 @@ fn handle(
                 ),
             }
         }
-        ["GET", "/project.json", _] => {
+        ["GET", path, _] if path.starts_with("/textures/") => {
+            let image = parse_workspace_query(query)
+                .and_then(|workspace| host.texture_file(workspace.as_deref(), &path[1..]));
+            match image {
+                Ok(mut file) => {
+                    let length = file.metadata()?.len();
+                    write!(stream, "HTTP/1.0 200 OK\r\nContent-Type: image/png\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=31536000, immutable\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n")?;
+                    std::io::copy(&mut file, stream)?;
+                    return Ok(());
+                }
+                Err(_) => (404, "text/plain", "Texture unavailable".into()),
+            }
+        }
+        ["GET", path @ ("/project.json" | "/viewer-project.json"), _] => {
             let file = parse_workspace_query(query).and_then(|workspace| host.project_file(workspace.as_deref()));
             match file {
-                Ok((mut file, length, tag)) => {
+                Ok((mut file, directory, tag)) => {
                     if let Some(tag) = tag {
                         etag_header = format!("ETag: {tag}\r\n");
                         if if_none_match.as_ref() == Some(&tag) {
@@ -424,8 +454,19 @@ fn handle(
                             return Ok(());
                         }
                     }
+                    if *path == "/viewer-project.json" {
+                        let length = file.metadata()?.len();
+                        write!(stream, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-cache\r\n{etag_header}Content-Length: {length}\r\nConnection: close\r\n\r\n")?;
+                        std::io::copy(&mut file, stream)?;
+                        return Ok(());
+                    }
+                    let mut source = String::new();
+                    file.read_to_string(&mut source)?;
+                    let project = atk_mesh::session::Session::workspace_value(&directory, &source)?;
+                    let bytes = serde_json::to_vec(&project)?;
+                    let length = bytes.len();
                     write!(stream, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-cache\r\n{etag_header}Content-Length: {length}\r\nConnection: close\r\n\r\n")?;
-                    std::io::copy(&mut file, stream)?;
+                    stream.write_all(&bytes)?;
                     return Ok(());
                 }
                 Err(error) => (400, "application/json", json!({"ok":false,"error":error}).to_string()),
@@ -506,6 +547,7 @@ fn viewer_asset(path: &str) -> (u16, &'static str, String) {
     let (content_type, content) = match path {
         "/" => ("text/html", include_str!("../web/index.html")),
         "/app.js" => ("text/javascript", include_str!("../web/app.js")),
+        "/studio.js" => ("text/javascript", include_str!("../web/studio.js")),
         "/renderer.js" => ("text/javascript", include_str!("../web/renderer.js")),
         "/geometry.js" => ("text/javascript", include_str!("../web/geometry.js")),
         "/animation.js" => ("text/javascript", include_str!("../web/animation.js")),
@@ -565,7 +607,7 @@ fn mcp_route(host: &mut WorkspaceHost, query: &str, body: &[u8], updates: &Viewe
         let previous_revision = session.revision();
         let snapshots = request["params"]["_meta"]["atk-mesh/debug"] == true;
         let reply = if name == "batch" {
-            execute_batch(session, mcp::batch_commands(arguments)?.to_vec(), snapshots)
+            execute_batch(session, mcp::batch_commands(arguments)?.to_vec(), snapshots, arguments)
         } else {
             let mut command = mcp::native_command(name, arguments)?;
             if name == "transaction" {
@@ -604,7 +646,7 @@ fn workspace_route(
         let snapshots = path == "/command/debug";
         let previous_revision = session.revision();
         let output = match request {
-            Value::Array(commands) => execute_batch(session, commands, snapshots),
+            Value::Array(commands) => execute_batch(session, commands, snapshots, &Value::Null),
             value => execute_command(session, value, snapshots),
         };
         if session.revision() != previous_revision {
@@ -666,25 +708,95 @@ fn execute_command(session: &mut Session, command: Value, snapshot: bool) -> Val
     reply
 }
 
-fn execute_batch(session: &mut Session, commands: Vec<Value>, snapshots: bool) -> Value {
+fn compact_replies(output: &mut Value) {
+    let Some(replies) = output["replies"].as_array_mut() else { return };
+    if replies.len() < 2 {
+        return;
+    }
+
+    let mut common = json!({});
+    for key in ["counts", "geometry", "selection", "topology", "validation"] {
+        let Some(first) = replies[0]["result"].get(key) else { continue };
+        if replies.iter().all(|reply| reply["result"].get(key) == Some(first)) {
+            common[key] = first.clone();
+            for reply in &mut *replies {
+                reply["result"].as_object_mut().unwrap().remove(key);
+            }
+        }
+    }
+    output["common_result"] = common;
+}
+
+fn execute_batch(session: &mut Session, commands: Vec<Value>, snapshots: bool, options: &Value) -> Value {
     if let Err(error) = validate_batch(&commands) {
         return error;
     }
 
+    for key in ["compact", "save_once", "summary"] {
+        if options.get(key).is_some_and(|value| !value.is_boolean()) {
+            return json!({"ok":false,"error":format!("{key} must be boolean"),"replies":[]});
+        }
+    }
+    let defer = options["save_once"] == true && !snapshots;
+    let revision = session.revision();
+    let summary = options["summary"] == true;
+    if summary {
+        for (index, step) in commands.iter().enumerate() {
+            if !Session::supports_summary(step) {
+                let name = step["command"].as_str().unwrap_or("unknown command");
+                let reason = if step.get("response").is_some() {
+                    "has a response override"
+                } else {
+                    "does not support summary"
+                };
+                let error = format!("Step {} ({name}) {reason}. Remove summary to run the batch with individual replies.", index + 1);
+                return json!({"ok":false,"error":error,"failed_command":index+1,"completed":0});
+            }
+        }
+        if defer && let Some(output) = session.run_summary_edits(&commands) {
+            return finish_batch(session, output, revision, defer, options);
+        }
+    }
     let mut replies = Vec::with_capacity(commands.len());
     let mut bindings = atk_mesh::composition::Bindings::default();
     for command in commands {
-        let mut reply = session.execute_step(command, &mut bindings);
+        let mut reply = session.batch_step(command, &mut bindings, defer);
         if snapshots {
             reply["debug_state"] = session.state();
         }
         let failed = reply["ok"] != true || reply["recording_error"].is_string();
         replies.push(reply);
         if failed {
-            return json!({"ok":false,"failed_command":replies.len(),"replies":replies});
+            break;
         }
     }
-    json!({"ok":true,"replies":replies})
+    let last = replies.last().unwrap();
+    let success = last["ok"] == true && !last["recording_error"].is_string();
+    let mut output = json!({"ok":success});
+    if !success {
+        output["failed_command"] = json!(replies.len());
+    }
+    output["replies"] = Value::Array(replies);
+    finish_batch(session, output, revision, defer, options)
+}
+
+fn finish_batch(session: &Session, mut output: Value, revision: u64, defer: bool, options: &Value) -> Value {
+    if defer && revision != session.revision() && let Err(error) = session.flush_batch() {
+        output["ok"] = json!(false);
+        output["error"] = json!(error.to_string());
+        output["persistence"] = json!({"project_saved":false,"revision":session.revision(),"revision_changed_in_memory":true});
+    }
+    if options["summary"] == true {
+        output["result"] = session.batch_summary();
+        if output["ok"] == true && let Some(replies) = output["replies"].as_array() {
+            let completed = replies.len();
+            output["completed"] = json!(completed);
+            output.as_object_mut().unwrap().remove("replies");
+        }
+    } else if options["compact"] == true {
+        compact_replies(&mut output);
+    }
+    output
 }
 
 fn validate_batch(commands: &[Value]) -> Result<(), Value> {

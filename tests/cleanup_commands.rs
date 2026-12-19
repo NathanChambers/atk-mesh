@@ -11,7 +11,7 @@ fn joining_preserves_surfaces_appearance_collections_and_history() {
         json!({"command":"object_create_box","name":"Untouched","min":[5,0,0],"max":[6,1,1]}),
         json!({"command":"vertex_color_set","object":2,"vertices":[9,10,11,12,13,14,15,16],"color":[0.2,0.4,0.6]}),
         json!({"command":"uv_set","values":[{"face":7,"vertex":9,"uv":[0.2,0.3]}]}),
-        json!({"command":"texture_create","texture":"paint","width":2,"height":2,"color":[1,0,0,1]}),
+        json!({"command":"texture_define","name":"paint","width":2,"height":2,"rgba_base64":atk_mesh::base64::encode(&[255, 0, 0, 255].repeat(4))}),
         json!({"command":"texture_assign","object":2,"texture":"paint"}),
         json!({"command":"shade_region","object":2,"faces":[7],"mode":"flat"}),
         json!({"command":"collection_create","name":"Target collection","objects":[1],"primary":true}),
@@ -71,7 +71,7 @@ fn deleting_faces_prunes_only_new_orphans_and_cleans_appearance() {
         json!({"command":"split_vertices","faces":[2]}),
         json!({"command":"vertex_color_set","object":1,"vertices":[1,2,3,4,5,6,7,8,9,10,11,12],"color":[1,0,0]}),
         json!({"command":"uv_set","values":[{"vertex":9,"uv":[0.2,0.3]}]}),
-        json!({"command":"texture_create","texture":"paint","width":2,"height":2,"color":[1,0,0,1]}),
+        json!({"command":"texture_define","name":"paint","width":2,"height":2,"rgba_base64":atk_mesh::base64::encode(&[255, 0, 0, 255].repeat(4))}),
         json!({"command":"texture_assign","faces":[2],"texture":"paint"}),
         json!({"command":"shade_region","object":1,"faces":[2],"mode":"flat"}),
     ] {

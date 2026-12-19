@@ -357,7 +357,7 @@ fn material_settings_preserve_legacy_filter_and_control_back_face_culling() {
     let project = texture_mesh::project(include_str!("fixtures/panel-geometry.json"));
     let mut panel = Document::empty();
     panel.execute(json!({"command":"load","project":project})).unwrap();
-    let create = json!({"command":"texture_create","texture":"leaf","width":2,"height":2,"color":[1,1,1,1]});
+    let create = json!({"command":"texture_define","name":"leaf","width":2,"height":2,"rgba_base64":atk_mesh::base64::encode(&[255, 255, 255, 255].repeat(4))});
     let assign = json!({"command":"texture_assign","texture":"leaf"});
     panel.execute(create.clone()).unwrap();
     panel.execute(assign.clone()).unwrap();

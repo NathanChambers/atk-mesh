@@ -8,9 +8,19 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 mod export_verify;
 mod resources;
 mod inspection_views;
+mod texture_files;
+mod material_import;
 use crate::suggestions;
 
+struct TemporaryPick {
+    token: String,
+    revision: u64,
+    field: &'static str,
+    ids: Vec<u64>,
+}
+
 pub struct Session {
+    picks: std::collections::VecDeque<TemporaryPick>,
     debug_session: bool,
     compress_recordings: bool,
     document: Document,
@@ -52,7 +62,7 @@ impl Session {
         };
         fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
         fs::create_dir(path)?;
-        Self::write_json(path.join("project.json"), &project)
+        Self::store_project(path.join("project.json"), &project)
     }
 
     pub fn new(root: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
@@ -73,7 +83,7 @@ impl Session {
         let project_path = workspace.join("project.json");
         let document = if project_path.exists() {
             let source = fs::read_to_string(&project_path)?;
-            Document::read_saved(&source)?
+            Document::from_saved_value(Self::workspace_value(&workspace, &source)?)?
         } else {
             Document::empty()
         };
@@ -95,6 +105,7 @@ impl Session {
         fs::create_dir_all(workspace.as_ref().unwrap_or(&root))?;
         let workflow = crate::workflow::Workflow::open(workspace.as_ref().unwrap_or(&root))?;
         let session = Self {
+            picks: Default::default(),
             debug_session,
             compress_recordings,
             document,
@@ -120,7 +131,17 @@ impl Session {
     fn initialize_recording(&self) -> std::io::Result<()> {
         fs::create_dir_all(self.directory().join("events"))?;
         fs::create_dir_all(self.directory().join("states"))?;
-        self.write("states/0.json", &self.state)
+        self.write_snapshot(0)
+    }
+
+    fn write_snapshot(&self, id: usize) -> std::io::Result<()> {
+        let path = format!("states/{id}.json");
+        if let Some(root) = &self.workspace && self.state.pointer("/mesh/textures").is_some() {
+            let mut state = self.state.clone();
+            texture_files::externalize(root, &mut state["mesh"])?;
+            return self.write(&path, &state);
+        }
+        self.write(&path, &self.state)
     }
 
     fn directory(&self) -> PathBuf {
@@ -906,7 +927,32 @@ impl Session {
             mesh: &self.state["mesh"],
             revision: &self.state["revision"],
         };
-        Self::write_json(path, &project)
+        Self::store_project(path, &project)
+    }
+
+    pub fn workspace_value(root: &Path, source: &str) -> std::io::Result<Value> {
+        let mut project = serde_json::from_str(source.trim_start_matches('\u{feff}'))?;
+        texture_files::expand(root, &mut project)?;
+        Ok(project)
+    }
+
+    pub fn workspace_texture(root: &Path, relative: &str) -> std::io::Result<fs::File> {
+        texture_files::check_path(root, relative)?;
+        let path = root.join(relative);
+        let meta = fs::metadata(&path)?;
+        if !meta.is_file() || meta.len() > crate::uv::MAX_TEXTURE_PNG_BYTES as u64 {
+            return Err(std::io::Error::other("invalid workspace texture"));
+        }
+        fs::File::open(path)
+    }
+
+    fn store_project(path: PathBuf, project: &WorkspaceProject<'_>) -> std::io::Result<()> {
+        if project.mesh.get("textures").is_none() {
+            return Self::write_json(path, project);
+        }
+        let mut mesh = project.mesh.clone();
+        texture_files::externalize(path.parent().unwrap(), &mut mesh)?;
+        Self::write_json(path, &WorkspaceProject { mesh: &mesh, ..*project })
     }
 
     pub fn state(&self) -> Value {
@@ -955,6 +1001,7 @@ impl Session {
         };
         for (field, extension, encoded) in [
             ("png_base64", "png", true),
+            ("webp_base64", "webp", true),
             ("fbx_base64", "fbx", true),
             ("glb_base64", "glb", true),
             ("stl_base64", "stl", true),
@@ -1014,15 +1061,21 @@ impl Session {
         if fs::metadata(&path)
             .map_err(|error| error.to_string())?
             .len()
-            > 8 * 1024 * 1024
+            > crate::uv::MAX_TEXTURE_PNG_BYTES as u64
         {
-            return Err("texture PNG must not exceed 8 MiB".into());
+            return Err("texture PNG must not exceed 80 MiB".into());
         }
         let bytes = fs::read(path).map_err(|error| error.to_string())?;
         let mut texture = crate::uv::import_png(&bytes)?;
         let replace_stack = request.get("replace_stack").map_or(Ok(false), |v| v.as_bool().ok_or("replace_stack must be boolean"))?;
         if !replace_stack && let Some(previous) = request["name"].as_str().and_then(|name| self.document.mesh.textures.get(name)) {
-            crate::painting::replace_base(&mut texture, previous)?;
+            if previous.paint.is_some() {
+                return Err("Export legacy layers with material_source before replacing this texture. Use a fresh name or explicitly discard with replace_stack".into());
+            }
+            if !previous.maps.is_empty() && (texture.width,texture.height)!=(previous.width,previous.height) {
+                return Err("import dimensions differ from existing channels".into());
+            }
+            texture.maps.clone_from(&previous.maps);
             if request.get("opacity").is_none() && request.get("alpha_cutoff").is_none() {
                 texture.opacity = previous.opacity;
                 texture.alpha_cutoff = previous.alpha_cutoff;
@@ -1102,18 +1155,121 @@ impl Session {
     }
 
     pub fn execute(&mut self, request: Value) -> Value {
-        self.execute_bound(request, None)
+        self.execute_bound(request, None, false)
     }
 
-    pub fn execute_step(&mut self, mut request: Value, bindings: &mut crate::composition::Bindings) -> Value {
+    pub fn execute_step(&mut self, request: Value, bindings: &mut crate::composition::Bindings) -> Value {
+        self.batch_step(request, bindings, false)
+    }
+
+    pub fn batch_summary(&self) -> Value {
+        let mesh = &self.document.mesh;
+        json!({
+            "revision": self.revision(),
+            "counts": {"objects":mesh.objects.len(),"vertices":mesh.vertices.len(),"faces":mesh.faces.len()},
+            "validation": self.state["validation"]
+        })
+    }
+
+    pub fn supports_summary(step: &Value) -> bool {
+        if step.get("response").is_some() {
+            return false;
+        }
+        matches!(step["command"].as_str(), Some("revolve" | "sweep" | "object_create_box" | "object_add_box" | "uv_project" | "texture_assign" | "texture_assign_many" | "material_import"))
+    }
+
+    pub fn run_summary_edits(&mut self, commands: &[Value]) -> Option<Value> {
+        if self.debug_session || commands.iter().any(|step| !Self::supports_summary(step) || step.get("as").is_some()) {
+            return None;
+        }
+        let before = self.revision();
+        let mut output = json!({"ok":true,"completed":commands.len()});
+        let bindings = crate::composition::Bindings::default();
+        for (index, step) in commands.iter().enumerate() {
+            let mut request = step.clone();
+            let result = bindings.prepare(&mut request).and_then(|_| {
+                if request["command"] == "material_import" {
+                    return self.import_material(&request, false);
+                }
+                self.document.execute_with_inspection(request, false)
+            });
+            self.command_id += 1;
+            if let Err(error) = result {
+                output = json!({"ok":false,"completed":index,"failed_command":index+1,"error":error});
+                break;
+            }
+            self.construction.observe(step);
+        }
+
+        if before != self.revision() {
+            self.picks.clear();
+            self.state = self.document.execute(json!({"command":"inspect"})).expect("inspect is read-only");
+        }
+        Some(output)
+    }
+
+    pub fn flush_batch(&self) -> std::io::Result<()> {
+        if !self.debug_session && let Some(workspace) = &self.workspace {
+            self.write_workspace_project(workspace.join("project.json"))?;
+        }
+        Ok(())
+    }
+
+    pub fn batch_step(&mut self, mut request: Value, bindings: &mut crate::composition::Bindings, defer_save: bool) -> Value {
         let name = match bindings.prepare(&mut request) {
             Ok(name) => name,
             Err(error) => return json!({"ok":false,"error":error}),
         };
-        self.execute_bound(request, name.map(|name| (bindings, name)))
+        self.execute_bound(request, name.map(|name| (bindings, name)), defer_save)
     }
 
-    fn execute_bound(&mut self, request: Value, binding: Option<(&mut crate::composition::Bindings, String)>) -> Value {
+    fn remember_pick(&mut self, result: &mut Value) {
+        let apply = &result["apply"];
+        let field = if apply.get("faces").is_some() { "faces" } else { "vertices" };
+        let Some(values) = apply[field].as_array() else { return };
+        if values.len() <= 8 {
+            return;
+        }
+
+        let Some(ids) = values.iter().map(Value::as_u64).collect::<Option<Vec<_>>>() else { return };
+        let token = format!("{}-{}", self.id, self.command_id);
+        let revision = self.revision();
+        if self.picks.len() >= 8 {
+            self.picks.pop_front();
+        }
+
+        result["pick_ref"] = json!(token);
+        self.picks.push_back(TemporaryPick { token, revision, field, ids });
+    }
+
+    fn resolve_pick(&self, request: &mut Value) -> Result<(), String> {
+        if !matches!(request["command"].as_str(), Some("select" | "selection_define")) {
+            return Ok(());
+        }
+
+        for field in ["vertices", "faces"] {
+            let Some(token) = request[field].get("pick") else { continue };
+            let pick = self.picks.iter().find(|entry| token == &entry.token);
+            let Some(pick) = pick else {
+                return Err("expired or unknown pick reference; capture and pick again".into());
+            };
+            if pick.revision != self.revision() {
+                return Err("stale pick reference; capture and pick again".into());
+            }
+
+            if field != pick.field || request[field].as_object().unwrap().len() != 1 {
+                return Err("use the pick reference in its original selection field".into());
+            }
+
+            request[field] = json!(pick.ids);
+        }
+        Ok(())
+    }
+
+    fn execute_bound(&mut self, mut request: Value, binding: Option<(&mut crate::composition::Bindings, String)>, defer_save: bool) -> Value {
+        if let Err(error) = self.resolve_pick(&mut request) {
+            return json!({"ok":false,"error":error});
+        }
         let started = Instant::now();
         let before_revision = self.state["revision"].clone();
         let result = if request
@@ -1123,11 +1279,31 @@ impl Session {
             Err("response must be compact or full".into())
         } else if request["command"] == crate::help::COMMAND {
             crate::help::execute(&request, &self.document.mesh, self.document.revision())
+        } else if request["command"]=="animation_set" && request["transfer"].get("path").is_some(){
+            (||{
+                let spec=&request["transfer"];
+                let source=crate::rig::study::read_reference(self.workflow_directory(),spec["path"].as_str().ok_or("workspace reference path required")?)?;
+                let mut edit=request.clone();
+                edit["clip"]=crate::rig::study::transfer(&source,self.document.mesh.rig.as_ref().ok_or("missing rig")?,&self.document.mesh.vertices,spec)?;
+                edit.as_object_mut().unwrap().remove("transfer");
+                self.document.execute(edit)
+            })()
+        } else if request["command"]=="query_animation" && request["kind"]=="analysis" && request.get("path").is_some(){
+            (||{
+                let source=crate::rig::study::read_reference(self.workflow_directory(),request["path"].as_str().ok_or("reference path required")?)?;
+                crate::rig::study::analyze(self.document.mesh.rig.as_ref().ok_or("missing rig")?,request["clip"].as_str().ok_or("clip required")?,&request,Some(&source))
+            })()
         } else if request["command"] == "visual_brief" {
             self.visual_brief(&request)
         } else if request["command"] == "export_verify" {
             if request.get("path").is_none() {Err("export_verify requires a workspace file path".into())}
             else {self.verify_export(&request,&Value::Null).map(|(receipt,_)|receipt)}
+        } else if request["command"] == "query_mesh" && request["kind"] == "objects" && request["if_revision"].as_u64() == Some(self.revision()) {
+            Ok(json!({"unchanged":true,"revision":self.revision()}))
+        } else if request["command"] == "material_source" {
+            self.material_source(&request)
+        } else if request["command"] == "material_import" {
+            self.import_material(&request, true)
         } else if request["command"] == "texture_import" {
             self.import_texture(&request)
         } else if request["command"] == "import_glb" {
@@ -1164,6 +1340,7 @@ impl Session {
         let duration = started.elapsed().as_secs_f64() * 1000.0;
         let state_changed = before_revision.as_u64() != Some(self.document.revision());
         let changed = if state_changed {
+            self.picks.clear();
             // Ordinary edits already computed the full inspection. Transaction and workflow
             // replies can have different shapes and still need a fresh snapshot.
             let snapshot = result.as_ref().ok().and_then(|value| {
@@ -1193,6 +1370,9 @@ impl Session {
             bindings.record(name, &full["result"]);
         }
         let mut output = full.clone();
+        if request["command"] == "pick" && output["ok"] == true {
+            self.remember_pick(&mut output["result"]);
+        }
         let checkpoint = matches!(request["command"].as_str(), Some("inspect" | "review_run" | "export" | "export_verify"));
         let initial_edit = changed && !self.brief_edit_nudged;
         if initial_edit {
@@ -1205,12 +1385,12 @@ impl Session {
             if let Err(error) = self.artifacts(result, command, id) {
                 output["artifact_error"] = json!(error);
             }
-            let paged_query = command == "project_reference"
+            let paged_query = (command == "import_fbx" && request["mode"] == "inspect")
+                || command == "project_reference"
+                || command == "query_rig"
                 || command == "query_animation"
                 || command == "animation_sample"
                 || command == "query_uv"
-                || command == "query_texture_layers"
-                || command == "query_texture_masks"
                 || command == "query_texture_faces"
                 || command == "query_vertex_colors"
                 || command == "inspect_fit"
@@ -1269,7 +1449,7 @@ impl Session {
         let evidence = full["ok"] == true && matches!(request["command"].as_str(), Some("capture" | "compare_reference" | "review_run" | "export_verify" | "export"));
         let mut project_saved = self.workspace.as_ref().filter(|_| state_changed).map(|_| false);
         let persistence = (|| -> std::io::Result<()> {
-            if state_changed && let Some(workspace) = &self.workspace {
+            if state_changed && (!defer_save || self.debug_session) && let Some(workspace) = &self.workspace {
                 self.write_workspace_project(workspace.join("project.json"))?;
                 project_saved = Some(true);
             }
@@ -1280,7 +1460,7 @@ impl Session {
             if !self.debug_session && self.events.is_empty() {
                 self.initialize_recording()?;
             } else if state_changed || !self.debug_session {
-                self.write(&format!("states/{id}.json"), &self.state)?;
+                self.write_snapshot(id)?;
                 self.snapshot = id;
             }
 
@@ -1413,7 +1593,11 @@ impl Session {
             }
             _ => return Err("unknown session route".into()),
         };
-        Self::read_recording_file(root, path, active.is_none())
+        let mut record = Self::read_recording_file(root, path, active.is_none())?;
+        if let Some(directory) = workspace && parts.get(2) == Some(&"states") {
+            texture_files::expand(directory, &mut record).map_err(|e| e.to_string())?;
+        }
+        Ok(record)
     }
 
     fn read_recording_file(root: &Path, path: PathBuf, read_only: bool) -> Result<Value, String> {

@@ -75,7 +75,7 @@ pub(super) fn corners(mesh: &Mesh) -> BTreeMap<u64, Vec<[f64; 3]>> {
             object
                 .vertices
                 .iter()
-                .map(move |id| (*id, object.smooth_angle))
+                .map(move |id| (*id, (object.smooth_angle, object.area_weighted)))
         })
         .collect();
     let mut edges = BTreeMap::<(u64, u64), Vec<u64>>::new();
@@ -94,7 +94,7 @@ pub(super) fn corners(mesh: &Mesh) -> BTreeMap<u64, Vec<[f64; 3]>> {
                 result.push(normals[id]);
                 continue;
             }
-            let Some(angle) = owners.get(vertex).copied().flatten() else {
+            let Some((Some(angle), weighted)) = owners.get(vertex).copied() else {
                 result.push(normals[id]);
                 continue;
             };
@@ -117,13 +117,16 @@ pub(super) fn corners(mesh: &Mesh) -> BTreeMap<u64, Vec<[f64; 3]>> {
                 let after = mesh.vertices[&polygon[(i + 1) % polygon.len()]];
                 let a = unit(std::array::from_fn(|axis| before[axis] - p[axis]));
                 let b = unit(std::array::from_fn(|axis| after[axis] - p[axis]));
-                let weight = a
+                let mut weight = a
                     .iter()
                     .zip(b)
                     .map(|(a, b)| a * b)
                     .sum::<f64>()
                     .clamp(-1.0, 1.0)
                     .acos();
+                if weighted {
+                    weight *= crate::geometry::length(crate::appearance_tools::normal(mesh, current));
+                }
                 for (axis, value) in sum.iter_mut().enumerate() {
                     *value += normals[&current][axis] * weight;
                 }

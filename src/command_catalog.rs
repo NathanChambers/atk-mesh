@@ -63,7 +63,8 @@ pub(crate) fn native_tools() -> &'static [Value] {
         tools.push(crate::grab::schema());
         tools.push(crate::edge_flow::profile::schema());
         tools.extend(crate::remesh::tools());
-        tools.push(crate::material_bake::schema());
+        tools.push(crate::material_bind::schema());
+        tools.push(crate::shaping::molded::schema());
         tools.extend(crate::feedback::tools());
         tools.extend(crate::workflow::resource_tools());
         tools.push(crate::workflow::visual_brief::tool());

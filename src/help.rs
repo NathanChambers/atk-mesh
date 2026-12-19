@@ -10,7 +10,7 @@ pub(super) fn tool() -> Value {
         json!({
             "type":"object",
             "properties":{
-                "family":{"enum":["deform","connect","fit","retopologize","refine"]},
+                "family":{"type":"string","description":"A command family (deform, connect, fit, retopologize, refine) or a standalone editor command without an action."},
                 "action":{"type":"string"},
                 "object":{"type":"integer","description":"Scope intent to a saved mesh object."},
                 "region":{"enum":["selection"],"description":"Use the current vertex selection."},
@@ -30,6 +30,14 @@ fn topics() -> BTreeMap<String, (&'static str, &'static str)> {
         (
             "anatomical-edge-flow".into(),
             ("Anatomical edge flow", include_str!("../docs/anatomical-edge-flow.md")),
+        ),
+        (
+            "hard-surface-modeling".into(),
+            ("Hard-surface modeling", include_str!("../docs/hard-surface-modeling.md")),
+        ),
+        (
+            "motion-authoring".into(),
+            ("Motion authoring", include_str!("../docs/motion.md")),
         ),
         (
             "workflow".into(),
@@ -106,10 +114,11 @@ pub(super) fn execute(request: &Value, mesh: &crate::Mesh, revision: u64) -> Res
                 "sculpt_geometry":["local-sculpting","bounded-surface-cleanup"],
                 "inspect_and_review":["visual-picking","workspace-resources","capture-cameras","validation-render-modes","saved-reference-reviews"],
                 "plan_repeated_parts":["linked-mesh-instances"],
+                "model_hard_surfaces":["hard-surface-modeling","linked-mesh-instances","silhouette-and-finish-pass"],
                 "repair_local_geometry":["boundary-preserving-patch-edits","repair-transactions"],
                 "check_moving_parts":["junction-review","independent-defect-diagnostics"],
                 "edit_materials":["uv-editing-and-vertex-painting","layered-textures-and-material-previews"],
-                "rig_and_animate":["rigging-and-animation"],
+                "rig_and_animate":["motion-authoring","rigging-and-animation"],
                 "export_assets":["export","export-verification"],
                 "report_cli_feedback":["cli-feedback"]
             },

@@ -350,9 +350,29 @@ function advanceAnimation(seconds) {
     showAnimationFrame();
 }
 
+let styleRequest = 0;
+window.addEventListener('focus', () => {
+    if (viewer?.displayMode === 'style') { refreshStyle(); }
+});
+async function refreshStyle() {
+    const ticket = ++styleRequest;
+    try {
+        const { result } = await checkedJson(await fetch('/project-style' + workspaceQuery, { cache: 'no-store' }));
+        if (ticket !== styleRequest || viewer.displayMode !== 'style') { return; }
+        viewer.setStyle(result);
+        const button = document.querySelector('[data-render-mode="style"]');
+        button.textContent = result ? 'Style: ' + result.name : 'Project style (PBR)';
+    } catch (error) {
+        if (ticket !== styleRequest || viewer.displayMode !== 'style') { return; }
+        element('notice').textContent = 'Project style: ' + error.message;
+        element('notice').hidden = false;
+    }
+}
+
 function selectRenderMode(mode) {
     renderModes[viewerMode] = mode;
     viewer.displayMode = mode;
+    if (mode === 'style') { refreshStyle(); }
     viewer.dirty = true;
     const debug = element('debug-views');
     let debugActive = false;
@@ -605,7 +625,7 @@ async function refresh() {
 
         const request = savedStateTag === null ? options : { ...options, headers: { 'If-None-Match': savedStateTag } };
         if (directProjects) { clearTimeout(timeout); }
-        const response = await fetch((directProjects ? '/project.json' : '/state') + query, request);
+        const response = await fetch((directProjects ? '/viewer-project.json' : '/state') + query, request);
         if (stopped === true) { return; }
         if (response.status === 304) {
             setConnection(true);
@@ -641,6 +661,8 @@ async function refresh() {
             restoreWorkspaceView();
             savedViewerSnapshot = viewerSnapshot();
         }
+        await viewer.texturesReady;
+        if (stopped) { return; }
         savedStateTag = response.headers?.get('ETag') ?? null;
         captures?.afterLoad();
         if (graphicsError !== null) { element('notice').textContent = graphicsError; }
@@ -677,6 +699,7 @@ async function refresh() {
 function initialize() {
     try {
         viewer = new ModelViewer(element('viewport'));
+        viewer.textureQuery = workspaceQuery;
     } catch (error) {
         element('notice').textContent = error.message;
         element('connection').textContent = 'Viewer unavailable';
@@ -732,6 +755,15 @@ function initialize() {
     const picker = element('workspace-picker');
     element('workspace-open').addEventListener('click', openWorkspacePicker);
     const settings = element('viewer-settings');
+    for (const control of document.querySelectorAll('[data-studio]')) {
+        const name = control.dataset.studio;
+        const suffix = { lightDirection: '\u00b0', exposure: ' EV', environmentIntensity: '' }[name];
+        control.addEventListener('input', () => {
+            viewer[name] = control.valueAsNumber;
+            control.previousElementSibling.textContent = control.value + suffix;
+            viewer.dirty = true;
+        });
+    }
     const settingsButton = element('settings-button');
     element('objects-open').addEventListener('click', () => {
         settings.open = false;

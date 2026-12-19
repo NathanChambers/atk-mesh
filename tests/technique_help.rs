@@ -24,6 +24,15 @@ fn search_is_read_only_and_topics_resolve() {
     let index = session.execute(json!({"command":"help"}));
     let start = session.execute(index["result"]["start"].clone());
     assert!(start["result"]["text"].as_str().unwrap().contains("Choosing a construction strategy"));
+    let topic = &index["result"]["tasks"]["model_hard_surfaces"][0];
+    assert_eq!(topic, "hard-surface-modeling");
+    for intent in ["hard surface modeling", "industrial machinery", "spacecraft bevels"] {
+        let result = session.execute(json!({"command":"help","intent":intent}));
+        let read = &result["result"]["techniques"][0]["read"];
+        assert_eq!(&read["topic"], topic);
+        let page = session.execute(read.clone());
+        assert!(page["result"]["text"].as_str().unwrap().contains("bevel_edges"));
+    }
     let model = session.execute(json!({"command":"help","intent":"organic character"}));
     for intent in ["human head", "stylised creature portrait", "anatomical edge flow"] {
         let result = session.execute(json!({"command":"help","intent":intent}));

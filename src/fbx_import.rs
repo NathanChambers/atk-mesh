@@ -1,6 +1,7 @@
+mod character;
 use crate::{Mesh, face_is_degenerate, objects};
-use std::collections::BTreeSet;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::Read;
 
@@ -14,9 +15,21 @@ fn coordinates(point: ufbx::Vec3) -> [f64; 3] {
 
 pub(super) fn import(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
     let obj = request["command"] == "import_obj";
+    let mode = request["mode"].as_str().unwrap_or("static");
+    if !matches!(mode, "static" | "character" | "animation" | "inspect") || obj && mode != "static"
+    {
+        return Err("use static, character, animation or inspect for FBX".into());
+    }
+    let animated = mode != "static";
     let format = if obj { "OBJ" } else { "FBX" };
     let element_limit = if obj { 2 * MAX_ELEMENTS } else { MAX_ELEMENTS };
-    let loader_limit = if obj { 2 * MAX_LOADER_BYTES } else { MAX_LOADER_BYTES };
+    let loader_limit = if animated {
+        4 * MAX_LOADER_BYTES
+    } else if obj {
+        2 * MAX_LOADER_BYTES
+    } else {
+        MAX_LOADER_BYTES
+    };
     let path = request["path"].as_str().ok_or("path is required")?;
     let file = File::open(path).map_err(|error| error.to_string())?;
     let mut bytes = Vec::new();
@@ -30,17 +43,21 @@ pub(super) fn import(mesh: &mut Mesh, request: &Value) -> Result<Value, String> 
     let scene = ufbx::load_memory(
         &bytes,
         ufbx::LoadOpts {
-            file_format: if obj { ufbx::FileFormat::Obj } else { ufbx::FileFormat::Fbx },
+            file_format: if obj {
+                ufbx::FileFormat::Obj
+            } else {
+                ufbx::FileFormat::Fbx
+            },
             obj_unit_meters: 1.0,
             obj_axes: ufbx::CoordinateAxes::right_handed_y_up(),
-            ignore_animation: true,
+            ignore_animation: !animated,
             ignore_embedded: true,
             load_external_files: false,
             index_error_handling: ufbx::IndexErrorHandling::AbortLoading,
-            skip_skin_vertices: true,
+            skip_skin_vertices: !animated,
             node_depth_limit: 256,
             target_axes: ufbx::CoordinateAxes::right_handed_y_up(),
-            target_unit_meters: 1.0,
+            target_unit_meters: if animated { 0.01 } else { 1.0 },
             result_allocator: ufbx::AllocatorOpts {
                 memory_limit: loader_limit,
                 ..Default::default()
@@ -54,6 +71,13 @@ pub(super) fn import(mesh: &mut Mesh, request: &Value) -> Result<Value, String> 
     )
     .map_err(|error| format!("cannot read {format}: {}", error.description))?;
 
+    if mode == "inspect" {
+        return Ok(character::inspect(&scene));
+    }
+    if mode == "animation" {
+        return character::append(mesh, &scene, request);
+    }
+    let mut skin = character::Skin::default();
     let mut imported = Vec::new();
     let mut vertex_count = 0;
     let mut face_count = 0;
@@ -61,6 +85,9 @@ pub(super) fn import(mesh: &mut Mesh, request: &Value) -> Result<Value, String> 
     let mut skipped_faces = 0;
     for node in &scene.nodes {
         let Some(source) = &node.mesh else { continue };
+        if animated && !character::selected(request, node)? {
+            continue;
+        }
         let face_total = source.num_faces
             - source.num_empty_faces
             - source.num_point_faces
@@ -76,7 +103,9 @@ pub(super) fn import(mesh: &mut Mesh, request: &Value) -> Result<Value, String> 
             || face_count > element_limit
             || corner_count > 4 * element_limit
         {
-            return Err(format!("{format} exceeds import limits for vertices, faces or face corners"));
+            return Err(format!(
+                "{format} exceeds import limits for vertices, faces or face corners"
+            ));
         }
 
         let matrix = &node.geometry_to_world;
@@ -130,6 +159,9 @@ pub(super) fn import(mesh: &mut Mesh, request: &Value) -> Result<Value, String> 
             mesh.add_face(face)?;
         }
 
+        if animated {
+            skin.add(source, &vertices)?;
+        }
         mesh.objects.get_mut(&id).unwrap().vertices.extend(vertices);
         imported.push(id);
     }
@@ -137,6 +169,12 @@ pub(super) fn import(mesh: &mut Mesh, request: &Value) -> Result<Value, String> 
         return Err(format!("{format} scene contains no polygon meshes"));
     }
 
+    if animated {
+        let result = skin.finish(mesh, &scene, request)?;
+        return Ok(
+            json!({"objects":imported,"vertices":vertex_count,"faces":face_count-skipped_faces,"skipped_invalid_faces":skipped_faces,"character":result}),
+        );
+    }
     Ok(json!({
         "objects": imported,
         "vertices": vertex_count,

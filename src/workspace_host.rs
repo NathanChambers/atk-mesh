@@ -88,9 +88,8 @@ impl WorkspaceHost {
                 let mut source = String::new();
                 file.read_to_string(&mut source)
                     .map_err(|error| format!("cannot read saved mesh: {error}"))?;
-                let mut project: Value =
-                    serde_json::from_str(source.trim_start_matches('\u{feff}'))
-                        .map_err(|error| format!("cannot read saved mesh: {error}"))?;
+                let mut project = Session::workspace_value(&workspace, &source)
+                    .map_err(|error| format!("cannot read saved mesh: {error}"))?;
                 let mesh = project["mesh"].take();
                 if !mesh["vertices"].is_object() || !mesh["faces"].is_object() {
                     return Err("project.json does not contain a native mesh".into());
@@ -101,16 +100,23 @@ impl WorkspaceHost {
         }
     }
 
-    pub fn project_file(&self, workspace: Option<&str>) -> Result<(File, u64, Option<String>), String> {
+    pub fn texture_file(&self, workspace: Option<&str>, relative: &str) -> Result<File, String> {
+        let Self::Viewer { root, .. } = self else { return Err("select a saved project".into()); };
+        let directory = resolve(root, workspace)?;
+        Session::workspace_texture(&directory, relative).map_err(|e| e.to_string())
+    }
+
+    pub fn project_file(&self, workspace: Option<&str>) -> Result<(File, PathBuf, Option<String>), String> {
         let Self::Viewer { root, .. } = self else { return Err("select a saved project in the viewer".into()); };
         let directory = resolve(root, workspace)?;
         let file = File::open(directory.join("project.json")).map_err(|error| error.to_string())?;
         let metadata = file.metadata().map_err(|error| error.to_string())?;
-        Ok((file, metadata.len(), saved_state_tag(&directory, &metadata)))
+        let tag = saved_state_tag(&directory, &metadata);
+        Ok((file, directory, tag))
     }
 
     pub fn thumbnail(&mut self, workspace: Option<&str>, if_none_match: Option<&str>) -> Result<(Option<String>, Option<Arc<[u8]>>), String> {
-        let (mut project, _, tag) = self.project_file(workspace)?;
+        let (mut project, directory, tag) = self.project_file(workspace)?;
         let Self::Viewer { thumbnails, .. } = self else {
             return Err("saved mesh thumbnails are available on the project viewer port".into());
         };
@@ -129,7 +135,8 @@ impl WorkspaceHost {
 
         let mut source = String::new();
         project.read_to_string(&mut source).map_err(|error| format!("cannot read saved mesh: {error}"))?;
-        let bytes = Arc::from(Document::saved_thumbnail(&source)?);
+        let value = Session::workspace_value(&directory, &source).map_err(|e| e.to_string())?;
+        let bytes = Arc::from(Document::workspace_thumbnail(value)?);
         if let Some(tag) = &tag {
             if thumbnails.images.len() == THUMBNAIL_CAPACITY {
                 thumbnails.images.pop_front();

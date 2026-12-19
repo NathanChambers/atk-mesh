@@ -1,5 +1,5 @@
 use atk_mesh::Document;
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn legacy() -> Document {
     let mut doc = Document::default();
@@ -118,25 +118,5 @@ fn polygon_holes_create_closed_passages_and_reject_touching_loops() {
             "command":"extrude_polygon","name":"Invalid wall","axis":"Z","points":outer,"holes":holes
         })).is_err());
         assert_eq!(saved, document.execute(json!({"command":"save"})).unwrap());
-    }
-}
-
-#[test]
-fn shape_mask_defaults_are_versioned_and_coverage_tracks_edits() {
-    for (mut doc, expected) in [(legacy(), 1.0), (Document::default(), 0.25)] {
-        doc.execute(json!({"command":"texture_create","texture":"paint","width":8,"height":8,"color":[0,0,0,1]})).unwrap();
-        let added=doc.execute(json!({"command":"texture_layer_add","texture":"paint","layer":{"name":"red","color":[1,0,0,1],"mask":{"polygons":[[[0,0],[0.5,0],[0.5,0.5],[0,0.5]]]}}})).unwrap();
-        assert_eq!(added["operation"]["coverage"], expected);
-        let before = doc.execute(json!({"command":"save"})).unwrap();
-        let restored = doc
-            .execute(json!({"command":"load","project":before}))
-            .unwrap();
-        assert_ne!(restored, Value::Null);
-        doc.execute(json!({"command":"texture_bake","texture":"paint"}))
-            .unwrap();
-        let after = doc.execute(json!({"command":"save"})).unwrap();
-        assert_eq!(before["mesh"]["textures"], after["mesh"]["textures"]);
-        let set=doc.execute(json!({"command":"texture_layer_set","texture":"paint","layer":"red","changes":{"mask":{"fill":1}}})).unwrap();
-        assert_eq!(set["operation"]["coverage"], 1.0);
     }
 }

@@ -108,6 +108,51 @@ fn start_server_with_options(
 }
 
 #[test]
+fn compact_pick_resolves_named_faces_only_at_the_reviewed_revision() {
+    use serde_json::json;
+    let (_server, port) = start_server(false);
+    let call = |name: &str, arguments: Value| {
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+        let out = invoke(port, &["--mcp", "--compact"], &request.to_string());
+        let response: Value = serde_json::from_slice(&out.stdout).unwrap();
+        response["result"].clone()
+    };
+    let setup = call("mesh_edit", json!({"commands":[
+        {"command":"object_create_box","name":"Pad","min":[-2,-2,-0.6],"max":[2,2,0.6]},
+        {"command":"refine","action":"subdivide","source":1,"levels":3,"name":"Shell"},
+        {"command":"object_delete","object":1}
+    ],"view":{"width":320,"height":240,"yaw":0,"pitch":0,"zoom":50}}));
+    let view = &setup["structuredContent"]["replies"][4]["result"]["view_id"];
+    let args = json!({"view_id":view,"rect":[110,90,210,150],"name":"slot"});
+    let picked = call("pick", args.clone());
+    assert_eq!(picked["content"][1]["type"], "image");
+    let result = &picked["structuredContent"]["result"];
+    assert!(result["face_count"].as_u64().unwrap() > 8);
+    let mut full = args.clone();
+    full["response"] = json!("full");
+    let original = call("pick", full);
+    assert_eq!(picked["content"][1], original["content"][1]);
+    assert_eq!(result["apply"]["command"], "selection_define");
+    assert!(result["apply"]["faces"]["pick"].is_string());
+    let wrong = json!({"commands":[{"command":"select","vertices":result["apply"]["faces"]}]});
+    assert!(call("batch", wrong).to_string().contains("original selection field"));
+
+    let mut latest = Value::Null;
+    for _ in 0..7 {
+        latest = call("pick", args.clone());
+    }
+    let expired = call("batch", json!({"commands":[result["apply"]]}));
+    assert!(expired.to_string().contains("expired or unknown pick reference"));
+
+    let commands = json!({"commands":[latest["structuredContent"]["result"]["apply"]]});
+    let applied = call("batch", commands.clone());
+    assert_eq!(applied["isError"], false, "{applied}");
+    let stale = call("batch", commands);
+    assert_eq!(stale["isError"], true);
+    assert!(stale.to_string().contains("expired or unknown pick reference"));
+}
+
+#[test]
 fn compact_mcp_returns_inline_feedback_and_preserves_cli_captures() {
     use serde_json::json;
     let (_server,port)=start_server(false);
@@ -122,12 +167,25 @@ fn compact_mcp_returns_inline_feedback_and_preserves_cli_captures() {
         call(6,"mesh_edit",json!({"commands":[{"command":"object_create_box","name":"SecondBlock","min":[5,0,0],"max":[6,1,1]}],"view":{"mode":"invalid_mode"}})),
         call(7,"capture",json!({"width":128,"height":128})),
         call(8,"batch",json!({"commands":[{"command":"capture","width":128,"height":128},{"command":"capture","width":128,"height":128}]})),
+        call(9,"capture",json!({"width":128,"height":128,"response":"full"})),
+        call(10,"mesh_edit",json!({"commands":[{"command":"query_mesh","kind":"objects"}],"view":{"width":128,"height":128,"response":"full"}})),
+        call(11,"mesh_edit",json!({"save_once":true,"commands":[{"command":"object_create_box","name":"ThirdBlock","min":[7,0,0],"max":[8,1,1]},{"command":"object_rotate","object":9999,"value":[0,45,0]}]})),
+        call(12,"mesh_schema",json!({"names":["sweep","revolve"]})),
+        call(13,"mesh_schema",json!({"names":["unknown"]})),
+        call(14,"inspect_defects",json!({})),
+        call(15,"inspect_defects",json!({"offset":0})),
+        call(16,"mesh_edit",json!({"commands":[
+            {"command":"revolve","name":"TestRing","profile":[[1,0],[2,0],[2,1],[1,1]],"closed_profile":true,"segments":48},
+            {"command":"object_rotate","object":5,"value":[0,45,0]}
+        ],"view":{"width":128,"height":128}})),
+        call(17,"mesh_schema",json!({"command":"deform","action":"region"})),
+        call(18,"mesh_schema",json!({"names":["unknown","select_box"]})),
     ];
     let input=requests.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
     let out=invoke(port,&["--mcp","--compact"],&input);
     assert!(out.status.success(),"{:?}",out);
     let replies:Vec<Value>=std::str::from_utf8(&out.stdout).unwrap().lines().map(|line|serde_json::from_str(line).unwrap()).collect();
-    assert_eq!(replies.len(),8);
+    assert_eq!(replies.len(),18);
     let result=|i:usize|&replies[i-1]["result"];
     assert_eq!(result(1)["protocolVersion"],"2025-06-18");
     assert!(result(2)["tools"].as_array().unwrap().iter().any(|t|t["name"]=="mesh_edit"));
@@ -144,6 +202,39 @@ fn compact_mcp_returns_inline_feedback_and_preserves_cli_captures() {
     assert_eq!(result(6)["isError"],true);
     assert_eq!(result(6)["structuredContent"]["edits_applied"],true);
     assert_eq!(result(8)["structuredContent"]["replies"][1]["result"]["image_content_index"],2);
+    for id in [4,7,8] {
+        assert!(!result(id)["content"][0]["text"].as_str().unwrap().contains("data:image/png;base64,"));
+    }
+    let capture=&result(7)["structuredContent"]["result"];
+    assert!(capture["camera"].is_object());
+    assert!(capture["objects"]["1"]["vertex_count"].is_number());
+    assert!(capture["objects"]["1"].get("vertices").is_none());
+    assert_eq!(result(7)["content"][1],result(9)["content"][1]);
+    assert!(result(9)["structuredContent"]["result"]["svg"].is_string());
+    assert!(result(10)["structuredContent"]["replies"][2]["result"]["svg"].is_string());
+    assert_eq!(result(11)["structuredContent"]["failed_command"],2);
+    assert_eq!(result(11)["structuredContent"]["failed_stage"],"commands");
+    let saved=std::fs::read_to_string(_server.workspace.join("project.json")).unwrap();
+    assert!(saved.contains("ThirdBlock"));
+    assert!(result(12)["structuredContent"]["result"]["sweep"]["parameters"].as_array().unwrap().contains(&json!("path")));
+    assert_eq!(result(13)["isError"],true);
+    assert!(result(17)["structuredContent"]["result"]["inputSchema"]["properties"]["footprint"].is_object());
+    let partial = &result(18)["structuredContent"]["result"];
+    assert!(partial["unknown"]["error"].is_string());
+    assert!(partial["select_box"]["parameters"].as_array().unwrap().contains(&json!("footprint")));
+    let overview=&result(14)["structuredContent"]["result"];
+    let details=&result(15)["structuredContent"]["result"];
+    assert!(overview["overview"].is_string());
+    assert_eq!(overview["scope"]["face_count"],details["scope"]["faces"].as_array().unwrap().len());
+    for key in ["revision","geometry","complete","total","tested_triangle_pairs"] {
+        assert_eq!(overview[key],details[key]);
+    }
+    let steps=&result(16)["structuredContent"]["replies"];
+    assert_eq!(steps[0]["result"]["operation"]["object"],5);
+    assert!(steps[0]["result"]["operation"].get("created_face_ids").is_none());
+    assert!(steps[1]["result"]["topology"].is_object());
+    assert_eq!(steps[2]["result"]["items"].as_array().unwrap().len(),1);
+    assert_eq!(steps[3]["result"]["image_content_index"],1);
     let raw=reply(&invoke(port,&[],r#"{"command":"capture","width":128,"height":128}"#));
     assert!(raw["result"]["artifacts"]["png"]["path"].is_string());
     let full=reply(&invoke(port,&[],r#"{"command":"capture","response":"full","width":128,"height":128}"#));
@@ -165,6 +256,99 @@ fn editor_create_is_blank_and_refuses_to_replace_a_saved_mesh() {
     assert!(!create("blank").status.success());
     assert_eq!(data,std::fs::read(file).unwrap());
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn summary_supports_revolve_and_identifies_unsupported_steps_before_editing() {
+    let (_server, port) = start_server_at(false, None, false);
+    let step = serde_json::json!({"command":"revolve","name":"Cup","segments":12,"profile":[[0,0],[1,0],[1,1],[0,1]]});
+    let mut batch = serde_json::json!({"command":"batch","summary":true,"save_once":true,"commands":[step,{"command":"inspect_defects"}]});
+    let error = reply(&invoke(port, &[], &batch.to_string()));
+    assert_eq!(error["completed"], 0);
+    assert_eq!(error["failed_command"], 2);
+    assert!(error["error"].as_str().unwrap().contains("inspect_defects"));
+    batch["commands"] = serde_json::json!([step]);
+    let result = reply(&invoke(port, &[], &batch.to_string()));
+    assert_eq!(result["completed"], 1, "{result}");
+    assert_eq!(result["result"]["revision"], 1);
+    assert_eq!(result["result"]["validation"]["boundary_edges"], 0);
+}
+
+#[test]
+fn summary_batch_keeps_valid_prefix_and_checks_revisions() {
+    let (server, port) = start_server_at(false, None, false);
+    let batch = r#"{"command":"batch","summary":true,"save_once":true,"commands":[
+        {"command":"object_create_box","name":"Shell","min":[0,0,0],"max":[1,1,1],"revision":0},
+        {"command":"uv_project","mode":"box","object":1,"revision":1},
+        {"command":"uv_project","mode":"box","object":1,"revision":1}
+    ]}"#;
+    let result = reply(&invoke(port, &[], batch));
+    assert_eq!(result["completed"], 2, "{result}");
+    assert_eq!(result["failed_command"], 3);
+    assert_eq!(result["result"]["revision"], 2);
+    assert_eq!(result["result"]["validation"]["boundary_edges"], 0);
+    assert!(result.get("replies").is_none());
+    let saved = std::fs::read(server.workspace.join("project.json")).unwrap();
+    let project: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(project["revision"], 2);
+    let undo = reply(&invoke(port, &[], r#"{"command":"undo"}"#));
+    assert_eq!(undo["ok"], true, "{undo}");
+    let query = r#"{"command":"query_mesh","kind":"objects"}"#;
+    assert_eq!(reply(&invoke(port, &[], query))["result"]["total"], 1);
+}
+
+#[test]
+fn bulk_textures_reject_invalid_scopes_without_partial_assignments() {
+    let (server, port) = start_server_at(false, None, false);
+    let batch = r#"{"command":"batch","summary":true,"save_once":true,"commands":[
+        {"command":"object_create_box","name":"Shell","min":[0,0,0],"max":[1,1,1]},
+        {"command":"object_create_box","name":"Lid","min":[0,1,0],"max":[1,2,1]}
+    ]}"#;
+    let result = reply(&invoke(port, &[], batch));
+    assert_eq!(result["completed"], 2, "{result}");
+    assert!(result.get("replies").is_none());
+    let paint = r#"{"command":"texture_define","name":"green","width":1,"height":1,"rgba_base64":"AP8A/w=="}"#;
+    assert_eq!(reply(&invoke(port, &[], paint))["ok"], true);
+    let request = r#"{"command":"texture_assign_many","assignments":[{"objects":[1,2],"texture":"green"},{"objects":[2],"faces":[1],"texture":null}]}"#;
+    assert_eq!(reply(&invoke(port, &[], request))["ok"], false);
+    let read = || -> Value {
+        let bytes = std::fs::read(server.workspace.join("project.json")).unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    assert_eq!(read()["revision"], 3);
+    let valid = request.replace("[2]", "[1]");
+    assert_eq!(reply(&invoke(port, &[], &valid))["ok"], true);
+    let saved = read();
+    assert_eq!(saved["revision"], 4);
+    assert!(saved["mesh"]["face_textures"]["1"].is_null());
+    assert_eq!(saved["mesh"]["face_textures"]["2"], "green");
+    assert_eq!(reply(&invoke(port, &[], r#"{"command":"undo"}"#))["ok"], true);
+    assert!(read()["mesh"]["face_textures"]["2"].is_null());
+}
+
+#[test]
+fn compact_batch_persists_prefix_and_invalidates_cached_objects() {
+    let (server, port) = start_server_at(false, None, false);
+    let query = r#"{"command":"query_mesh","kind":"objects","if_revision":0}"#;
+    assert_eq!(reply(&invoke(port, &[], query))["result"]["unchanged"], true);
+    let batch = r#"{"command":"batch","compact":true,"save_once":true,"commands":[
+        {"command":"object_create_box","name":"Shell","min":[0,0,0],"max":[1,1,1]},
+        {"command":"object_create_box","name":"Shell","min":[0,0,0],"max":[1,1,1]}
+    ]}"#;
+    let result = reply(&invoke(port, &[], batch));
+    assert_eq!(result["failed_command"], 2, "{result}");
+    assert_eq!(reply(&invoke(port, &[], query))["result"]["total"], 1);
+    let saved = std::fs::read(server.workspace.join("project.json")).unwrap();
+    let project: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(project["revision"], 1);
+
+    let batch = r#"{"command":"batch","compact":true,"commands":[
+        {"command":"uv_project","mode":"box","object":1},
+        {"command":"uv_project","mode":"box","object":1}
+    ]}"#;
+    let result = reply(&invoke(port, &[], batch));
+    assert_eq!(result["common_result"]["counts"]["objects"], 1, "{result}");
+    assert!(result["replies"][0]["result"].get("counts").is_none());
 }
 
 #[test]
@@ -394,6 +578,29 @@ fn read_update(reader: &mut BufReader<TcpStream>) -> String {
         }
         message.push_str(&line);
     }
+}
+
+#[test]
+fn viewer_streams_referenced_images_and_preserves_portable_json() {
+    use serde_json::json;
+    let (viewer, port) = start_server_with_options(true, None, true, &["--lan"]);
+    let mut doc = atk_mesh::Document::default();
+    doc.execute(json!({"command":"texture_define","name":"skin","width":16,"height":16,"rgba_base64":atk_mesh::base64::encode(&[255, 0, 0, 255].repeat(256))})).unwrap();
+    let directory = viewer.workspace.join("model");
+    atk_mesh::session::Session::create_from_document(&directory, &doc).unwrap();
+    let (status, manifest) = get_json(port, "/viewer-project.json?workspace=model");
+    assert_eq!(status, 200);
+    let file = manifest["mesh"]["textures"]["skin"]["rgba_base64"]["file"].as_str().unwrap();
+    let mut connection = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(connection, "GET /{file}?workspace=model HTTP/1.0\r\n\r\n").unwrap();
+    let mut response = Vec::new();
+    connection.read_to_end(&mut response).unwrap();
+    assert!(response.starts_with(b"HTTP/1.0 200"));
+    assert!(response.ends_with(&std::fs::read(directory.join(file)).unwrap()));
+    assert_eq!(get(port, "/textures/../project.json?workspace=model").0, 404);
+    assert_eq!(get(port, &format!("/{file}?workspace=../model")).0, 404);
+    let (_, portable) = get_json(port, "/project.json?workspace=model");
+    assert!(portable["mesh"]["textures"]["skin"]["rgba_base64"].is_string());
 }
 
 #[test]

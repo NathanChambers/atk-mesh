@@ -117,7 +117,7 @@ fn material(
         return Ok(material);
     }
     if texture.maps.contains_key("normal") {
-        let mut pixels = crate::painting::map_pixels(texture, "normal")?;
+        let mut pixels = crate::texture_channels::map_pixels(texture, "normal")?;
         // The exported UVs reverse V, so the generated bitangent reverses too.
         for pixel in pixels.chunks_exact_mut(4) {
             pixel[1] = 255 - pixel[1];
@@ -125,13 +125,24 @@ fn material(
         material["normalTexture"] = embed("normal", &pixels)?;
     }
     let pbr = &mut material["pbrMetallicRoughness"];
-    if texture.maps.contains_key("metallic") || texture.maps.contains_key("roughness") {
-        let metallic = crate::painting::map_pixels(texture, "metallic")?;
-        let mut packed = crate::painting::map_pixels(texture, "roughness")?;
+    let has_occlusion = texture.maps.contains_key("occlusion");
+    if has_occlusion || texture.maps.contains_key("metallic") || texture.maps.contains_key("roughness") {
+        let metallic = crate::texture_channels::map_pixels(texture, "metallic")?;
+        let mut packed = crate::texture_channels::map_pixels(texture, "roughness")?;
         for (pixel, metal) in packed.chunks_exact_mut(4).zip(metallic.chunks_exact(4)) {
             pixel.copy_from_slice(&[255, pixel[0], metal[0], 255]);
         }
-        pbr["metallicRoughnessTexture"] = embed("metallic roughness", &packed)?;
+        if has_occlusion {
+            let visibility = crate::texture_channels::map_pixels(texture, "occlusion")?;
+            for (pixel, ao) in packed.chunks_exact_mut(4).zip(visibility.chunks_exact(4)) {
+                pixel[0] = ao[0];
+            }
+        }
+        let binding = embed("metallic roughness", &packed)?;
+        pbr["metallicRoughnessTexture"] = binding.clone();
+        if has_occlusion {
+            material["occlusionTexture"] = binding;
+        }
     } else {
         pbr["metallicFactor"] = json!(0);
         pbr["roughnessFactor"] = json!(166.0 / 255.0);

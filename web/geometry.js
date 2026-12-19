@@ -167,8 +167,9 @@ export function buildCornerNormals(mesh) {
     const faceIds = Object.keys(mesh.faces);
     const owners = new Map();
     for (const object of Object.values(mesh.objects || {})) {
-        for (const vertex of object.vertices) { owners.set(vertex, object.smooth_angle); }
+        for (const vertex of object.vertices) { owners.set(vertex, object); }
     }
+    const areas = [];
     const normals = faces.map((face, index) => {
         const normal = [0, 0, 0];
         const origin = mesh.vertices[face[0]];
@@ -184,11 +185,12 @@ export function buildCornerNormals(mesh) {
             if (edges.has(key) === false) { edges.set(key, []); }
             edges.get(key).push(index);
         }
+        areas.push(Math.hypot(...normal));
         return unit(normal);
     });
     const corners = faces.map((face, index) => face.map(vertex => {
         if (flatFaces.has(Number(faceIds[index]))) { return normals[index]; }
-        const angle = owners.get(vertex);
+        const angle = owners.get(vertex)?.smooth_angle;
         if (angle === undefined || angle === null || angle === 0) { return normals[index]; }
         const cosine = Math.cos(angle * Math.PI / 180);
         const pending = [index];
@@ -204,7 +206,8 @@ export function buildCornerNormals(mesh) {
             const after = polygon[(i + 1) % polygon.length];
             const a = unit(mesh.vertices[before].map((n, axis) => n - mesh.vertices[vertex][axis]));
             const b = unit(mesh.vertices[after].map((n, axis) => n - mesh.vertices[vertex][axis]));
-            const weight = Math.acos(Math.max(-1, Math.min(1, dot(a, b))));
+            const angleWeight = Math.acos(Math.max(-1, Math.min(1, dot(a, b))));
+            const weight = owners.get(vertex)?.area_weighted ? angleWeight * areas[current] : angleWeight;
             for (let axis = 0; axis < 3; axis++) { sum[axis] += normals[current][axis] * weight; }
             for (const neighbor of [before, after]) {
                 for (const adjacent of edges.get(edgeKey(vertex, neighbor))) {

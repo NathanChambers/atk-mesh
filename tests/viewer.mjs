@@ -480,15 +480,15 @@ test('material maps bind independently and are released when appearance changes'
         viewer = new ModelViewer(environment.document.getElementById('viewport'));
         const source = structuredClone(mesh);
         const encode = pixel => Buffer.from(pixel).toString('base64');
-        source.textures = { paint: { width: 1, height: 1, rgba_base64: encode([120, 90, 110, 255]), maps: { normal: encode([128, 128, 255, 255]), roughness: encode([180, 180, 180, 255]), metallic: encode([200, 200, 200, 255]), specular: encode([20, 20, 20, 255]) } } };
+        source.textures = { paint: { width: 1, height: 1, rgba_base64: encode([120, 90, 110, 255]), maps: { normal: encode([128, 128, 255, 255]), roughness: encode([180, 180, 180, 255]), metallic: encode([200, 200, 200, 255]), specular: encode([20, 20, 20, 255]), occlusion: encode([76, 76, 76, 255]) } } };
         source.face_textures = { 1: 'paint' };
         source.uvs = { 1: { 1: [0, 0], 2: [1, 0], 3: [1, 1], 4: [0, 1] } };
         viewer.setMesh(source);
         const previous = viewer.textures.get('paint');
-        assert.equal(Object.keys(previous.maps).length, 4);
+        assert.equal(Object.keys(previous.maps).length, 5);
         viewer.displayMode = 'material';
         viewer.render();
-        for (const uniform of ['hasNormal', 'hasRoughness', 'hasMetallic', 'hasSpecular']) {
+        for (const uniform of ['hasNormal', 'hasRoughness', 'hasMetallic', 'hasSpecular', 'hasOcclusion']) {
             const values = environment.calls.filter(([name, key]) => name === 'uniform1i' && key === uniform);
             assert.equal(values.at(-1)[2], true);
         }
@@ -501,6 +501,45 @@ test('material maps bind independently and are released when appearance changes'
         assert.equal(values.at(-1)[2], false);
     } finally {
         viewer?.dispose();
+        environment.restore();
+    }
+});
+
+test('viewer fetches PNGs once, closes decoded images and ignores stale uploads', async () => {
+    const environment = browserEnvironment();
+    const requests = [];
+    let closed = 0;
+    environment.replace('fetch', async (url, options) => {
+        requests.push({url, signal: options.signal});
+        return { ok: true, blob: async () => new Blob() };
+    });
+    environment.replace('createImageBitmap', async () => ({ width: 1, height: 1, close() { closed++; } }));
+    const viewer = new ModelViewer(environment.document.getElementById('viewport'));
+    try {
+        viewer.textureQuery = '?workspace=portrait';
+        const file = 'textures/' + 'a'.repeat(64) + '.png';
+        const source = { textures: { skin: { width: 1, height: 1, rgba_base64: {file} } } };
+        viewer.contextLost = true;
+        viewer.syncTextures(source);
+        assert.equal(requests.length, 0);
+        viewer.contextLost = false;
+        viewer.syncTextures(source);
+        viewer.syncTextures(structuredClone(source));
+        await viewer.texturesReady;
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0].url, '/' + file + '?workspace=portrait');
+        assert.ok(viewer.textures.get('skin').handle);
+        source.textures.skin.filter = 'linear';
+        viewer.syncTextures(source);
+        const pending = viewer.texturesReady;
+        const stale = viewer.textures.get('skin');
+        viewer.syncTextures({});
+        await pending;
+        assert.equal(requests[1].signal.aborted, true);
+        assert.equal(stale.handle, undefined);
+        assert.equal(closed, 2);
+    } finally {
+        viewer.dispose();
         environment.restore();
     }
 });

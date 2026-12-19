@@ -3,6 +3,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) const MAX_TEXTURE_SIDE: usize = 4096;
+pub(crate) const MAX_TEXTURE_PIXELS: usize = MAX_TEXTURE_SIDE * MAX_TEXTURE_SIDE;
+const PROJECT_PIXELS: usize = 4 * MAX_TEXTURE_PIXELS;
+pub(crate) const MAX_TEXTURE_PNG_BYTES: usize = 80 * 1024 * 1024;
+
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Filter {
@@ -31,7 +36,7 @@ pub struct Texture {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub maps: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paint: Option<crate::painting::PaintStack>,
+    pub paint: Option<Value>,
 }
 
 pub(super) fn faces(mesh: &Mesh, request: &Value) -> Result<Vec<u64>, String> {
@@ -71,7 +76,49 @@ pub(super) fn faces(mesh: &Mesh, request: &Value) -> Result<Vec<u64>, String> {
     crate::appearance_tools::filter_faces(mesh, request, result)
 }
 
+fn assign_many(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
+    let groups = request["assignments"].as_array().ok_or("expected assignments array")?;
+    if groups.is_empty() || groups.len() > 1024 {
+        return Err("expected 1..1024 assignments".into());
+    }
+    if ["object", "objects", "faces", "texture", "collection"].iter().any(|key| request.get(key).is_some()) {
+        return Err("specify scopes and textures inside assignments".into());
+    }
+
+    let mut scopes = Vec::new();
+    for group in groups {
+        let fields = group.as_object().ok_or("expected assignment object")?;
+        if fields.keys().any(|key| !matches!(key.as_str(), "objects" | "texture" | "faces")) {
+            return Err("expected objects, texture and optional faces".into());
+        }
+        let objects = group["objects"].as_array().ok_or("expected objects array")?;
+        if objects.is_empty() || scopes.len() + objects.len() > 1024 {
+            return Err("provide nonempty groups with at most 1024 object scopes total".into());
+        }
+        if objects.len() > 1 && group.get("faces").is_some() {
+            return Err("a face override requires exactly one object".into());
+        }
+        let texture = group.get("texture").ok_or("missing texture")?;
+        for object in objects {
+            let mut scope = json!({"texture":texture,"object":object});
+            if let Some(ids) = group.get("faces") {
+                scope["faces"] = ids.clone();
+            }
+            scopes.push(scope);
+        }
+    }
+
+    // The document owns rollback and undo for the entire ordered edit.
+    for scope in &scopes {
+        edit(mesh, "texture_assign", scope)?;
+    }
+    Ok(json!({"assignments":groups.len(),"scopes":scopes.len()}))
+}
+
 pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Value, String> {
+    if command == "texture_assign_many" {
+        return assign_many(mesh, request);
+    }
     if command == "texture_settings" {
         let name = request["texture"].as_str().ok_or("texture is required")?;
         let texture = mesh.textures.get_mut(name).ok_or("unknown texture")?;
@@ -99,6 +146,9 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         if request.get("filter").is_some_and(Value::is_null) {
             return Err("filter must be nearest or linear".into());
         }
+        if request.get("paint").is_some_and(|paint| !paint.is_null()) {
+            return Err("Mesh accepts baked textures only. Edit stacks in atk-materials".into());
+        }
         let mut texture: Texture = serde_json::from_value(request.clone())
             .map_err(|_| "texture requires width, height, rgba_base64 and an optional numeric alpha_cutoff")?;
         if request.get("filter").is_none() {
@@ -114,8 +164,8 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
             .filter(|(id, _)| id.as_str() != name)
             .map(|(_, texture)| texture.width * texture.height)
             .sum();
-        if total + texture.width * texture.height > 4_194_304 {
-            return Err("project textures must not exceed 4194304 pixels in total".into());
+        if total + texture.width * texture.height > PROJECT_PIXELS {
+            return Err("project textures must not exceed 67108864 pixels in total".into());
         }
         mesh.textures.insert(name.into(), texture);
         return Ok(json!({"texture":name,"replaced_or_created":true}));
@@ -288,7 +338,7 @@ pub(super) fn query(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value
         for incident in crate::surface_ops::edges(mesh,None).values().filter(|faces| faces.len() == 1) {
             if let Some(name) = mesh.face_textures.get(&incident[0].0) { open_materials.insert(name.clone()); }
         }
-        let items: Vec<_> = mesh.textures.iter().skip(offset).take(limit).map(|(name, texture)| json!({"texture":name,"width":texture.width,"height":texture.height,"filter":texture.filter.unwrap_or_default(),"double_sided":texture.double_sided,"suggested_double_sided":open_materials.contains(name),"bytes":texture.width*texture.height*4,"channels":texture.maps.keys().collect::<Vec<_>>(),"layers":texture.paint.as_ref().map_or(0,|paint|paint.layers.len())})).collect();
+        let items: Vec<_> = mesh.textures.iter().skip(offset).take(limit).map(|(name, texture)| json!({"texture":name,"width":texture.width,"height":texture.height,"filter":texture.filter.unwrap_or_default(),"double_sided":texture.double_sided,"suggested_double_sided":open_materials.contains(name),"bytes":texture.width*texture.height*4,"channels":texture.maps.keys().collect::<Vec<_>>(),"layers":texture.paint.as_ref().map_or(0,|paint|paint["layers"].as_array().map_or(0,Vec::len))})).collect();
         let next = offset.saturating_add(limit);
         return Ok(
             json!({"revision":revision,"items":items,"total":mesh.textures.len(),"offset":offset,"next_offset":if next < mesh.textures.len() {Some(next)} else {None}}),
@@ -314,6 +364,7 @@ struct Density {
     pixel_area: f64,
     measured: usize,
     singular: usize,
+    stretched_area: f64,
     worst: Option<(f64, u64, [u64; 3])>,
 }
 
@@ -340,6 +391,9 @@ impl Density {
         if !ratio.is_finite() {
             self.singular += 1;
             return;
+        }
+        if ratio > 2.0 {
+            self.stretched_area += world;
         }
         self.world_area += world;
         self.pixel_area += pixels;
@@ -410,7 +464,7 @@ pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Val
     Ok(json!({"revision":revision,"faces":targets.len(),"missing_uv_faces":missing,"degenerate_uv_faces":degenerate,
         "mirrored_uv_faces":mirrored,"outside_unit_square_faces":outside,"issues":page,"total":issues.len(),
         "offset":offset,"next_offset":if next < issues.len() {Some(next)} else {None},
-        "density":{"resolution":resolution,"texels_per_unit":texels,"worst_stretch":worst,"measured_triangles":density.measured,
+        "density":{"resolution":resolution,"texels_per_unit":texels,"stretch_over_2_area_fraction":(density.world_area>0.).then(||density.stretched_area/density.world_area),"worst_stretch":worst,"measured_triangles":density.measured,
             "singular_triangles":density.singular,"unscaled_faces":unsized_faces,"complete":missing + unsized_faces + density.singular == 0},
         "notes":"Density uses specified dimensions or assigned texture sizes. Mirroring and tiling can be intentional. Overlap is not classified."}))
 }
@@ -497,13 +551,13 @@ pub(super) fn validate(mesh: &Mesh) -> Result<(), String> {
     }
     for texture in mesh.textures.values() {
         pixels(texture)?;
-        crate::painting::validate(texture)?;
+        crate::texture_channels::validate(texture)?;
         total += texture.width * texture.height;
     }
-    if total > 4_194_304 {
-        return Err("project textures must not exceed 4194304 pixels in total".into());
+    if total > PROJECT_PIXELS {
+        return Err("project textures must not exceed 67108864 pixels in total".into());
     }
-    crate::painting::validate_budget(mesh)?;
+    crate::texture_channels::validate_budget(mesh)?;
     Ok(())
 }
 
@@ -524,8 +578,8 @@ pub(super) fn pixels(texture: &Texture) -> Result<Vec<u8>, String> {
     if texture.alpha_cutoff.is_some_and(|cutoff| !(0.0..=1.0).contains(&cutoff)) {
         return Err("alpha_cutoff must be between 0 and 1".into());
     }
-    if texture.width == 0 || texture.height == 0 || texture.width > 1024 || texture.height > 1024 {
-        return Err(format!("texture is {}×{} pixels; each dimension must be 1..1024", texture.width, texture.height));
+    if texture.width == 0 || texture.height == 0 || texture.width > MAX_TEXTURE_SIDE || texture.height > MAX_TEXTURE_SIDE {
+        return Err(format!("texture is {}Ãƒâ€”{} pixels; each dimension must be 1..4096", texture.width, texture.height));
     }
     if texture.rgba_base64.len() > (texture.width * texture.height * 4).div_ceil(3) * 4 {
         return Err("texture pixel data exceeds dimensions".into());
@@ -538,16 +592,16 @@ pub(super) fn pixels(texture: &Texture) -> Result<Vec<u8>, String> {
 }
 
 pub(super) fn import_png(bytes: &[u8]) -> Result<Texture, String> {
-    if bytes.len() > 8 * 1024 * 1024 {
-        return Err("texture PNG must not exceed 8 MiB".into());
+    if bytes.len() > MAX_TEXTURE_PNG_BYTES {
+        return Err("texture PNG must not exceed 80 MiB".into());
     }
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|error| error.to_string())?;
     let width = reader.info().width as usize;
     let height = reader.info().height as usize;
-    if width == 0 || height == 0 || width > 1024 || height > 1024 {
-        return Err(format!("texture is {width}×{height} pixels; each dimension must be 1..1024"));
+    if width == 0 || height == 0 || width > MAX_TEXTURE_SIDE || height > MAX_TEXTURE_SIDE {
+        return Err(format!("texture is {width}Ãƒâ€”{height} pixels; each dimension must be 1..4096"));
     }
     if reader.info().animation_control.is_some() {
         return Err("animated PNG textures are not supported".into());
@@ -697,7 +751,7 @@ pub(super) fn export_texture(mesh: &Mesh, request: &Value) -> Result<Value, Stri
     let name = request["texture"].as_str().ok_or("texture is required")?;
     let texture = mesh.textures.get(name).ok_or("unknown texture")?;
     let pixels =
-        crate::painting::map_pixels(texture, request["channel"].as_str().unwrap_or("base_color"))?;
+        crate::texture_channels::map_pixels(texture, request["channel"].as_str().unwrap_or("base_color"))?;
     let png = encode_png(texture, &pixels)?;
     Ok(
         json!({"texture":name,"channel":request["channel"].as_str().unwrap_or("base_color"),"width":texture.width,"height":texture.height,"png_base64":base64::encode(&png)}),

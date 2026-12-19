@@ -49,7 +49,7 @@ impl Coverage {
         let mut embedded = vec!["base_color"];
         let mut separate = Vec::new();
         for key in t.maps.keys() {
-            if !mask && matches!(key.as_str(), "roughness" | "metallic" | "normal") {
+            if !mask && matches!(key.as_str(), "roughness" | "metallic" | "normal" | "occlusion") {
                 embedded.push(key.as_str());
             } else {
                 separate.push(key.as_str());
