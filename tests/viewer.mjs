@@ -161,6 +161,10 @@ function browserEnvironment() {
         setAttribute(name, value) { this.attributes.set(name, String(value)); }
         getAttribute(name) { return this.attributes.get(name) ?? null; }
         removeAttribute(name) { this.attributes.delete(name); }
+        toggleAttribute(name, enabled) {
+            if (enabled) { this.setAttribute(name, ''); }
+            else { this.removeAttribute(name); }
+        }
         showModal() { this.open = true; }
         close() { this.open = false; }
         focus() {}

@@ -22,6 +22,65 @@ pub struct Style {
     pub default: String,
     #[serde(default)]
     pub bindings: Table<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passes: Vec<ScreenPass>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenPass {
+    pub name: String,
+    pub radius: u8,
+    pub graph: Graph,
+}
+
+impl ScreenPass {
+    fn fragment(&self) -> Result<String> {
+        if !valid(&self.name) || !(1..=8).contains(&self.radius) {
+            return Err("Pass requires a valid name and radius in 1..8".into());
+        }
+        let body = self.graph.compile_with(
+            &Table::new(),
+            &[
+                "base",
+                "original",
+                "normal",
+                "screen",
+                "uv",
+                "coverage",
+                "depth",
+                "objectId",
+                "materialId",
+                "depthEdge",
+                "normalEdge",
+                "objectEdge",
+                "materialEdge",
+                "silhouette",
+                "blur",
+            ],
+        )?;
+        Ok(include_str!("compose.frag")
+            .replace("PASS_RADIUS", &self.radius.to_string())
+            .replace("GRAPH_BODY", &body))
+    }
+}
+
+impl Style {
+    pub fn pipeline(&self) -> Result<Vec<Value>> {
+        if self.passes.len() > 8 {
+            return Err("At most eight screen passes per style".into());
+        }
+        let mut names = std::collections::BTreeSet::new();
+        self.passes
+            .iter()
+            .map(|pass| {
+                if !names.insert(&pass.name) {
+                    return Err("Duplicate screen pass name".into());
+                }
+                Ok(json!({"name":pass.name,"fragment":pass.fragment()?}))
+            })
+            .collect()
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -81,13 +140,20 @@ fn valid(name: &str) -> bool {
 
 impl Graph {
     pub fn compile(&self, overrides: &Table<[f64; 3]>) -> Result<String> {
+        self.compile_with(
+            overrides,
+            &[
+                "base", "paint", "normal", "light", "viewDir", "uv", "diffuse", "rim", "screen",
+            ],
+        )
+    }
+
+    fn compile_with(&self, overrides: &Table<[f64; 3]>, signals: &[&str]) -> Result<String> {
         if self.nodes.len() > 96 || self.parameters.len() > 48 {
             return Err("graph exceeds 96 nodes or 48 parameters".into());
         }
         let mut symbols = Table::new();
-        for name in [
-            "base", "paint", "normal", "light", "viewDir", "uv", "diffuse", "rim",
-        ] {
+        for &name in signals {
             symbols.insert(name.to_string(), name.to_string());
         }
         if let Some(k) = overrides.keys().find(|k| !self.parameters.contains_key(*k)) {
@@ -132,6 +198,7 @@ impl Graph {
 const HEADER: &str =
     "vec3 atkShade(int slot,vec3 base,vec3 paint,vec3 normal,vec3 viewDir,vec3 light,vec2 coords){
 vec3 uv=vec3(coords,0.0);
+vec3 screen=vec3(gl_FragCoord.xy,0.0);
 vec3 diffuse=vec3(max(dot(normal,light),0.0));
 vec3 rim=vec3(1.0-clamp(dot(normal,viewDir),0.0,1.0));
 ";
@@ -157,6 +224,86 @@ void main(){{
 }}")
 }
 
+const BASE_INPUTS: &str = include_str!("presets/inputs.glsl");
+const MAP_INPUTS: &str = include_str!("presets/normal_inputs.glsl");
+const PBR_INPUTS: &str = include_str!("presets/pbr_inputs.glsl");
+const NORMAL: &str = include_str!("presets/normal.glsl");
+pub const SIMPLE_LIT: &str = include_str!("presets/simple_lit.glsl");
+const SIMPLE: &str = include_str!("presets/simple.glsl");
+const PBR: &str = include_str!("presets/pbr.glsl");
+const BRDF: &str = include_str!("presets/helpers.glsl");
+const PAINTED: &str = include_str!("presets/painted.glsl");
+const UNLIT: &str = include_str!("presets/unlit.glsl");
+
+pub fn viewer_surfaces() -> String {
+    let mut source = format!(
+        "{BASE_INPUTS}{MAP_INPUTS}{PBR_INPUTS}{NORMAL}{BRDF}{PBR}{SIMPLE_LIT}{SIMPLE}{PAINTED}{UNLIT}"
+    );
+    source.push_str("bool atkSurface(int modeId, vec3 n) {\n");
+    for preset in PRESETS {
+        source.push_str(&format!(
+            "    if (modeId == {}) {{ {}; return true; }}\n",
+            preset.mode, preset.call
+        ));
+    }
+    source.push_str("    return false;\n}\n");
+    source
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub struct Preset {
+    pub name: &'static str,
+    pub slot: i32,
+    pub mode: i32,
+    #[serde(skip)]
+    call: &'static str,
+    #[serde(skip)]
+    sources: &'static [&'static str],
+}
+
+pub const PRESETS: &[Preset] = &[
+    Preset {
+        name: "simple_lit",
+        slot: -5,
+        mode: 17,
+        call: "atkSimple(n)",
+        sources: &[MAP_INPUTS, NORMAL, SIMPLE_LIT, SIMPLE],
+    },
+    Preset {
+        name: "standard_pbr",
+        slot: -1,
+        mode: 11,
+        call: "atkPbr(n)",
+        sources: &[MAP_INPUTS, PBR_INPUTS, NORMAL, BRDF, PBR],
+    },
+    Preset {
+        name: "unlit",
+        slot: -4,
+        mode: 9,
+        call: "atkUnlit(n)",
+        sources: &[UNLIT],
+    },
+    Preset {
+        name: "painted",
+        slot: -2,
+        mode: 14,
+        call: "atkPainted(false, n)",
+        sources: &[PAINTED],
+    },
+    Preset {
+        name: "painted_soft",
+        slot: -3,
+        mode: 15,
+        call: "atkPainted(true, n)",
+        sources: &[PAINTED],
+    },
+];
+
+fn preset(name: &str) -> Option<Preset> {
+    let name = if name == "pbr" { "standard_pbr" } else { name };
+    PRESETS.iter().find(|p| p.name == name).copied()
+}
+
 impl Library {
     pub fn load(folder: &Path) -> Result<Self> {
         let file = folder.join("styles.json");
@@ -173,23 +320,43 @@ impl Library {
         }
     }
 
-    pub fn body(&self, name: &str) -> Result<String> {
-        match name {
-            "painted" => Ok("return base*paint;".into()),
-            "painted_soft" => Ok(SOFT.into()),
-            "unlit" => Ok("return base*paint;".into()),
-            "pbr" => Err("PBR uses the native renderer".into()),
-            _ => {
-                let instance = self
-                    .instances
-                    .get(name)
-                    .ok_or_else(|| format!("missing instance {name}"))?;
-                self.shaders
-                    .get(&instance.shader)
-                    .ok_or_else(|| format!("missing shader {}", instance.shader))?
-                    .compile(&instance.parameters)
+    // Saved graph and instance names predate the Simple Lit and Standard PBR names.
+    // Resolve those names first so loading a library never changes an existing binding.
+    fn preset(&self, name: &str) -> Result<Option<Preset>> {
+        if let Some(instance) = self.instances.get(name) {
+            if self.shaders.contains_key(&instance.shader) {
+                return Ok(None);
             }
+            let preset = preset(&instance.shader)
+                .ok_or_else(|| format!("missing shader {}", instance.shader))?;
+            if !instance.parameters.is_empty() {
+                return Err(format!("{} takes no graph parameters", instance.shader));
+            }
+            return Ok(Some(preset));
         }
+        Ok(preset(name))
+    }
+
+    fn graph_body(&self, name: &str) -> Result<String> {
+        let instance = self
+            .instances
+            .get(name)
+            .ok_or_else(|| format!("missing instance {name}"))?;
+        self.shaders
+            .get(&instance.shader)
+            .ok_or_else(|| format!("missing shader {}", instance.shader))?
+            .compile(&instance.parameters)
+    }
+
+    pub fn compile_instance(&self, name: &str) -> Result<String> {
+        if let Some(preset) = self.preset(name)? {
+            let source = preset.sources.concat();
+            let call = preset.call;
+            return Ok(format!(
+                "#version 300 es\nprecision highp float;\n{BASE_INPUTS}{source}void main() {{ vec3 n = normalize(surfaceNormal); {call}; }}"
+            ));
+        }
+        Ok(fragment(&self.graph_body(name)?))
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -207,7 +374,9 @@ impl Library {
             graph.compile(&Table::new())?;
         }
         for key in self.instances.keys() {
-            self.body(key)?;
+            if self.preset(key)?.is_none() {
+                self.graph_body(key)?;
+            }
         }
         for key in self.styles.keys() {
             self.runtime(Some(key))?;
@@ -231,17 +400,13 @@ impl Library {
             if slots.contains_key(instance) {
                 continue;
             }
-            let slot = match instance.as_str() {
-                "pbr" => -1,
-                "painted" => -2,
-                "painted_soft" => -3,
-                "unlit" => -4,
-                _ => {
-                    let index = slots.len() as i32;
-                    let body = self.body(instance)?;
-                    code.push_str(&format!("if(slot=={index}){{\n{body}\n}}\n"));
-                    index
-                }
+            let slot = if let Some(preset) = self.preset(instance)? {
+                preset.slot
+            } else {
+                let index = slots.len() as i32;
+                let body = self.graph_body(instance)?;
+                code.push_str(&format!("if(slot=={index}){{\n{body}\n}}\n"));
+                index
             };
             slots.insert(instance.clone(), slot);
             if slots.len() > 32 || code.len() > 65536 {
@@ -251,9 +416,13 @@ impl Library {
         code.push_str("if(slot==-4)return base; if(slot==-3){");
         code.push_str(SOFT);
         code.push_str("}return base*paint;}");
-        let bindings: Table<_> = style.bindings.iter().map(|(k, v)| (k.clone(), slots[v])).collect();
+        let bindings: Table<_> = style
+            .bindings
+            .iter()
+            .map(|(k, v)| (k.clone(), slots[v]))
+            .collect();
         Ok(
-            json!({"revision":self.revision,"name":key,"default":slots[&style.default],"bindings":bindings,"source":code}),
+            json!({"revision":self.revision,"name":key,"default":slots[&style.default],"bindings":bindings,"source":code,"passes":style.pipeline()?}),
         )
     }
 }

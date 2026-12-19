@@ -548,7 +548,13 @@ fn viewer_asset(path: &str) -> (u16, &'static str, String) {
         "/" => ("text/html", include_str!("../web/index.html")),
         "/app.js" => ("text/javascript", include_str!("../web/app.js")),
         "/studio.js" => ("text/javascript", include_str!("../web/studio.js")),
-        "/renderer.js" => ("text/javascript", include_str!("../web/renderer.js")),
+        "/screen-pipeline.js" => ("text/javascript", include_str!("../web/screen-pipeline.js")),
+        "/renderer.js" => {
+            let module = include_str!("../web/renderer.js")
+                .replace("/* atk-surfaces */", &atk_render::viewer_surfaces())
+                .replace("/* atk-presets */[]", &json!(atk_render::PRESETS).to_string());
+            return (200, "text/javascript", module);
+        }
         "/geometry.js" => ("text/javascript", include_str!("../web/geometry.js")),
         "/animation.js" => ("text/javascript", include_str!("../web/animation.js")),
         "/viewer-captures.js" => ("text/javascript", include_str!("../web/viewer-captures.js")),

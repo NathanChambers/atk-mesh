@@ -27,4 +27,6 @@ For hand-painted assets project each fitting separately. Use Materials painted r
 
 ## Project styles
 
-Use material_source with style_only true and the current mesh revision for a read-only style check. Author styles in atk-materials in the same project. Bindings resolve by texture name, with the default for unmatched faces. Use the Project style viewer mode, refocus or reselect to refresh, and compare to Material or Painted at the same camera and light. No reimport is needed for shader-only changes. Texture edits still require material_import. Project style is a WebGL viewer option and is independent of offline capture and GLB export.
+New models open in Project style with simple_lit as the fallback. Saved camera and render choices take precedence. Legacy files keep their original view and standard_pbr fallback. Use material_source with style_only true and the current mesh revision to read default_shader, preset slots and the active style. Author styles in atk-materials in the same project. Bindings resolve by texture name, with the default for unmatched faces. Use the Project style viewer mode, refocus or reselect to refresh, and compare to Simple Lit, Standard PBR or Painted at the same camera and light. No reimport is needed for shader-only changes. Texture edits still require material_import. Project style is a WebGL viewer option and is independent of offline capture and GLB export.
+
+Check the pass names in the style_only reply. Preview screen effects in Project style. Author and export them through Materials.

@@ -1,0 +1,11 @@
+uniform sampler2D roughnessImage;
+uniform sampler2D metallicImage;
+uniform sampler2D specularImage;
+uniform bool hasRoughness;
+uniform bool hasMetallic;
+uniform bool hasSpecular;
+uniform sampler2D studioImage;
+uniform sampler2D scatteringImage;
+uniform bool parallelView;
+uniform vec3 eye;
+uniform vec3 towardCamera;

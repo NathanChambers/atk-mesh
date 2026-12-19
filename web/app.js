@@ -166,9 +166,10 @@ function restoreWorkspaceView() {
             ?? window.localStorage.getItem(`gpt-mesh:workspace-view:1:${workspace}`);
         state = JSON.parse(saved);
     } catch {
-        return;
+        state = null;
     }
-    applyViewerView(state);
+    if (state && typeof state === 'object') { applyViewerView(state); }
+    else { selectRenderMode(renderModes[viewerMode]); }
 }
 
 function applyViewerView(state) {
@@ -361,7 +362,7 @@ async function refreshStyle() {
         if (ticket !== styleRequest || viewer.displayMode !== 'style') { return; }
         viewer.setStyle(result);
         const button = document.querySelector('[data-render-mode="style"]');
-        button.textContent = result ? 'Style: ' + result.name : 'Project style (PBR)';
+        button.textContent = result ? 'Style: ' + result.name : viewer.defaultSurface === 17 ? 'Project style (Simple Lit)' : 'Project style (PBR)';
     } catch (error) {
         if (ticket !== styleRequest || viewer.displayMode !== 'style') { return; }
         element('notice').textContent = 'Project style: ' + error.message;
@@ -412,7 +413,13 @@ function setConnection(connected) {
 function showState(state, fileKey = null) {
     const nextGeometryKey = fileKey ?? JSON.stringify([state.mesh.vertices, state.mesh.faces, state.mesh.objects, state.mesh.flat_faces, state.mesh.collections, state.mesh.primary_collections, state.mesh.uvs, state.mesh.textures, state.mesh.face_textures, state.mesh.vertex_colors, state.mesh.rig, state.mesh.form_guides]);
     if (nextGeometryKey !== geometryKey) {
+        const firstLoad = geometryKey === null;
         viewer.setMesh(state.mesh);
+        if (firstLoad) {
+            viewer.setStyle(null);
+            renderModes.mesh = state.mesh.default_shader ? 'style' : 'shaded';
+            if (workspace === null) { selectRenderMode(renderModes[viewerMode]); }
+        }
         inspector.setMesh(state.mesh);
         syncAnimationControls(state.mesh);
         geometryKey = nextGeometryKey;

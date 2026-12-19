@@ -35,8 +35,14 @@ impl Session {
             let mut style = atk_render::mesh_style(workspace)?;
             if let Some(data) = style.as_object_mut() {
                 data.remove("source");
+                if let Some(passes) = data.get_mut("passes").and_then(Value::as_array_mut) {
+                    for pass in passes {
+                        *pass = pass["name"].take();
+                    }
+                }
             }
-            return Ok(json!({"revision":self.revision(),"style":style}));
+            let fallback = self.document.mesh.default_shader.unwrap_or(crate::ModelShader::StandardPbr);
+            return Ok(json!({"revision":self.revision(),"default_shader":fallback,"presets":atk_render::PRESETS,"style":style}));
         }
         let mesh = &self.document.mesh;
         let mut source = json!({"format":"atk/material-source-v1","revision":self.revision(),"modern_material_defaults":mesh.modern_material_defaults});

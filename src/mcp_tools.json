@@ -4009,7 +4009,7 @@
       },
       {
         "name": "material_source",
-        "description": "Write a revision-checked texture and/or selected surface for atk-materials texture_from_mesh. Set style_only for a read-only Project style query.",
+        "description": "Write a revision-checked texture and/or selected surface for atk-materials texture_from_mesh. Set style_only for a read-only query of model default_shader, preset slots and active project style. New models use simple_lit.",
         "inputSchema": {
           "type": "object",
           "properties": {

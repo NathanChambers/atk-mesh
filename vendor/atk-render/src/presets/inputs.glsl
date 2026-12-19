@@ -1,0 +1,12 @@
+in vec3 surfaceNormal;
+in vec3 worldPosition;
+in vec3 surfaceUv;
+in vec3 surfacePaint;
+uniform sampler2D textureImage;
+uniform bool singleSided;
+uniform bool hasTexture;
+uniform float alphaCutoff;
+uniform vec3 keyDirectionPbr;
+uniform float environmentIntensity;
+uniform float exposure;
+out vec4 color;

@@ -86,8 +86,17 @@ mod uv;
 mod vertex_colors;
 mod workflow;
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ModelShader {
+    SimpleLit,
+    StandardPbr,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Mesh {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) default_shader: Option<ModelShader>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) modern_material_defaults: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,7 +205,11 @@ impl Default for Document {
 impl Document {
     pub fn empty() -> Self {
         Self {
-            mesh: Mesh { modern_material_defaults: true, ..Mesh::default() },
+            mesh: Mesh {
+                default_shader: Some(ModelShader::SimpleLit),
+                modern_material_defaults: true,
+                ..Mesh::default()
+            },
             revision: 0,
             undo: vec![],
             redo: vec![],
@@ -836,8 +849,10 @@ impl Document {
                 ));
             }
             "cube" => {
+                let shader = self.mesh.default_shader;
                 let defaults = self.mesh.modern_material_defaults;
                 self.mesh = cube();
+                self.mesh.default_shader = shader;
                 self.mesh.modern_material_defaults = defaults;
             }
             "load" => {
@@ -1273,6 +1288,7 @@ fn cube() -> Mesh {
         vec![2, 3, 7, 6],
     ];
     let mut mesh = Mesh {
+        default_shader: Some(ModelShader::SimpleLit),
         modern_material_defaults: true,
         rig: None,
         constructions: BTreeMap::new(),

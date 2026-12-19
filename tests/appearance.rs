@@ -486,3 +486,21 @@ fn independent_transactions_and_bulk_projection_match_separate_edits() {
     grouped.execute(json!({"command":"undo"})).unwrap();
     assert_eq!(save(&mut grouped), before);
 }
+
+#[test]
+fn shader_default_is_explicit_only_on_new_models() {
+    for mut document in [Document::empty(), Document::default()] {
+        let mut saved = document.execute(json!({"command":"save"})).unwrap();
+        assert_eq!(saved["mesh"]["default_shader"], "simple_lit");
+        for shader in [Some("simple_lit"), Some("standard_pbr"), None] {
+            if let Some(name) = shader {
+                saved["mesh"]["default_shader"] = json!(name);
+            } else {
+                saved["mesh"].as_object_mut().unwrap().remove("default_shader");
+            }
+            document.execute(json!({"command":"load","project":saved})).unwrap();
+            let copy = document.execute(json!({"command":"save"})).unwrap();
+            assert_eq!(copy["mesh"].get("default_shader"), saved["mesh"].get("default_shader"));
+        }
+    }
+}
