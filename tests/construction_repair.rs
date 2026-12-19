@@ -331,6 +331,24 @@ fn explicit_patch_can_change_depth_without_moving_neighbor_faces() {
 }
 
 #[test]
+fn compact_defect_pages_preserve_every_finding() {
+    let mut doc = Document::default();
+    for i in 0..4 {
+        doc.execute(json!({"command":"object_create_box","name":format!("Stack{i}"),"min":[-1,-1,-1],"max":[1,1,1]})).unwrap();
+    }
+    for offset in [0, 16] {
+        let mut query = json!({"command":"inspect_defects","offset":offset,"limit":16,"response":"full"});
+        let full = doc.execute(query.clone()).unwrap();
+        query["response"] = json!("compact");
+        let compact = doc.execute(query).unwrap();
+        assert_eq!(compact["items"].as_array().unwrap().len(), 16);
+        assert_eq!(compact["items"], full["items"]);
+        assert_eq!(compact["next_offset"], full["next_offset"]);
+        assert_eq!(compact["scope"]["face_count"], full["scope"]["faces"].as_array().unwrap().len());
+    }
+}
+
+#[test]
 fn defects_are_precise_and_do_not_confuse_bounds_with_intersections() {
     let mut document = Document::default();
     let clean = document

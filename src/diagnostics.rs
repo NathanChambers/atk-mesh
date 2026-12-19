@@ -543,8 +543,14 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
     }
     let mut result = if all {
         json!({"items":values,"total":values.len(),"offset":0,"next_offset":null})
+    } else if request["response"] == "compact" {
+        // Findings have a fixed shape. The generic node budget would replace
+        // later rows with placeholders while advancing past them.
+        let mut page = request.clone();
+        page["response"] = json!("full");
+        crate::responses::slice(&Value::Array(values), &page)?
     } else {
-        crate::responses::slice(&json!(values), request)?
+        crate::responses::slice(&Value::Array(values), request)?
     };
     result["revision"] = json!(revision);
     result["topology"] = topology(mesh);
@@ -560,7 +566,12 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
     }
     result["complete"] = json!(complete);
     result["tested_triangle_pairs"] = json!(tested);
-    result["scope"] = json!({"faces":selected,"tolerance":epsilon,"volume_containment":"not_checked","near_coplanar_flicker":"coplanar only within tolerance"});
+    result["scope"] = json!({"tolerance":epsilon,"volume_containment":"not_checked","near_coplanar_flicker":"coplanar only within tolerance"});
+    if !all && request["response"] == "compact" {
+        result["scope"]["face_count"] = json!(selected.len());
+    } else {
+        result["scope"]["faces"] = json!(selected);
+    }
     Ok(result)
 }
 

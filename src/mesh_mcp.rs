@@ -15,13 +15,16 @@ pub(super) fn catalog(compact: bool) -> Vec<Value> {
     if compact {
         for tool in &mut tools {
             if tool["name"] == "inspect_defects" {
-                tool["description"] = json!("Check defects. Default gives counts and representative findings. Set offset:0 for the detailed first page, then follow next_offset. Use mating.paths for matched boundaries.");
+                tool["description"] = json!("Check defects. Default gives counts and samples. Set offset:0 for all findings on the first page, then follow next_offset. Use response:full for scope IDs.");
+            }
+            if tool["name"] == "query_mesh" {
+                tool["description"] = json!("Page geometry. Objects default to id, name and vertex_count. Use fields for bounds and counts, ids to filter, response:full for links and context.");
             }
         }
     }
     let mut edit = mcp::batch_tool("mesh_edit");
     edit["description"] = json!(
-        "Group edits up to the next visual decision. Returns edit feedback and one inline PNG. Compact mode reports changes. Use query_mesh kind objects for inventory. Use view.response full for detailed feedback. Stops at first error and retains earlier successful steps. Use batch without automatic feedback."
+        "Group edits up to the next visual decision. Returns edit feedback and one inline PNG. Compact groups of simple edits return one summary. Set view.response to full for individual replies. Use query_mesh kind objects for inventory. Stops at first error and retains earlier successful steps. Use batch without automatic feedback."
     );
     let schema = &mut edit["inputSchema"];
     schema["additionalProperties"] = json!(false);
@@ -29,17 +32,59 @@ pub(super) fn catalog(compact: bool) -> Vec<Value> {
     schema["properties"]["save_once"] = json!({"type":"boolean","description":"Save the completed prefix once at batch end, including on command failure. Intermediate states are not durable until then."});
     schema["properties"]["view"] = json!({"type":"object","description":"Optional capture parameters such as mode, yaw, pitch and width. Defaults to a 640px shaded view. Omit command."});
     tools.push(edit);
-    tools.push(json!({"name":"mesh_schema","description":"Use names for short parameter lists, name (alias command) with optional action for a schema, or neither for the index.","inputSchema":{"type":"object","properties":{"name":{"type":"string"},"command":{"type":"string"},"action":{"type":"string"},"names":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":16}},"additionalProperties":false}}));
+    tools.push(json!({"name":"mesh_schema","description":"Use search for shapes or keywords (rounded box, cylinder, tube), names for short signatures, name with optional action for a full schema, or omit all for the index.","inputSchema":{"type":"object","properties":{"search":{"type":"string"},"name":{"type":"string"},"command":{"type":"string"},"action":{"type":"string"},"names":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":16}},"additionalProperties":false}}));
     tools
 }
 
+fn matching_commands(tools: &[Value], query: &str) -> Vec<Value> {
+    let lower = query.to_ascii_lowercase();
+    let words: Vec<_> = lower.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty()).collect();
+    let exact = words.join("_");
+    if tools.iter().any(|tool| tool["name"] == exact) {
+        return vec![json!(exact)];
+    }
+    let primitives = command_catalog::primitive_commands(query);
+    if !primitives.is_empty() && !lower.contains('_') && !words.iter().any(|word| matches!(*word, "select" | "pick" | "add" | "move" | "inspect")) {
+        return primitives.into_iter().map(Value::from).collect();
+    }
+    let mut matches = Vec::new();
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let description = tool["description"].as_str().unwrap_or_default().to_ascii_lowercase();
+        let mut score = 0;
+        for word in &words {
+            if name.contains(word) {
+                score += 4;
+            } else if description.contains(word) {
+                score += 1;
+            }
+        }
+        if score > 0 {
+            matches.push((std::cmp::Reverse(score), name));
+        }
+    }
+    matches.sort_unstable();
+    matches.into_iter().take(6).map(|(_, name)| json!(name)).collect()
+}
+
 pub(super) fn schema(arguments: &Value) -> Result<Value, String> {
+    let tools = command_catalog::editor_tools();
+    if let Some(search) = arguments.get("search") {
+        let term = search.as_str().filter(|s| !s.trim().is_empty()).ok_or("search requires keywords")?;
+        if arguments.as_object().unwrap().len() != 1 {
+            return Err("use search alone".into());
+        }
+        let names = matching_commands(tools, term);
+        if names.is_empty() {
+            return Err("no matching commands; try help with intent".into());
+        }
+        return schema(&json!({"names":names}));
+    }
     if let Some(fields) = arguments.as_object() {
         if fields.keys().any(|key| !matches!(key.as_str(), "name" | "names" | "action" | "command")) {
             return Err("mesh_schema expects name or names. Use name for a single command.".into());
         }
     }
-    let tools = command_catalog::editor_tools();
     if arguments.get("command").is_some() && arguments.get("name").is_some() {
         return Err("use name or its alias command, not both".into());
     }
@@ -64,18 +109,13 @@ pub(super) fn schema(arguments: &Value) -> Result<Value, String> {
         for name in names {
             let key = name.as_str().ok_or("command names must be strings")?;
             let Some(tool) = tools.iter().find(|t| t["name"] == key) else {
-                index[key] = json!({"error":"unknown command; use mesh_schema without arguments for the index"});
+                index[key] = json!({"error":"unknown command","suggestions":matching_commands(tools,key)});
                 continue;
             };
-            let schema = &tool["inputSchema"];
-            let params: Vec<_> = schema["properties"].as_object().into_iter().flat_map(|p| p.keys()).collect();
-            index[key] = json!({"parameters":params});
-            if let Some(required) = schema.get("required") {
-                index[key]["required"] = required.clone();
-            }
+            index[key] = command_catalog::signature(tool);
         }
         if index.as_object().unwrap().values().all(|entry| entry.get("error").is_some()) {
-            return Err(format!("unknown commands {names:?}; use mesh_schema without arguments for the index"));
+            return Err(format!("unknown commands: {index}"));
         }
         return Ok(json!({"ok":true,"result":index}));
     }
@@ -83,7 +123,7 @@ pub(super) fn schema(arguments: &Value) -> Result<Value, String> {
         let tool = tools
             .iter()
             .find(|t| &t["name"] == name)
-            .ok_or("unknown editor command")?;
+            .ok_or_else(|| format!("unknown editor command; try {:?}", matching_commands(tools, name.as_str().unwrap_or_default())))?;
         Ok(json!({"ok":true,"result":tool}))
     } else {
         Ok(json!({"ok":true,"result":tools.iter().map(|t|&t["name"]).collect::<Vec<_>>()}))
@@ -95,6 +135,7 @@ pub(super) fn call(
     args: &Value,
     port: u16,
     timeout: Option<Duration>,
+    compact: bool,
 ) -> Result<Value, String> {
     let run = |name: &str, args: &Value| {
         execute_mcp_tool(name, args, port, timeout).map_err(|e| e.to_string())
@@ -108,7 +149,7 @@ pub(super) fn call(
         .keys()
         .any(|key| !matches!(key.as_str(), "commands" | "view" | "save_once"))
     {
-        return Err("mesh_edit accepts commands, view and save_once".into());
+        return Err(r#"Use mesh_edit with {"commands":[{"command":"..."}]} and optional view, save_once."#.into());
     }
     let mut commands = mcp::batch_commands(args)?.to_vec();
     let count = commands.len();
@@ -129,6 +170,9 @@ pub(super) fn call(
     let mut batch = json!({"commands":commands});
     if let Some(save_once) = args.get("save_once") {
         batch["save_once"] = json!(save_once.as_bool().ok_or("save_once must be boolean")?);
+    }
+    if compact && count > 1 && args["view"]["response"] != "full" {
+        batch["preview_summary"] = json!(true);
     }
     let mut result = run("batch", &batch)?;
     if let Some(failed) = result["failed_command"].as_u64() {
@@ -177,12 +221,22 @@ pub(super) fn compact_feedback(name: &str, args: &Value, reply: &mut Value) {
     if reply["ok"] != true {
         return;
     }
+    if name == "mesh_edit" && reply["preview"].is_object() {
+        let preview = &mut reply["preview"];
+        compact_capture(preview);
+        if let Some(fields) = preview.as_object_mut() {
+            fields.remove("objects");
+            fields.remove("inventory");
+        }
+        return;
+    }
     if name == "pick" && args["response"] != "full" {
         compact_pick(args, &mut reply["result"]);
         return;
     }
-    if name == "inspect_defects" && args.get("offset").is_none() && args.get("limit").is_none() && args["response"] != "full" {
-        defect_overview(&mut reply["result"]);
+    if name == "inspect_defects" && args["response"] != "full" {
+        let overview = args.get("offset").is_none() && args.get("limit").is_none();
+        compact_defects(&mut reply["result"], overview);
         return;
     }
     if name == "capture" && args["response"] != "full" {
@@ -386,13 +440,16 @@ fn edit_delta(result: &mut Value, last: bool) {
     }
 }
 
-fn defect_overview(result: &mut Value) {
+fn compact_defects(result: &mut Value, overview: bool) {
     count_field(&mut result["scope"], "faces", "face_count");
     let topology = &mut result["topology"];
     count_field(topology, "branching_boundary_vertices", "branching_boundary_vertex_count");
     count_field(topology, "edge_findings", "edge_finding_count");
     if let Some(fields) = topology.as_object_mut() {
         fields.remove("components");
+    }
+    if !overview {
+        return;
     }
     let Some(items) = result.get_mut("items").and_then(Value::as_array_mut) else { return };
     let mut kinds = std::collections::BTreeSet::new();

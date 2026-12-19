@@ -449,3 +449,40 @@ fn uniform_blend_composites_over_the_surface_behind_it() {
     assert_ne!(front, behind);
     assert_eq!(pixel(0.5), ((u16::from(front) + u16::from(behind) + 1) / 2) as u8);
 }
+
+#[test]
+fn independent_transactions_and_bulk_projection_match_separate_edits() {
+    let mut separate = Document::default();
+    let mut grouped = Document::default();
+    let generate = json!([
+        {"command":"extrude_polygon","name":"Panel","points":[[0,0],[2,0],[2,1],[0,1]],"depth":1,"center":[5,0,0]},
+        {"command":"revolve","name":"Dial","center":[10,0,0],"segments":12,"profile":[[0,0],[1,0],[1,1],[0,1]]}
+    ]);
+    let save = |doc: &mut Document| doc.execute(json!({"command":"save"})).unwrap();
+    for step in generate.as_array().unwrap() {
+        separate.execute(step.clone()).unwrap();
+    }
+    grouped.execute(json!({"command":"transaction","commit":true,"commands":generate})).unwrap();
+    let before = save(&mut grouped);
+    assert_eq!(before, save(&mut separate));
+    for ids in [json!([]), json!([1,1]), json!([1,99])] {
+        assert!(grouped.execute(json!({"command":"uv_project","objects":ids,"mode":"box"})).is_err());
+    }
+    let uv = json!([{"command":"uv_project","object":2,"mode":"box"},{"command":"uv_project","object":3,"mode":"box"}]);
+    let mut stale = uv.clone();
+    stale[1]["revision"] = json!(999);
+    assert!(grouped.execute(json!({"command":"transaction","commit":true,"commands":stale})).is_err());
+    assert_eq!(before, save(&mut grouped));
+    for step in uv.as_array().unwrap() {
+        separate.execute(step.clone()).unwrap();
+    }
+    grouped.execute(json!({"command":"transaction","commit":true,"commands":uv})).unwrap();
+    assert_eq!(save(&mut grouped), save(&mut separate));
+    grouped.execute(json!({"command":"undo"})).unwrap();
+    assert_eq!(save(&mut grouped), before);
+    let result = grouped.execute(json!({"command":"uv_project","objects":[2,3],"mode":"box"})).unwrap();
+    assert_eq!(result["operation"]["object_count"], 2);
+    assert_eq!(save(&mut grouped), save(&mut separate));
+    grouped.execute(json!({"command":"undo"})).unwrap();
+    assert_eq!(save(&mut grouped), before);
+}

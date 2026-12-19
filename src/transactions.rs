@@ -6,6 +6,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static NEXT_PREVIEW: AtomicU64 = AtomicU64::new(1);
 
+pub(super) fn independent(step: &Value) -> bool {
+    let keys: &[&str] = match step["command"].as_str() {
+        Some("extrude_polygon") => &["axis", "center", "name", "points", "depth", "bevel", "bevel_segments"],
+        Some("revolve") => &["axis", "center", "name", "profile", "segments"],
+        Some("uv_project") if step["object"].is_u64() => &["object", "mode"],
+        _ => return false,
+    };
+    step.as_object().is_some_and(|fields| fields.keys().all(|key| {
+        matches!(key.as_str(), "command" | "revision") || keys.contains(&key.as_str())
+    }))
+}
+
 pub(super) fn difference(before: &Mesh, after: &Mesh) -> Value {
     let added_vertices: Vec<_> = after
         .vertices
@@ -341,6 +353,9 @@ pub(super) fn execute(document: &mut Document, request: &Value) -> Result<Value,
         transaction_preview: None,
     };
     temporary.mesh.defer_validation = true;
+    // Always run the last step through normal reconciliation and validation.
+    let independent_run = steps.iter().all(independent)
+        && temporary.mesh.objects.values().all(|object| object.instance.is_none());
     let mut operations = vec![];
     let mut bindings = crate::composition::Bindings::default();
     for (index, input) in steps.iter().enumerate() {
@@ -371,7 +386,7 @@ pub(super) fn execute(document: &mut Document, request: &Value) -> Result<Value,
             return Err("transactions accept document edits only; reset, history, queries, resources, exports and captures are excluded".into());
         }
         let result = temporary
-            .execute(step.clone())
+            .execute_step(step.clone(), true, independent_run && index + 1 < steps.len())
             .map_err(|error| format!("transaction step {index} ({command}): {error}"))?;
         if let Some(name) = name {
             bindings.record(name, &result);

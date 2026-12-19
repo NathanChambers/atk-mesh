@@ -379,6 +379,15 @@ pub fn search(r: &Value) -> Result<Value, String> {
     };
     let results: Vec<_> = matches.into_iter().take(limit).map(|x| x.2).collect();
     let mut result = json!({"techniques":results,"browse":{"command":"help","intent":"*"}});
+    let primitives = crate::command_catalog::primitive_commands(intent);
+    if !primitives.is_empty() {
+        let tools = crate::command_catalog::editor_tools();
+        for name in primitives {
+            if let Some(tool) = tools.iter().find(|tool| tool["name"] == name) {
+                result["signatures"][name] = crate::command_catalog::signature(tool);
+            }
+        }
+    }
     if result["techniques"][0]["technique"] == "Feature-first construction" {
         result["compare"] = json!([
             {"command":"help","intent":"Volume first"},

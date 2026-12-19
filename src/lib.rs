@@ -270,7 +270,11 @@ impl Document {
         self.execute_with_inspection(request, true)
     }
 
-    fn execute_with_inspection(&mut self, mut request: Value, inspect: bool) -> Result<Value, String> {
+    fn execute_with_inspection(&mut self, request: Value, inspect: bool) -> Result<Value, String> {
+        self.execute_step(request, inspect, false)
+    }
+
+    fn execute_step(&mut self, mut request: Value, inspect: bool, intermediate: bool) -> Result<Value, String> {
         if families::is_family(&request) {
             return families::execute(self, request);
         }
@@ -476,6 +480,16 @@ impl Document {
                 Ok(self.inspect())
             }
             _ => {
+                // The transaction owns rollback. Independent additions already register
+                // their component and object, and projections only write UV data.
+                if intermediate && self.mesh.defer_validation && transactions::independent(&request) {
+                    let operation = self.edit(command, &request)?;
+                    if command != "uv_project" {
+                        objects::reconcile(&mut self.mesh)?;
+                    }
+                    self.revision += 1;
+                    return Ok(json!({"operation":operation}));
+                }
                 let previous = self.mesh.clone();
                 let operation = match self.edit(command, &request) {
                     Ok(operation) => operation,

@@ -284,6 +284,23 @@ pub(super) fn query_mesh(mesh: &Mesh, request: &Value, revision: u64) -> Result<
     let kind = request["kind"]
         .as_str()
         .ok_or("kind must be vertices, faces, objects or selection")?;
+    let mut fields = BTreeSet::new();
+    if let Some(input) = request.get("fields") {
+        if kind != "objects" {
+            return Err("fields applies to kind objects".into());
+        }
+        let names = input.as_array().filter(|a| !a.is_empty()).ok_or("fields requires a nonempty array")?;
+        for name in names {
+            let key = name.as_str().ok_or("expected an object field name")?;
+            if !matches!(key, "id" | "name" | "vertex_count" | "face_count" | "bounds" | "origin" | "master_object") {
+                return Err(format!("unknown object field {key}; use id, name, bounds, vertex_count, face_count, origin or master_object"));
+            }
+            fields.insert(key);
+        }
+    }
+    if kind == "objects" && fields.is_empty() && request["response"] == "compact" {
+        fields.extend(["name", "vertex_count"]);
+    }
     let mut records = vec![];
     let mut total = 0;
     let mut found = BTreeSet::new();
@@ -337,6 +354,14 @@ pub(super) fn query_mesh(mesh: &Mesh, request: &Value, revision: u64) -> Result<
             if request.get("object").is_some() {
                 return Err("use ids to filter object records".into());
             }
+            let mut face_counts = std::collections::BTreeMap::<u64, usize>::new();
+            if fields.contains("face_count") {
+                for face in mesh.faces.values() {
+                    if let Some(first) = face.first() {
+                        *face_counts.entry(*first).or_default() += 1;
+                    }
+                }
+            }
             for (id, object) in &mesh.objects {
                 if members
                     .as_ref()
@@ -347,6 +372,21 @@ pub(super) fn query_mesh(mesh: &Mesh, request: &Value, revision: u64) -> Result<
                 add(
                     *id,
                     &|| {
+                        if !fields.is_empty() {
+                            let mut row = json!({"id":id});
+                            for &key in &fields {
+                                row[key] = match key {
+                                    "name" => json!(object.name),
+                                    "origin" => json!(object.origin),
+                                    "master_object" => json!(object.instance.as_ref().map(|link| link.master)),
+                                    "vertex_count" => json!(object.vertices.len()),
+                                    "bounds" => crate::construction::bounds(mesh, &object.vertices),
+                                    "face_count" => json!(object.vertices.iter().filter_map(|v| face_counts.get(v)).sum::<usize>()),
+                                    _ => continue,
+                                };
+                            }
+                            return row;
+                        }
                         let instances: Vec<_> = mesh.objects.iter().filter_map(|(instance_id, instance)| {
                             let link = instance.instance.as_ref()?;
                             (link.master == *id).then(|| json!({"id":instance_id,"name":instance.name}))

@@ -740,6 +740,28 @@ fn execute_batch(session: &mut Session, commands: Vec<Value>, snapshots: bool, o
     let defer = options["save_once"] == true && !snapshots;
     let revision = session.revision();
     let summary = options["summary"] == true;
+    // Keep feedback under the same editor lock. Only the MCP-generated inventory
+    // and capture may follow the independent edits.
+    let count = commands.len().saturating_sub(2);
+    let preview_summary = options["preview_summary"] == true && !summary && !snapshots && count > 1
+        && commands[count] == json!({"command":"query_mesh","kind":"objects"})
+        && commands[count + 1]["command"] == "capture"
+        && commands[..count].iter().all(|step| Session::supports_summary(step) && step.get("as").is_none());
+    if preview_summary && defer && let Some(mut output) = session.run_summary_edits(&commands[..count]) {
+        output["result"] = session.batch_summary();
+        if output["ok"] == true {
+            let mut bindings = atk_mesh::composition::Bindings::default();
+            let capture = session.batch_step(commands[count + 1].clone(), &mut bindings, defer);
+            if capture["ok"] == true && !capture["recording_error"].is_string() {
+                output["preview"] = capture["result"].clone();
+            } else {
+                output["ok"] = json!(false);
+                output["failed_command"] = json!(count + 2);
+                output["replies"] = json!([capture]);
+            }
+        }
+        return finish_batch(session, output, revision, defer, options);
+    }
     if summary {
         for (index, step) in commands.iter().enumerate() {
             if !Session::supports_summary(step) {
@@ -776,7 +798,13 @@ fn execute_batch(session: &mut Session, commands: Vec<Value>, snapshots: bool, o
     if !success {
         output["failed_command"] = json!(replies.len());
     }
-    output["replies"] = Value::Array(replies);
+    if preview_summary && success {
+        output["completed"] = json!(count);
+        output["result"] = session.batch_summary();
+        output["preview"] = replies[count + 1]["result"].take();
+    } else {
+        output["replies"] = Value::Array(replies);
+    }
     finish_batch(session, output, revision, defer, options)
 }
 

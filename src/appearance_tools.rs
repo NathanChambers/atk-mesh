@@ -329,7 +329,46 @@ fn project(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
     if request.get("vertices").is_some() {
         return Err("uv_project targets whole faces; use object, faces and filter".into());
     }
+    if let Some(objects) = request.get("objects") {
+        if ["object", "faces", "collection", "masters_only"].iter().any(|key| request.get(key).is_some()) {
+            return Err("objects cannot be combined with object, faces, collection or masters_only".into());
+        }
+        let ids: Vec<u64> = serde_json::from_value(objects.clone()).map_err(|_| "objects must be an array of IDs")?;
+        if ids.is_empty() || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+            return Err("objects requires distinct IDs and cannot be empty".into());
+        }
+        let mut owners = BTreeMap::new();
+        let mut groups = vec![Vec::new(); ids.len()];
+        for (index, id) in ids.iter().enumerate() {
+            let object = mesh.objects.get(id).ok_or_else(|| format!("unknown object {id}"))?;
+            if object.instance.is_some() {
+                return Err(format!("object {id} is linked; project its master"));
+            }
+            owners.extend(object.vertices.iter().map(|vertex| (*vertex, index)));
+        }
+        for (face, vertices) in &mesh.faces {
+            if let Some(index) = owners.get(&vertices[0]) {
+                groups[*index].push(*face);
+            }
+        }
+        let mut corners = 0;
+        let mut faces = 0;
+        for (id, scope) in ids.iter().zip(groups) {
+            if scope.is_empty() {
+                return Err(format!("object {id} has no faces"));
+            }
+            let result = filter_faces(mesh, request, scope.clone())
+                .and_then(|targets| project_scope(mesh, request, mode, targets, scope))
+                .map_err(|error| format!("object {id}: {error}"))?;
+            corners += result["assigned_corners"].as_u64().unwrap();
+            faces += result["face_count"].as_u64().unwrap();
+        }
+        return Ok(json!({"object_count":ids.len(),"assigned_corners":corners,"face_count":faces,"mode":mode}));
+    }
     let targets = uv::faces(mesh, request)?;
+    if request.get("filter").is_none() && request.get("faces").is_none() {
+        return project_scope(mesh, request, mode, targets.clone(), targets);
+    }
     // Fit to the unfiltered object/face scope so a face subset keeps consistent atlas scaling.
     let mut unfiltered = request.clone();
     unfiltered.as_object_mut().unwrap().remove("filter");
@@ -337,6 +376,10 @@ fn project(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
         unfiltered.as_object_mut().unwrap().remove("faces");
     }
     let scope = uv::faces(mesh, &unfiltered)?;
+    project_scope(mesh, request, mode, targets, scope)
+}
+
+fn project_scope(mesh: &mut Mesh, request: &Value, mode: &str, targets: Vec<u64>, scope: Vec<u64>) -> Result<Value, String> {
     let vertices = scope
         .iter()
         .flat_map(|face| mesh.faces[face].iter().copied())
@@ -488,6 +531,9 @@ fn project(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
                 region[0] + uv[0] * (region[2] - region[0]),
                 region[1] + uv[1] * (region[3] - region[1]),
             ];
+            if mapped.iter().any(|value| !value.is_finite()) {
+                return Err("projection produced non-finite UVs".into());
+            }
             mesh.uvs.entry(*face).or_default().insert(vertex, mapped);
             count += 1;
         }

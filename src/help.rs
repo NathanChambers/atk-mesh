@@ -6,7 +6,7 @@ pub(super) const COMMAND: &str = "help";
 pub(super) fn tool() -> Value {
     crate::command_catalog::tool(
         COMMAND,
-        "Find modeling techniques by intent. Supply family and optional action for focused input schemas, or read a topic.",
+        "Find modeling techniques and short primitive signatures by intent (rounded box, cylinder, tube). Supply family and optional action for focused input schemas, or read a topic.",
         json!({
             "type":"object",
             "properties":{

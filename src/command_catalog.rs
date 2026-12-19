@@ -104,3 +104,46 @@ fn legacy_tools() -> Vec<Value> {
 pub(crate) fn tool(name: &str, description: &str, schema: Value) -> Value {
     json!({"name":name,"description":description,"inputSchema":schema})
 }
+
+/// Common shape vocabulary shared by technique discovery and MCP search.
+pub fn primitive_commands(query: &str) -> Vec<&'static str> {
+    let lower = query.to_ascii_lowercase();
+    let words: Vec<_> = lower.split(|c: char| !c.is_alphanumeric()).collect();
+    let has = |terms: &[&str]| terms.iter().any(|term| words.contains(term));
+    let general = has(&["primitive", "primitives"]);
+    let mut commands = Vec::new();
+    if general || has(&["rounded", "panel", "panels", "beveled", "bevelled", "prism"]) {
+        commands.push("mold_panel");
+        commands.push("extrude_polygon");
+    }
+    if general || has(&["box", "boxes", "cuboid", "block"]) {
+        commands.push("object_create_box");
+    }
+    if general || has(&["cylinder", "cylinders", "cylindrical", "dial", "knob", "knobs", "cone", "lathe"]) {
+        commands.push("revolve");
+    }
+    if general || has(&["pipe", "tube", "cable", "hose", "wire"]) {
+        commands.push("sweep");
+    }
+    commands
+}
+
+pub fn signature(tool: &Value) -> Value {
+    let schema = &tool["inputSchema"];
+    let params: Vec<_> = schema["properties"].as_object().into_iter().flat_map(|p| p.keys()).collect();
+    let mut entry = json!({"parameters":params});
+    let actions = &schema["properties"]["action"]["enum"];
+    if actions.is_array() && schema["allOf"].is_array() {
+        entry["actions"] = actions.clone();
+        entry["lookup"] = json!("Use name and action for that variant");
+    } else if let Some(description) = tool["description"].as_str() {
+        let first = description.lines().next().unwrap_or_default();
+        if first.len() <= 240 {
+            entry["usage"] = json!(first);
+        }
+    }
+    if let Some(required) = schema.get("required") {
+        entry["required"] = required.clone();
+    }
+    entry
+}

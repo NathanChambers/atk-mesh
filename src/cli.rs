@@ -295,15 +295,17 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
             };
             let summarize = compact && params["_meta"]["atk-mesh/raw"] != true;
             // Keep the overlay inline and compact the selection only after resolving the pick.
-            let mut pick;
-            let input = if summarize && name == "pick" && arguments.get("response").is_none() {
-                pick = arguments.clone();
-                pick["response"] = json!("full");
-                &pick
+            let mut adjusted;
+            let inventory = name == "query_mesh" && arguments["kind"] == "objects";
+            let project_reply = matches!(name, "pick" | "inspect_defects") || inventory;
+            let input = if summarize && project_reply && arguments.get("response").is_none() {
+                adjusted = arguments.clone();
+                adjusted["response"] = if name == "pick" { json!("full") } else { json!("compact") };
+                &adjusted
             } else {
                 arguments
             };
-            let mut reply = mesh_mcp::call(name, input, port, timeout)?;
+            let mut reply = mesh_mcp::call(name, input, port, timeout, summarize)?;
             if summarize {
                 mesh_mcp::compact_feedback(name, &params["arguments"], &mut reply);
             }
@@ -507,7 +509,7 @@ fn execute_mcp_tool(name: &str, arguments: &Value, port: u16, timeout: Option<Du
     }
     let mut request = if name == "batch" {
         let commands = mcp::batch_commands(arguments)?;
-        if ["compact", "save_once", "summary"].iter().any(|key| arguments.get(key).is_some()) {
+        if ["compact", "save_once", "summary", "preview_summary"].iter().any(|key| arguments.get(key).is_some()) {
             mcp::native_command(name, arguments)?
         } else {
             json!(commands)

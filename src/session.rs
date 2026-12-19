@@ -1175,7 +1175,7 @@ impl Session {
         if step.get("response").is_some() {
             return false;
         }
-        matches!(step["command"].as_str(), Some("revolve" | "sweep" | "object_create_box" | "object_add_box" | "uv_project" | "texture_assign" | "texture_assign_many" | "material_import"))
+        matches!(step["command"].as_str(), Some("revolve" | "sweep" | "mold_panel" | "extrude_polygon" | "object_profile" | "object_instance" | "object_move" | "object_rotate" | "object_scale" | "object_create_box" | "object_add_box" | "uv_project" | "texture_assign" | "texture_assign_many" | "material_import"))
     }
 
     pub fn run_summary_edits(&mut self, commands: &[Value]) -> Option<Value> {

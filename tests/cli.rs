@@ -175,17 +175,23 @@ fn compact_mcp_returns_inline_feedback_and_preserves_cli_captures() {
         call(14,"inspect_defects",json!({})),
         call(15,"inspect_defects",json!({"offset":0})),
         call(16,"mesh_edit",json!({"commands":[
-            {"command":"revolve","name":"TestRing","profile":[[1,0],[2,0],[2,1],[1,1]],"closed_profile":true,"segments":48},
+            {"command":"revolve","as":"ring","name":"TestRing","profile":[[1,0],[2,0],[2,1],[1,1]],"closed_profile":true,"segments":48},
             {"command":"object_rotate","object":5,"value":[0,45,0]}
         ],"view":{"width":128,"height":128}})),
         call(17,"mesh_schema",json!({"command":"deform","action":"region"})),
         call(18,"mesh_schema",json!({"names":["unknown","select_box"]})),
+        call(19,"mesh_schema",json!({"search":"extrude polygon"})),
+        call(20,"query_mesh",json!({"kind":"objects","ids":[2],"fields":["bounds","face_count"]})),
+        call(21,"query_mesh",json!({"kind":"objects","response":"full","ids":[1]})),
+        call(22,"query_mesh",json!({"kind":"objects","fields":["bad"]})),
+        call(23,"inspect_defects",json!({"offset":0,"limit":1})),
+        call(24,"inspect_defects",json!({"offset":0,"limit":1,"response":"full"})),
     ];
     let input=requests.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
     let out=invoke(port,&["--mcp","--compact"],&input);
     assert!(out.status.success(),"{:?}",out);
     let replies:Vec<Value>=std::str::from_utf8(&out.stdout).unwrap().lines().map(|line|serde_json::from_str(line).unwrap()).collect();
-    assert_eq!(replies.len(),18);
+    assert_eq!(replies.len(),24);
     let result=|i:usize|&replies[i-1]["result"];
     assert_eq!(result(1)["protocolVersion"],"2025-06-18");
     assert!(result(2)["tools"].as_array().unwrap().iter().any(|t|t["name"]=="mesh_edit"));
@@ -225,7 +231,26 @@ fn compact_mcp_returns_inline_feedback_and_preserves_cli_captures() {
     let overview=&result(14)["structuredContent"]["result"];
     let details=&result(15)["structuredContent"]["result"];
     assert!(overview["overview"].is_string());
-    assert_eq!(overview["scope"]["face_count"],details["scope"]["faces"].as_array().unwrap().len());
+    assert_eq!(overview["scope"]["face_count"],details["scope"]["face_count"]);
+    assert!(details["scope"].get("faces").is_none());
+    let signatures = &result(19)["structuredContent"]["result"];
+    assert!(signatures["extrude_polygon"]["usage"].as_str().unwrap().contains("depth/2"));
+    assert!(signatures.as_object().unwrap().len() <= 6);
+    let inventory = &result(5)["structuredContent"]["result"]["items"][0];
+    assert_eq!(inventory.as_object().unwrap().len(), 3);
+    let row = &result(20)["structuredContent"]["result"]["items"][0];
+    assert_eq!(row["id"], 2);
+    assert_eq!(row["face_count"], 6);
+    assert_eq!(row["bounds"]["min"][0].as_f64(), Some(3.0));
+    assert!(row.get("name").is_none());
+    assert!(result(21)["structuredContent"]["result"]["items"][0]["instances"].is_array());
+    assert_eq!(result(22)["isError"], true);
+    let page = &result(23)["structuredContent"]["result"];
+    let full = &result(24)["structuredContent"]["result"];
+    assert_eq!(page["scope"]["face_count"], full["scope"]["faces"].as_array().unwrap().len());
+    for key in ["items", "total", "next_offset", "complete", "revision"] {
+        assert_eq!(page[key], full[key]);
+    }
     for key in ["revision","geometry","complete","total","tested_triangle_pairs"] {
         assert_eq!(overview[key],details[key]);
     }
@@ -1367,4 +1392,65 @@ fn help_version_and_invalid_options_do_not_need_a_server() {
     assert!(!extra.status.success());
     let duplicate = invoke(1, &["{}", "one", "--output", "two"], "");
     assert!(!duplicate.status.success());
+}
+
+#[test]
+fn summary_accepts_polygon_placement_and_bulk_uv() {
+    let (_server, port) = start_server_at(false, None, false);
+    let batch = r#"{"command":"batch","summary":true,"save_once":true,"commands":[
+        {"command":"extrude_polygon","name":"Panel","points":[[0,0],[2,0],[2,1],[0,1]],"depth":1},
+        {"command":"object_move","object":1,"value":[3,0,0]},
+        {"command":"uv_project","objects":[1],"mode":"box"}
+    ]}"#;
+    let result = reply(&invoke(port, &[], batch));
+    assert_eq!(result["completed"], 3, "{result}");
+    assert_eq!(result["result"]["revision"], 3);
+    assert!(result.get("replies").is_none());
+}
+
+#[test]
+fn compact_mesh_discovery_and_automatic_preview_summary() {
+    use serde_json::json;
+    let (_server, port) = start_server_at(false, None, false);
+    let call = |name: &str, arguments: Value| {
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+        let out = invoke(port, &["--mcp", "--compact"], &request.to_string());
+        let response: Value = serde_json::from_slice(&out.stdout).unwrap();
+        response["result"].clone()
+    };
+    let intent = "rounded box cylinder primitives";
+    let help = call("help", json!({"intent":intent}));
+    let search = call("mesh_schema", json!({"search":intent}));
+    let signatures = &help["structuredContent"]["result"]["signatures"];
+    assert_eq!(signatures, &search["structuredContent"]["result"]);
+    for key in ["mold_panel", "extrude_polygon", "revolve", "object_create_box", "sweep"] {
+        assert!(signatures[key]["usage"].is_string(), "{help}");
+    }
+    let exact = call("mesh_schema", json!({"search":"select box"}));
+    assert_eq!(exact["structuredContent"]["result"].as_object().unwrap().len(), 1);
+    assert!(exact["structuredContent"]["result"]["select_box"]["parameters"].is_array());
+
+    let mut edit = json!({"commands":[
+        {"command":"mold_panel","name":"Body","depth":1,"size":[4,3],"radius":0.5},
+        {"command":"object_move","object":1,"value":[0,1,0]}
+    ],"view":{"width":128,"height":128}});
+    for save_once in [false, true] {
+        edit["save_once"] = json!(save_once);
+        let response = call("mesh_edit", edit.clone());
+        let reply = &response["structuredContent"];
+        assert_eq!(reply["completed"], 2, "{reply}");
+        assert!(reply.get("replies").is_none());
+        assert_eq!(reply["preview"]["image_content_index"], 1);
+        assert_eq!(response["content"][1]["mimeType"], "image/png");
+        assert_eq!(reply["result"]["validation"]["boundary_edges"], 0);
+        edit["commands"][0] = edit["commands"][1].clone();
+    }
+    edit["view"]["response"] = json!("full");
+    let full = call("mesh_edit", edit.clone());
+    assert_eq!(full["structuredContent"]["replies"].as_array().unwrap().len(), 4);
+    edit["view"] = json!({"mode":"invalid_mode"});
+    let failed = call("mesh_edit", edit);
+    assert_eq!(failed["structuredContent"]["failed_stage"], "capture");
+    assert_eq!(failed["structuredContent"]["edits_applied"], true);
+    assert_eq!(failed["structuredContent"]["result"]["revision"], 8);
 }
