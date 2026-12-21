@@ -153,14 +153,8 @@ fn guides(request: &Value, svg_output: bool) -> Result<(String, Value), String> 
     let fit = if let Some(anchors) = request.get("anchors") {
         let anchors: Vec<Anchor> = serde_json::from_value(anchors.clone())
             .map_err(|error| format!("invalid anchors: {error}"))?;
-        if !initial.perspective()
-            || anchors.len() > 128
-            || anchors.iter().any(|anchor| !inside(&initial, anchor.pixel))
-        {
-            return Err(
-                "camera fitting requires a perspective camera and at most 128 in-frame anchors"
-                    .into(),
-            );
+        if anchors.len() > 128 || anchors.iter().any(|anchor| !inside(&initial, anchor.pixel)) {
+            return Err("camera fitting accepts at most 128 in-frame anchors".into());
         }
         let anchors: Vec<_> = anchors
             .into_iter()

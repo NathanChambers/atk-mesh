@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Collection {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(super) assembly: Option<crate::assembly::Assembly>,
     pub name: String,
     pub objects: BTreeSet<u64>,
 }
@@ -59,6 +61,7 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         mesh.collections.insert(
             id,
             Collection {
+                assembly: None,
                 name: String::new(),
                 objects: BTreeSet::new(),
             },

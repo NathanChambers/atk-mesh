@@ -29,6 +29,115 @@ fn register(session: &mut Session) {
     assert_eq!(result["ok"], true, "{result}");
 }
 
+#[test]
+fn frozen_photo_set_survives_reopen_and_detects_marker_motion() {
+    let (root, mut session) = fixture("photo-set");
+    register(&mut session);
+    let before = report(&mut session);
+    let preview = session.execute(json!({"command":"fit_reference","reference":"resource-1","names":["a","b"],"preview":true,"response":"full"}));
+    assert_eq!(preview["ok"], true, "{preview}");
+    assert_eq!(preview["result"]["residuals"]["check"]["count"], 1);
+    assert_eq!(report(&mut session), before);
+    let views = json!([
+        {"name":"Front","reference":"resource-1","fit_names":["a","b"],"variant":"open","uncertainty_px":1},
+        {"name":"Detail","reference":"resource-1","crop":[10,10,180,180],"view":{"width":180,"height":180,"zoom":160}},
+        {"name":"Design","view":{"yaw":45,"width":160,"height":160},"mode":"reflection_stripes"}
+    ]);
+    let saved = session.execute(json!({"command":"review_define","name":"Study","views":views}));
+    assert_eq!(saved["ok"], true, "{saved}");
+    drop(session);
+    let mut session = Session::open_workspace(root.clone()).unwrap();
+    let run = json!({"command":"review_run","name":"Study","preset_version":1});
+    let first = session.execute(run.clone());
+    assert_eq!(first["ok"], true, "{first}");
+    let artifacts = &first["result"]["artifacts"];
+    let path = std::path::Path::new(artifacts["report"]["path"].as_str().unwrap());
+    let event: u64 = path.file_name().unwrap().to_str().unwrap().split('.').next().unwrap().parse().unwrap();
+    assert!(artifacts["overlay_1"]["path"].is_string());
+    assert!(artifacts["comparison_2"]["path"].is_string());
+    let input: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let shift = session.execute(json!({"command":"object_move","object":1,"value":[0.125,0,0]}));
+    assert_eq!(shift["ok"], true, "{shift}");
+    let mut compared = run.clone();
+    compared["compare_event"] = json!(event);
+    let second = session.execute(compared);
+    assert_eq!(second["ok"], true, "{second}");
+    let page = &second["result"]["artifacts"]["comparison"]["path"];
+    assert!(std::fs::read_to_string(page.as_str().unwrap()).unwrap().contains("Baseline"));
+    let output: Value = serde_json::from_slice(&std::fs::read(second["result"]["artifacts"]["report"]["path"].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(input["fixed_views"], output["fixed_views"]);
+    let x = |r: &Value| r["views"]["overlay_1"]["alignment"]["landmarks"][2]["projected_pixel"][0].as_f64().unwrap();
+    let scale = input["fixed_views"][0]["view"]["pixels_per_unit"].as_f64().unwrap();
+    assert!((x(&output) - x(&input) - 0.125 * scale).abs() < 1e-8);
+    assert_eq!(output["views"]["overlay_1"]["residuals"]["check"]["count"], 1);
+    register(&mut session);
+    assert_eq!(session.execute(run)["ok"], false);
+}
+
+#[test]
+fn changed_image_and_unknown_fit_landmarks_invalidate_a_set() {
+    let (root, mut session) = fixture("set-stale");
+    let define = json!({"command":"review_define","name":"Study","views":[{"name":"Photo","reference":"resource-1"}]});
+    let mut invalid = define.clone();
+    invalid["views"][0]["fit_names"] = json!(["missing"]);
+    assert_eq!(session.execute(invalid)["ok"], false);
+    assert_eq!(session.execute(define)["ok"], true);
+    std::fs::write(root.join("reference.png"), b"changed").unwrap();
+    let resources = session.execute(json!({"command":"query_resources","id":"resource-1"}));
+    let cached = resources["result"]["items"][0]["path"].as_str().unwrap();
+    assert_eq!(session.execute(json!({"command":"review_run","name":"Study"}))["ok"], true);
+    std::fs::write(root.join(cached), b"corrupt cache").unwrap();
+    assert_eq!(session.execute(json!({"command":"review_run","name":"Study"}))["ok"], false);
+}
+
+#[test]
+fn calibration_checks_dimensions_and_masks_mismatched_variants() {
+    let (root, mut session) = fixture("variant-mask");
+    register(&mut session);
+    for (name, vertex) in [("origin", 1), ("other", 2)] {
+        let reply = session.execute(json!({"command":"landmark_set","name":name,"vertices":[vertex]}));
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+    let spec = json!({"datum":"origin","units":"mm","variant":"open","distances":[{"from":"origin","to":"other","target":2000,"tolerance":0.01}]});
+    let mut define = json!({"command":"review_define","name":"Photo","calibration":spec,"views":[{"name":"Front","reference":"resource-1","variant":"closed","fit_names":["a"]}]});
+    assert_eq!(session.execute(define.clone())["ok"], false);
+    define["views"][0]["masks"] = json!([[150,50,160,60]]);
+    let saved = session.execute(define);
+    assert_eq!(saved["ok"], true, "{saved}");
+    let dimensions = session.execute(json!({"command":"review_define","name":"Scale","calibration":spec,"defects":false,"wireframe":false}));
+    assert_eq!(dimensions["ok"], true, "{dimensions}");
+    drop(session);
+    let mut session = Session::open_workspace(root).unwrap();
+    for name in ["Scale", "Photo"] {
+        let output = session.execute(json!({"command":"review_run","name":name,"response":"full"}));
+        let data = &output["result"];
+        assert_eq!(output["ok"], true, "{}",output["error"]);
+        let distance = &data["calibration"]["distances"][0];
+        assert_eq!(distance["passes"], true, "{distance}");
+        if name == "Photo" {
+            let stats = &data["views"]["overlay_1"]["residuals"];
+            assert_eq!(stats["fit"]["count"], 1);
+            assert_eq!(stats["check"]["count"], 1);
+        }
+    }
+    session.execute(json!({"command":"landmark_remove","name":"origin"}));
+    assert_eq!(session.execute(json!({"command":"review_run","name":"Photo"}))["ok"], false);
+}
+
+#[test]
+fn preview_flags_outliers_without_using_them_for_framing() {
+    let (_, mut session) = fixture("outlier");
+    let mut marks = points();
+    marks[2]["pixel"] = json!([12,12]);
+    let added = session.execute(json!({"command":"reference_landmarks","reference":"resource-1","landmarks":marks}));
+    assert_eq!(added["ok"],true);
+    let fit = session.execute(json!({"command":"fit_reference","reference":"resource-1","names":["a","b"],"preview":true,"response":"full"}));
+    assert_eq!(fit["result"]["residuals"]["check"]["above_tolerance"],json!(["c"]));
+    assert_eq!(fit["result"]["residuals"]["fit"]["above_tolerance"],json!([]));
+    let few = session.execute(json!({"command":"fit_reference","reference":"resource-1","names":["a"],"preview":true}));
+    assert_eq!(few["ok"],false);
+}
+
 fn report(session: &mut Session) -> Value {
     let result = session.execute(json!({"command":"project_reference","reference":"resource-1"}));
     assert_eq!(result["ok"], true, "{result}");

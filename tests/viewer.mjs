@@ -7,6 +7,18 @@ import { createAnimationSampler } from '../web/animation.js';
 import { SessionReplay } from '../web/replay.js';
 import { ObjectInspector } from '../web/objects.js';
 
+test('trimmed faces use the master surface corner normals', () => {
+    const mesh = {
+        vertices: { 1: [0, 0, 0], 2: [1, 0, 0], 3: [0, 1, 0] },
+        faces: { 8: [1, 2, 3] },
+        objects: { 1: { vertices: [1, 2, 3], smooth_angle: 60 } },
+        panel_normals: { 8: [[0, 0, 1], [0.6, 0, 0.8], [0, 0.6, 0.8]] }
+    };
+    assert.deepEqual(buildCornerNormals(mesh)[0], mesh.panel_normals[8]);
+    delete mesh.panel_normals;
+    assert.deepEqual(buildCornerNormals(mesh)[0], [[0, 0, 1], [0, 0, 1], [0, 0, 1]]);
+});
+
 test('concave repaired faces triangulate their surface without filling a notch', () => {
     const points = [[0, 0, 0], [3, 0, 0], [3, 3, 0], [2, 3, 0], [2, 1, 0], [1, 1, 0], [1, 3, 0], [0, 3, 0]];
     const triangles = triangulateFace(points);

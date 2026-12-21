@@ -420,6 +420,38 @@
         }
       },
       {
+        "name": "surface_control",
+        "description": "Bind persistent named panel bands with pinned geometry, paired seams, distances and shared guide stations. Define or rebind with definition, apply ordered steps or remove. Use a transaction to preview.",
+        "inputSchema":{"type":"object","required":["action","name"],"properties":{
+          "name":{"type":"string"},"action":{"enum":["define","apply","rebind","remove"]},
+          "revision":{"type":"integer"},"definition":{"type":"object","required":["bands"],"properties":{
+            "bands":{"type":"object","additionalProperties":{"type":"object","required":["objects"],"properties":{
+              "objects":{"type":"array","items":{"type":"integer"}},"vertices":{},"bounds":{"type":"array"},"mirror_x":{"type":"boolean"},"rings":{"type":"integer","maximum":32}
+          }}},"pinned":{"type":"array","items":{"type":"string"}},"pairs":{"type":"array","maxItems":16384},"seams":{"type":"array","maxItems":32,"items":{"type":"object","required":["bands","max_gap"]}},"dimensions":{"type":"array","maxItems":256},"links":{"type":"array","maxItems":256}
+          }},"steps":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","required":["kind"],"properties":{"kind":{"enum":["translate","grab","guide","taper"]}}}}
+        }}
+      },
+      {
+        "name": "query_surface_controls",
+        "description": "List saved controls, audit a name or preview a proposed definition. Supply band to page exact vertex IDs.",
+        "inputSchema":{"type":"object","properties":{"name":{"type":"string"},"definition":{"type":"object"},"band":{"type":"string"},"revision":{"type":"integer"},"limit":{"type":"integer"},"offset":{"type":"integer"},"response":{"enum":["compact","full"]}}}
+      },
+      {
+        "name": "inspect_continuity",
+        "description": "Estimate gap, tangent angle and curvature difference across paired three-vertex sections, each starting at the panel rim.",
+        "inputSchema":{"type":"object","required":["sections"],"properties":{"revision":{"type":"integer"},"sections":{"type":"array","minItems":1,"maxItems":512,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer"}}}},"limit":{"type":"integer"},"offset":{"type":"integer"}}}
+      },
+      {
+        "name": "capture_views",
+        "description": "Render a named static camera batch and contact sheet on one revision. Use review_define for persistent reference image sets.",
+        "inputSchema": {"type":"object","required":["views"],"properties":{
+          "views":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","required":["name","view"],"properties":{
+            "name":{"type":"string"},"view":{"type":"object"},"mode":{"type":"string"},"visibility":{"type":"object"},"lighting":{"type":"object"},"form_guides":{}
+          }}},
+          "revision":{"type":"integer"},"response":{"enum":["compact","full"]}
+        }}
+      },
+      {
         "name": "capture",
         "description": "Render the scene. Orthographic pixels per world unit = zoom * min(width/800, height/600). Center is a world XYZ point. Supports visibility, guides and diagnostics.",
         "inputSchema": {
@@ -566,6 +598,16 @@
             }
           }
         }
+      },
+      {
+        "name": "assembly",
+        "description":"Build editable named parts into a collection, repeat a recipe with optional mirroring and handed overrides, rotate at a named pivot or finish multiple groups.",
+        "inputSchema":{"type":"object","required":["action"],"properties":{
+          "action":{"enum":["build","finish","rotate"]},"name":{"type":"string"},"from":{"type":"integer"},"mirror_x":{"type":"boolean"},
+          "parent":{"type":"string"},"parts":{"type":"array","maxItems":64,"items":{"type":"object","required":["role","create"]}},
+          "overrides":{"type":"object"},"finish":{"type":"object"},"groups":{"type":"array","items":{"type":"integer"}},
+          "group":{"type":"integer"},"pivot":{"type":"string"},"value":{"type":"array"}
+        }}
       },
       {
         "name": "collection_create",
@@ -960,6 +1002,15 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "pressing": {
+              "type": "object",
+              "description": "Closed points inside the cap and a profile of increasing [inset, inward depth] pairs on both caps. Project UVs separately.",
+              "required": ["points","profile"],
+              "properties": {
+                "points": {"type":"array","items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},
+                "profile": {"type":"array","minItems":1,"maxItems":16,"items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}}
+              }
+            },
             "axis": {
               "type": "string"
             },
@@ -1108,10 +1159,12 @@
       },
       {
         "name": "fit_reference",
-        "description": "reference, optional names:[calibration_landmarks], optional camera overrides. Orthographic: fits uniform scale/framing with at least two separated anchors.",
+        "description": "Fit orthographic framing or a perspective camera from reference anchors. Preview without writing and separate fit_names from independent check residuals using names.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "preview":{"type":"boolean"},
+            "uncertainty_px":{"type":"number","exclusiveMinimum":0},
             "bounds": {
               "type": "object"
             },
@@ -1271,6 +1324,10 @@
           "type": "object",
           "properties": {
             "response":{"enum":["compact","full"]},
+            "spatial":{"type":"boolean","description":"Use a spatial index for complete large surface checks. Read complete and coverage."},
+            "group_by":{"enum":["object_pair"],"description":"Rank part pairs by unallowed findings. Implies spatial. total counts pairs, finding_count counts face findings. Check complete."},
+            "objects":{"type":"array","items":{"type":"integer"}},
+            "include_neighbors":{"type":"boolean","description":"Compare selected faces against all faces, including unchanged neighbours. Implies spatial."},
             "mating":{"type":"object","required":["paths"],"properties":{"paths":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"array","items":{"type":"integer"}}},"closed":{"type":"boolean"}}},
             "limit": {
               "type": "integer"
@@ -1656,7 +1713,7 @@
       },
       {
         "name": "loft",
-        "description": "Build a mesh surface between known 3D cross sections or existing vertex loops. Sections must have matching vertex counts and be ordered so corresponding vertices share the same index.",
+        "description": "Create one continuous shell from elliptical stations, matching 3D contours or existing loops. Use exactly one input form.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1669,6 +1726,14 @@
             "closed": {},
             "side_faces": {"type":"string","enum":["quads","triangles"]},
             "side_diagonal": {"type":"string","enum":["forward","backward"]},
+            "ellipses": {
+              "type":"object","required":["axis","sides","stations"],
+              "properties":{
+                "axis":{"enum":["X","Y","Z"]},
+                "sides":{"type":"integer","minimum":3,"maximum":64},
+                "stations":{"type":"array","minItems":2,"maxItems":256,"items":{"type":"array","minItems":5,"maxItems":5,"items":{"type":"number"}},"description":"Increasing axial order. Each [x,y,z,radius_u,radius_v] uses the next two cyclic axes, e.g. X,Y for Z. Defaults to triangular sides."}
+              }
+            },
             "contours": {
               "type": "array",
               "items": {}
@@ -2296,14 +2361,28 @@
       },
       {
         "name": "object_separate_faces",
-        "description": "Separate face groups into objects and duplicate shared boundary vertices.",
+        "description": "Separate face groups, or cut a curved panel from a bare surface using a form guide. Supply either parts or panel. See curved-panel-cuts.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "object": {
               "type": "integer"
             },
-            "parts": {}
+            "parts": {},
+            "panel": {
+              "type":"object",
+              "required":["name","guide","normal","gap"],
+              "properties":{
+                "name":{"type":"string"},
+                "guide":{"type":"string","description":"Form guide at the centre of the gap."},
+                "to_boundary":{"type":"boolean","description":"Use an open guide crossing the same free boundary at both ends."},
+                "normal":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"},"description":"Outward projection normal."},
+                "gap":{"type":"number","exclusiveMinimum":0,"description":"Full nominal surface gap, in mesh units."},
+                "fit":{"type":"object","description":"Optional insert thickness and inset, return profile, recessed floor, trim profiles and attached parts."},
+                "offset":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"},"description":"Translate the cutter and explicit pivot before projection on an uncut source."},
+                "origin":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}
+              }
+            }
           }
         }
       },
@@ -2368,6 +2447,8 @@
           "type": "object",
           "properties": {
             "envelope_guide":{"type":"string","description":"Use both sampled edges of one positive-width guide. Cannot combine with guides or segments."},
+            "section_guides":{"type":"array","minItems":2,"maxItems":256,"items":{"type":"string"},"description":"Open form guides in order, one vertex per authored landmark. Use equal counts and corresponding landmarks."},
+            "mirror_axis":{"enum":["x","y","z"],"description":"Reflect section_guides across zero. Start each row on the plane, then stay on one common side. The seam is shared."},
             "guides": {"type":"array","minItems":2,"maxItems":2,"items":{"anyOf":[{"type":"string"},{"type":"array","items":{"type":"integer"}}]}},
             "segments": {"anyOf":[{"type":"integer"},{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}}]},
             "reductions": {"type":"array","items":{"type":"integer","minimum":0}},
@@ -3099,10 +3180,11 @@
       },
       {
         "name": "review_define",
-        "description": "Save named review criteria including optional views, dimensions and clearances.",
+        "description": "Save named review criteria including registered reference views, fixed cameras, scale checks, dimensions and clearances.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "calibration":{"type":"object","required":["datum","units","distances"]},
             "shading": {"type":"object","description":"Fixed inspect_shading options including edge_checks."},
             "clearances": {},
             "crop": {
@@ -3147,12 +3229,20 @@
             "views": {
               "type": "array",
               "minItems": 1,
-              "maxItems": 8,
+              "maxItems": 12,
               "items": {
                 "type": "object",
-                "required": ["name", "view"],
+                "required": ["name"],
+                "anyOf":[{"required":["view"]},{"required":["reference"]}],
                 "properties": {
                   "name": {"type": "string"},
+                  "reference":{"type":"string"},
+                  "crop":{"type":"array","items":{"type":"integer"}},
+                  "lighting":{"type":"object"},
+                  "variant":{"type":"string"},
+                  "fit_names":{"type":"array","items":{"type":"string"}},
+                  "uncertainty_px":{"type":"number","exclusiveMinimum":0},
+                  "masks":{"type":"array","maxItems":32,"items":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"integer"}}},
                   "view": {"type": "object"},
                   "mode": {"type": "string"},
                   "form_guides": {"oneOf":[{"type":"boolean"},{"type":"array","items":{"type":"string"}}]},
@@ -3173,11 +3263,25 @@
         }
       },
       {
+        "name":"model_stage",
+        "description":"List or show named modelling checkpoints, save immutable native geometry and handoff metadata, or restore the whole mesh at a guarded revision.",
+        "inputSchema":{"type":"object","required":["action"],"properties":{
+          "action":{"enum":["list","show","save","restore"]},"name":{"type":"string"},"revision":{"type":"integer"},
+          "inputs":{"type":"array","items":{"type":"string"}},"next":{"type":"string"},"variant":{"type":"string"},"evidence":{"type":"array","items":{"type":"string"}}
+        }}
+      },
+      {
         "name": "review_run",
         "description": "Evaluate a saved review by name.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "compare_event":{"type":"integer","minimum":0},
+            "checkpoint":{"type":"object","required":["name"],"description":"Save this full review with a named modelling stage at the supplied revision."},
+            "since":{"type":"string","description":"Use a clean named checkpoint to scope repeat inspection. Unknown coverage falls back to full."},
+            "motion":{"type":"object","required":["object","angles"],"description":"Optional pivot and sampled XYZ rotations in degrees."},
+            "preset_version":{"type":"integer"},
+            "revision":{"type":"integer"},
             "name": {
               "type": "string"
             }
@@ -3193,6 +3297,8 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "calibration":{"type":"object","required":["datum","units","distances"]},
+            "preset_version":{"type":"integer"},
             "shading": {"type":"object","description":"Fixed inspect_shading options including edge_checks."},
             "clearances": {
               "type": "array",
@@ -3239,12 +3345,20 @@
             "views": {
               "type": "array",
               "minItems": 1,
-              "maxItems": 8,
+              "maxItems": 12,
               "items": {
                 "type": "object",
-                "required": ["name", "view"],
+                "required": ["name"],
+                "anyOf":[{"required":["view"]},{"required":["reference"]}],
                 "properties": {
                   "name": {"type": "string"},
+                  "reference":{"type":"string"},
+                  "crop":{"type":"array","items":{"type":"integer"}},
+                  "lighting":{"type":"object"},
+                  "variant":{"type":"string"},
+                  "fit_names":{"type":"array","items":{"type":"string"}},
+                  "uncertainty_px":{"type":"number","exclusiveMinimum":0},
+                  "masks":{"type":"array","maxItems":32,"items":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"integer"}}},
                   "view": {"type": "object"},
                   "mode": {"type": "string"},
                   "form_guides": {"oneOf":[{"type":"boolean"},{"type":"array","items":{"type":"string"}}]},

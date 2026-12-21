@@ -11,6 +11,9 @@ mod appearance_tools;
 pub mod base64;
 mod camera_fit;
 mod cleanup;
+mod panel_cut;
+mod panel_fit;
+mod assembly;
 pub mod command_catalog;
 mod families;
 pub mod composition;
@@ -24,6 +27,7 @@ mod export_groups;
 mod fbx;
 mod fbx_import;
 mod form_guides;
+mod surface_controls;
 mod surface_intent;
 mod surface_query;
 mod layout;
@@ -128,6 +132,8 @@ pub struct Mesh {
     named_selections: BTreeMap<String, selections::Selection>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     form_guides: BTreeMap<String, form_guides::FormGuide>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    surface_controls: BTreeMap<String, surface_controls::Control>,
     #[serde(default, skip_serializing_if = "surface_intent::Library::empty")]
     surfaces: surface_intent::Library,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -136,6 +142,8 @@ pub struct Mesh {
     landmarks: BTreeMap<String, landmarks::Landmark>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub flat_faces: BTreeSet<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    panel_normals: BTreeMap<u64, Vec<[f64; 3]>>,
     #[serde(default)]
     pub objects: BTreeMap<u64, objects::MeshObject>,
     #[serde(default)]
@@ -348,6 +356,8 @@ impl Document {
             "inspect_profile" => profiles::inspect(&self.mesh, &request, self.revision),
             "inspect_loop" => shaping::inspect_loop(&self.mesh, &request),
             "query_form_guides" => form_guides::query(&self.mesh, &request, self.revision),
+            "query_surface_controls" => surface_controls::query(&self.mesh, &request, self.revision),
+            "inspect_continuity" => surface_controls::continuity(&self.mesh, &request, self.revision),
             "probe_surface" => surface_query::query(&self.mesh,&request,self.revision),
             "inspect_structure" | "preview_structure" => structure::query(&self.mesh, &request, self.revision),
             "inspect_topology" | "query_surfaces" => surface_intent::query(&self.mesh,&request,self.revision),
@@ -430,6 +440,7 @@ impl Document {
                 Ok(result)
             }
             "capture" => self.capture(&request),
+            "capture_views" => session::inspection_views::batch(self, &request),
             "export" => {
                 if self.mesh.faces.is_empty() {
                     return Err("cannot export an empty scene; create or import geometry first".into());
@@ -532,6 +543,7 @@ impl Document {
                         if command != "load" {
                             uv::reconcile(&mut self.mesh);
                             rig::reconcile(&mut self.mesh);
+                            panel_cut::reconcile(&previous, &mut self.mesh);
                         }
                         Ok(())
                     })
@@ -546,6 +558,7 @@ impl Document {
                     })
                     .and_then(|()| landmarks::validate(&self.mesh))
                     .and_then(|()| form_guides::validate(&self.mesh))
+                    .and_then(|()| panel_cut::validate_normals(&self.mesh))
                     .and_then(|()| self.mesh.surfaces.validate())
                     .and_then(|()| structure::validate(&self.mesh))
                     .and_then(|()| validate(&self.mesh));
@@ -648,8 +661,14 @@ impl Document {
         if matches!(command, "selection_define" | "selection_remove") {
             return selections::edit(&mut self.mesh, command, request).map(Some);
         }
+        if command == "assembly" {
+            return assembly::edit(&mut self.mesh, request).map(Some);
+        }
+        if command == "surface_control" {
+            return surface_controls::edit(&mut self.mesh, request).map(Some);
+        }
         if matches!(command, "form_guide_set" | "form_guide_remove") {
-            return form_guides::edit(&mut self.mesh, command, request).map(Some);
+            return surface_controls::guide_edit(&mut self.mesh, command, request).map(Some);
         }
         if matches!(command, "landmark_set" | "landmark_remove") {
             return landmarks::edit(&mut self.mesh, command, request).map(Some);
@@ -786,6 +805,7 @@ impl Document {
             "weld_coincident" => {
                 return cleanup::weld_coincident(&mut self.mesh, request).map(Some);
             }
+            "object_separate_faces" if request.get("panel").is_some() => return panel_cut::cut(&mut self.mesh, request).map(Some),
             "object_separate_faces" => return cleanup::separate(&mut self.mesh, request).map(Some),
             "object_join" => return cleanup::join(&mut self.mesh, request).map(Some),
             "delete_faces" => return cleanup::delete_faces(&mut self.mesh, request).map(Some),
@@ -929,9 +949,13 @@ impl Document {
                 }
                 let amount = vector(&request["value"])?;
                 let mut center = [0.0; 3];
-                for id in selection {
-                    for (i, value) in center.iter_mut().enumerate() {
-                        *value += self.mesh.vertices[id][i] / selection.len() as f64;
+                if command == "scale" && request.get("pivot").is_some() {
+                    center = vector(&request["pivot"])?;
+                } else {
+                    for id in selection {
+                        for (i, value) in center.iter_mut().enumerate() {
+                            *value += self.mesh.vertices[id][i] / selection.len() as f64;
+                        }
                     }
                 }
                 for id in selection {
@@ -1156,9 +1180,18 @@ impl Document {
             return Ok(result);
         }
 
+        let (result, view) = self.render_static(request)?;
+        Ok(self.remember_view(result, view))
+    }
+
+    fn render_static(&self, request: &Value) -> Result<(Value, View), String> {
         let (mut result, view) = self.render_view(request)?;
         form_guides::overlay(&self.mesh, request, &view.camera, &mut result)?;
         landmarks::overlay(&self.mesh, request, &view.camera, &mut result)?;
+        Ok((result, view))
+    }
+
+    fn remember_view(&mut self, mut result: Value, view: View) -> Value {
         let id = self.next_view;
         self.next_view += 1;
         self.views.insert(id, view);
@@ -1167,7 +1200,7 @@ impl Document {
             self.views.remove(&oldest);
         }
         result["view_id"] = json!(id);
-        Ok(result)
+        result
     }
 
     fn overlay_preview_cage(&self, mesh: &Mesh, view: &View, request: &Value, subdivision: &Value, result: &mut Value) -> Result<(), String> {
@@ -1295,6 +1328,7 @@ fn cube() -> Mesh {
         named_selections: BTreeMap::new(),
         landmarks: BTreeMap::new(),
         form_guides: BTreeMap::new(),
+        surface_controls: BTreeMap::new(),
         surfaces: Default::default(),
         structures: Default::default(),
         intersection_allowances: vec![],
@@ -1318,6 +1352,7 @@ fn cube() -> Mesh {
             .collect(),
         selection: BTreeSet::new(),
         flat_faces: BTreeSet::new(),
+        panel_normals: BTreeMap::new(),
         objects: BTreeMap::new(),
         object_id_high_watermark: 0,
         collections: BTreeMap::new(),

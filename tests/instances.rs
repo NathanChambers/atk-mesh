@@ -696,3 +696,70 @@ fn rotated_nonuniform_instance_writes_inverse_transpose_normals_to_glb_and_captu
         assert!((actual-expected[axis]).abs()<0.04, "capture {actual} != {}",expected[axis]);
     }
 }
+
+#[test]
+fn radial_array_orbits_origins_and_reloads_linked_geometry() {
+    let mut doc = Document::default();
+    let before = state(&mut doc);
+    let request = json!({"command":"object_instance","object":1,"name":"Bolt",
+        "array":{"count":3,"axis":"Z","pivot":[2,0,0]}});
+    let result = doc.execute(request.clone()).unwrap();
+    assert_eq!(result["operation"]["objects"], json!([2,3,4]));
+    let saved = state(&mut doc);
+    let mesh = &saved["mesh"];
+    let copy = &mesh["objects"]["2"];
+    assert_close(serde_json::from_value(copy["origin"].clone()).unwrap(), [2.,-2.,0.]);
+    for (src,dst) in copy["instance"]["vertices"].as_object().unwrap() {
+        let [x,y,z] = point(mesh,src.parse().unwrap());
+        assert_close(point(mesh,dst.as_u64().unwrap()),[2.-y,x-2.,z]);
+    }
+    doc.execute(json!({"command":"undo"})).unwrap();
+    assert_eq!(state(&mut doc)["mesh"]["objects"],before["mesh"]["objects"]);
+    for bad in [json!({"axis":"Z"}), json!({"axis":"W","pivot":[0,0,0]}),
+                json!({"axis":"Z","pivot":[0,0,0],"step":[1,0,0]})] {
+        let mut invalid = request.clone();
+        invalid["array"] = bad;
+        invalid["array"]["count"] = json!(3);
+        assert!(doc.execute(invalid).is_err());
+    }
+    let mut reopened = Document::empty();
+    reopened.execute(json!({"command":"load","project":saved})).unwrap();
+    assert_eq!(state(&mut reopened)["mesh"],saved["mesh"]);
+}
+
+#[test]
+fn radial_resize_preserves_ids_rejects_wrong_order_and_undoes() {
+    let mut doc = Document::default();
+    let mut request = json!({"command":"object_instance","object":1,"name":"Tab",
+        "array":{"count":3,"axis":"Y","pivot":[2,0,0]}});
+    doc.execute(request.clone()).unwrap();
+    let original = state(&mut doc);
+    request["array"]["members"] = json!([3,2,4]);
+    request["array"]["count"] = json!(1);
+    assert!(doc.execute(request.clone()).is_err());
+    assert_eq!(state(&mut doc), original);
+    request["array"]["members"] = json!([2,3,4]);
+    let reduced = doc.execute(request.clone()).unwrap();
+    assert_eq!(reduced["operation"]["objects"],json!([2]));
+    let small = state(&mut doc);
+    assert_eq!(small["mesh"]["objects"].as_object().unwrap().len(), 2);
+    assert_close(serde_json::from_value(small["mesh"]["objects"]["2"]["origin"].clone()).unwrap(),[4.,0.,0.]);
+    request["array"]["members"] = json!([2]);
+    request["array"]["count"] = json!(5);
+    let enlarged = doc.execute(request).unwrap();
+    assert_eq!(enlarged["operation"]["objects"][0],2);
+    assert_eq!(enlarged["operation"]["objects"].as_array().unwrap().len(),5);
+    doc.execute(json!({"command":"undo"})).unwrap();
+    assert_eq!(state(&mut doc)["mesh"]["objects"],small["mesh"]["objects"]);
+}
+
+#[test]
+fn scale_uses_explicit_world_pivot() {
+    let mut doc = Document::default();
+    let before = state(&mut doc);
+    let vertices = &before["mesh"]["objects"]["1"]["vertices"];
+    doc.execute(json!({"command":"scale","vertices":vertices,"pivot":[0,2,3],"value":[1,2,2]})).unwrap();
+    let saved = state(&mut doc);
+    let [x,y,z] = point(&before["mesh"],1);
+    assert_close(point(&saved["mesh"],1),[x,2.*y-2.,2.*z-3.]);
+}

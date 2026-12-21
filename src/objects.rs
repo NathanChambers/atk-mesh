@@ -183,33 +183,49 @@ pub(super) fn check_scope(before: &Mesh, after: &Mesh, request: &Value) -> Resul
     };
     let id = value.as_u64().ok_or("object must be an ID")?;
     let object = before.objects.get(&id).ok_or("unknown object")?;
+    let mut members = BTreeSet::new();
+    let mut member_vertices = BTreeSet::new();
+    if request["command"] == "object_instance" {
+        if let Some(ids) = request["array"]["members"].as_array() {
+            for value in ids {
+                let member = value.as_u64().ok_or("expected instance ID")?;
+                let copy = before.objects.get(&member).ok_or("unknown radial member")?;
+                if copy.instance.as_ref().map(|link| link.master) != Some(id) {
+                    return Err("array member is outside the requested master".into());
+                }
+                members.insert(member);
+                member_vertices.extend(copy.vertices.iter().copied());
+            }
+        }
+    }
+    let in_scope = |vertex: &u64| object.vertices.contains(vertex) || member_vertices.contains(vertex);
     for (other_id, other) in &before.objects {
-        if *other_id != id && after.objects.get(other_id) != Some(other) {
+        if *other_id != id && !members.contains(other_id) && after.objects.get(other_id) != Some(other) {
             return Err("edit would change another object's ownership or origin".into());
         }
     }
     for (vertex, point) in &before.vertices {
-        if !object.vertices.contains(vertex)
+        if !in_scope(vertex)
             && before.vertex_colors.get(vertex) != after.vertex_colors.get(vertex)
         {
             return Err("edit would paint vertices outside the requested object".into());
         }
-        if !object.vertices.contains(vertex) && after.vertices.get(vertex) != Some(point) {
+        if !in_scope(vertex) && after.vertices.get(vertex) != Some(point) {
             return Err("edit would change vertices outside the requested object".into());
         }
     }
     for (face, vertices) in &before.faces {
         let appearance_changed = before.uvs.get(face) != after.uvs.get(face)
             || before.face_textures.get(face) != after.face_textures.get(face);
-        if !object.vertices.contains(&vertices[0]) && appearance_changed {
+        if !in_scope(&vertices[0]) && appearance_changed {
             return Err("edit would change UVs or textures outside the requested object".into());
         }
-        if !object.vertices.contains(&vertices[0])
+        if !in_scope(&vertices[0])
             && before.flat_faces.contains(face) != after.flat_faces.contains(face)
         {
             return Err("edit would change shading outside the requested object".into());
         }
-        if !object.vertices.contains(&vertices[0]) && after.faces.get(face) != Some(vertices) {
+        if !in_scope(&vertices[0]) && after.faces.get(face) != Some(vertices) {
             return Err("edit would change faces outside the requested object".into());
         }
     }
@@ -223,6 +239,19 @@ pub(super) fn check_scope(before: &Mesh, after: &Mesh, request: &Value) -> Resul
         }
     }
     Ok(())
+}
+
+pub(super) fn rotate_point(point: [f64; 3], pivot: [f64; 3], angles: [f64; 3]) -> [f64; 3] {
+    let mut local = crate::geometry::sub(point, pivot);
+    for (axis, angle) in angles.iter().enumerate() {
+        let a = (axis + 1) % 3;
+        let b = (axis + 2) % 3;
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let first = local[a] * cos - local[b] * sin;
+        local[b] = local[a] * sin + local[b] * cos;
+        local[a] = first;
+    }
+    crate::geometry::add(pivot, local)
 }
 
 pub(super) fn rotation_pivot(mesh: &Mesh, object: &MeshObject, pivot: &Value) -> Result<[f64; 3], String> {
@@ -482,19 +511,7 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
                         point[axis] += value[axis];
                     }
                 } else {
-                    let mut local: [f64; 3] =
-                        std::array::from_fn(|axis| point[axis] - pivot[axis]);
-                    for (axis, angle) in value.iter().enumerate() {
-                        let a = (axis + 1) % 3;
-                        let b = (axis + 2) % 3;
-                        let (sin, cos) = angle.to_radians().sin_cos();
-                        let first = local[a] * cos - local[b] * sin;
-                        local[b] = local[a] * sin + local[b] * cos;
-                        local[a] = first;
-                    }
-                    for axis in 0..3 {
-                        point[axis] = pivot[axis] + local[axis];
-                    }
+                    *point = rotate_point(*point, pivot, value);
                 }
             }
             if command == "object_move" {

@@ -376,6 +376,7 @@ pub(super) fn execute(document: &mut Document, request: &Value) -> Result<Value,
                 | "bake_surface_map"
                 | "save"
                 | "capture"
+                | "capture_views"
                 | "measure_clearance"
                 | "resource_add"
         )

@@ -92,12 +92,12 @@ fn multiply(left: [[f64; 3]; 3], right: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
 
 pub(super) fn create(mesh: &mut Mesh, master: u64, request: &Value) -> Result<Value, String> {
     if let Some(array) = request.get("array") {
-        return create_linear_array(mesh, master, request, array);
+        return create_array(mesh, master, request, array);
     }
     create_one(mesh, master, request)
 }
 
-fn create_linear_array(
+fn create_array(
     mesh: &mut Mesh,
     master: u64,
     request: &Value,
@@ -110,20 +110,89 @@ fn create_linear_array(
         .ok_or("object_instance array requires a name prefix")?;
     let count = array["count"].as_u64().filter(|count| (1..=256).contains(count))
         .ok_or("array count must be 1..256")? as usize;
-    let step = vector(&array["step"])?;
-    if step == [0.0; 3] {
-        return Err("array step must be nonzero".into());
+    let radial = if let Some(axis) = array.get("axis") {
+        if array.get("step").is_some() {
+            return Err("choose array axis or linear step".into());
+        }
+        let index = match axis.as_str() {
+            Some("X") => 0,
+            Some("Y") => 1,
+            Some("Z") => 2,
+            _ => return Err("array axis must be X, Y or Z".into()),
+        };
+        let pivot = vector(&array["pivot"])?;
+        Some((index, pivot))
+    } else {
+        if array.get("pivot").is_some() {
+            return Err("array pivot requires an axis".into());
+        }
+        None
+    };
+    let step = if radial.is_none() {
+        let step = vector(&array["step"])?;
+        if step == [0.0; 3] {
+            return Err("array step must be nonzero".into());
+        }
+        Some(step)
+    } else {
+        None
+    };
+    let mut members = Vec::new();
+    if let Some(ids) = array.get("members") {
+        let (axis, pivot) = radial.ok_or("members requires a radial array")?;
+        members = serde_json::from_value::<Vec<u64>>(ids.clone())
+            .map_err(|_| "members must be ordered instance IDs")?;
+        if members.is_empty() || members.len() > 256 || request.get("scale").is_some() {
+            return Err("resize requires 1..256 existing copies and no scale override".into());
+        }
+        for (i, id) in members.iter().enumerate() {
+            let object = mesh.objects.get(id).ok_or("unknown radial member")?;
+            let link = object.instance.as_ref().ok_or("radial member must be linked")?;
+            let mut angles = [0.0; 3];
+            angles[axis] = 360.0 * (i + 1) as f64 / (members.len() + 1) as f64;
+            let expected = rotation_matrix(angles);
+            let anchor = objects::rotate_point(mesh.objects[&master].origin, pivot, angles);
+            let aligned = (0..3).all(|k| {
+                (link.anchor[k] - anchor[k]).abs() < 1e-8
+                    && (object.origin[k] - anchor[k]).abs() < 1e-8
+                    && (0..3).all(|j| (link.rotation[k][j] - expected[k][j]).abs() < 1e-8)
+            });
+            if link.master != master || !aligned || !is_identity(&link.master_basis) || !is_unit_scale(&link.scale) {
+                return Err(format!("radial member {id} has changed master, placement, scale or order"));
+            }
+        }
     }
-    if mesh.objects[&master].vertices.len().saturating_mul(count) > 150000 {
+    if mesh.objects[&master].vertices.len().saturating_mul(count.saturating_sub(members.len())) > 150000 {
         return Err("array exceeds the 150000 new vertex budget".into());
     }
 
+    for id in members.iter().skip(count) {
+        objects::edit(mesh, "object_delete", &json!({"object":id}))?;
+    }
     let mut copies = Vec::with_capacity(count);
-    let mut placement = request.clone();
+    let mut copy = request.clone();
     for index in 1..=count {
-        placement["name"] = json!(format!("{prefix} {index}"));
-        placement["value"] = json!(step.map(|coordinate| coordinate * index as f64));
-        copies.push(create_one(mesh, master, &placement)?["object"].clone());
+        copy["name"] = json!(format!("{prefix} {index}"));
+        if let Some(step) = step {
+            copy["value"] = json!(step.map(|coordinate| coordinate * index as f64));
+        }
+        let retained = members.get(index - 1).copied();
+        let id = match retained {
+            Some(id) => id,
+            None => create_one(mesh, master, &copy)?["object"].as_u64().unwrap(),
+        };
+        if let Some((axis, pivot)) = radial {
+            // The master occupies station zero. Avoid a duplicate at 360 degrees.
+            let mut angles = [0.0; 3];
+            angles[axis] = 360.0 * index as f64 / (count + 1) as f64;
+            if retained.is_some() {
+                angles[axis] -= 360.0 * index as f64 / (members.len() + 1) as f64;
+            }
+            placement(mesh, id, "object_rotate", &json!({"value":angles,"pivot":pivot}))?;
+            let object = mesh.objects.get_mut(&id).unwrap();
+            object.origin = objects::rotate_point(object.origin, pivot, angles);
+        }
+        copies.push(id);
     }
     Ok(json!({"master_object":master,"objects":copies,"linked":true}))
 }

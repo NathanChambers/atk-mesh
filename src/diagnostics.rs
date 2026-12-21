@@ -439,33 +439,102 @@ pub(super) fn full_report(mesh: &Mesh, request: &Value, revision: u64) -> Result
     report(mesh, request, revision, true)
 }
 
+struct Finding<'a> {
+    objects: [u64; 2],
+    point: [f64; 3],
+    reason: Option<&'a str>,
+}
+
+type Findings<'a> = BTreeMap<([u64; 2], &'static str), Finding<'a>>;
+
+fn object_pairs(mesh: &Mesh, findings: Findings<'_>) -> Vec<Value> {
+    #[derive(Default)]
+    struct Pair {
+        count: usize,
+        intentional: usize,
+        kinds: BTreeMap<&'static str, usize>,
+        sample: Option<Value>,
+    }
+    let mut pairs = BTreeMap::<[u64; 2], Pair>::new();
+    for ((faces, kind), finding) in findings {
+        let mut ids = finding.objects;
+        ids.sort_unstable();
+        let pair = pairs.entry(ids).or_default();
+        if pair.sample.is_none() || (pair.count == pair.intentional && finding.reason.is_none()) {
+            pair.sample = Some(json!({"faces":faces,"objects":finding.objects,"kind":kind,"location":finding.point,"reason":finding.reason}));
+        }
+        pair.count += 1;
+        pair.intentional += usize::from(finding.reason.is_some());
+        *pair.kinds.entry(kind).or_default() += 1;
+    }
+    let mut ranked: Vec<_> = pairs.into_iter().collect();
+    ranked.sort_by_key(|(_, pair)| std::cmp::Reverse(pair.count - pair.intentional));
+    ranked.into_iter().map(|(ids, pair)| json!({
+        "objects":ids,"names":ids.map(|id| &mesh.objects[&id].name),
+        "count":pair.count,"intentional_count":pair.intentional,"kinds":pair.kinds,"sample":pair.sample
+    })).collect()
+}
+
 fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Value, String> {
+    let grouped = match request.get("group_by") {
+        None => false,
+        Some(value) if value == "object_pair" && !all => true,
+        Some(_) => return Err("group_by: object_pair is available only for direct inspect_defects requests".into()),
+    };
+    let finding_limit = if grouped { 65536 } else { 8192 };
     let selected = faces(mesh, request)?;
-    let mut triangles = triangles(mesh, &selected)?;
+    let neighbours = request.get("include_neighbors").map_or(Ok(false), |v| v.as_bool().ok_or("include_neighbors must be boolean"))?;
+    let spatial = request.get("spatial").map_or(Ok(false), |v| v.as_bool().ok_or("spatial must be boolean"))?;
+    let indexed = neighbours || spatial || grouped;
+    if neighbours && selected.is_empty() {
+        return Err("include_neighbors needs a nonempty selection".into());
+    }
+    let mut triangles = if neighbours {
+        triangles(mesh, &mesh.faces.keys().copied().collect())?
+    } else {
+        triangles(mesh, &selected)?
+    };
     let epsilon = request.get("tolerance").map_or(Ok(1e-8), |v| {
         v.as_f64()
             .filter(|v| v.is_finite() && *v > 0.0)
             .ok_or("tolerance must be finite and positive")
     })?;
-    let budget = request.get("max_pairs").map_or(Ok(250000), |v| {
+    let ceiling = if indexed { 20_000_000 } else { 2_000_000 };
+    let default_budget = if indexed { ceiling } else { 250000 };
+    let budget = request.get("max_pairs").map_or(Ok(default_budget), |v| {
         v.as_u64()
-            .filter(|v| *v > 0 && *v <= 2000000)
-            .ok_or("max_pairs must be 1..2000000")
+            .filter(|v| *v > 0 && *v <= ceiling)
+            .ok_or_else(|| format!("max_pairs must be 1..{ceiling}"))
     })?;
-    triangles.sort_by(|a, b| a.min[0].total_cmp(&b.min[0]));
+    let tree = if indexed {
+        Some(rstar::RTree::bulk_load(std::mem::take(&mut triangles)))
+    } else {
+        triangles.sort_by(|a, b| a.min[0].total_cmp(&b.min[0]));
+        None
+    };
     let mating = request.get("mating").map(|input| MatingPaths::read(mesh, input, epsilon)).transpose()?;
     let mut matched_contacts = 0;
     let mut findings = BTreeMap::new();
     let mut tested = 0;
     let mut complete = true;
-    'outer: for i in 0..triangles.len() {
-        let a = &triangles[i];
-        for b in &triangles[i + 1..] {
-            if b.min[0] > a.max[0] + epsilon {
-                break;
-            }
+    let sources: Box<dyn Iterator<Item = &Triangle>> = match &tree {
+        Some(tree) => Box::new(tree.iter().filter(|t| !neighbours || selected.contains(&t.face))),
+        None => Box::new(triangles.iter()),
+    };
+    let mut visited = 0;
+    'outer: for (i, a) in sources.enumerate() {
+        let candidates: Box<dyn Iterator<Item = &Triangle>> = if let Some(tree) = &tree {
+            let bounds = rstar::AABB::from_corners(a.min.map(|x| x - epsilon), a.max.map(|x| x + epsilon));
+            // A pair crossing the selection boundary has only one source.
+            Box::new(tree.locate_in_envelope_intersecting(bounds).filter(|b| {
+                a.face < b.face || (neighbours && !selected.contains(&b.face))
+            }))
+        } else {
+            Box::new(triangles[i + 1..].iter().take_while(|b| b.min[0] <= a.max[0] + epsilon))
+        };
+        for b in candidates {
             if a.face == b.face
-                || (1..3).any(|axis| {
+                || (0..3).any(|axis| {
                     a.min[axis] > b.max[axis] + epsilon || b.min[axis] > a.max[axis] + epsilon
                 })
             {
@@ -508,15 +577,17 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
                 } else {
                     [b.object, a.object]
                 };
-                findings.insert((pair,kind),json!({"kind":kind,"objects":objects,"faces":pair,"location":point,"intentional":allowance.is_some(),"reason":allowance.map(|a|a.reason.as_str()),"limitation":"surface test on triangulated polygons; no solid-volume containment or material displacement"}));
-                if findings.len() >= 8192 {
+                findings.insert((pair,kind), Finding { objects, point, reason: allowance.map(|a| a.reason.as_str()) });
+                if findings.len() >= finding_limit {
                     complete = false;
                     break 'outer;
                 }
             }
         }
+        visited += 1;
     }
-    let values: Vec<_> = findings.into_values().collect();
+    let finding_count = findings.len();
+    let capped = finding_count >= finding_limit;
     let mut geometry = serde_json::Map::new();
     for (name, predicate) in [
         ("duplicate_surfaces", 0),
@@ -524,11 +595,11 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
         ("self_intersections", 2),
         ("inter_object_intersections", 3),
     ] {
-        let detected = values.iter().any(|v| match predicate {
-            0 => v["kind"] == "duplicate_surface",
-            1 => v["kind"] == "coplanar_overlap",
-            2 => v["kind"] == "surface_intersection" && v["objects"][0] == v["objects"][1],
-            _ => v["objects"][0] != v["objects"][1],
+        let detected = findings.iter().any(|((_, kind), v)| match predicate {
+            0 => *kind == "duplicate_surface",
+            1 => *kind == "coplanar_overlap",
+            2 => *kind == "surface_intersection" && v.objects[0] == v.objects[1],
+            _ => v.objects[0] != v.objects[1],
         });
         geometry.insert(
             name.into(),
@@ -541,6 +612,14 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
             }),
         );
     }
+    let values = if grouped {
+        object_pairs(mesh, findings)
+    } else {
+        findings.into_iter().map(|((faces, kind), v)| json!({
+            "kind":kind,"objects":v.objects,"faces":faces,"location":v.point,"intentional":v.reason.is_some(),
+            "reason":v.reason,"limitation":"surface test on triangulated polygons; no solid-volume containment or material displacement"
+        })).collect()
+    };
     let mut result = if all {
         json!({"items":values,"total":values.len(),"offset":0,"next_offset":null})
     } else if request["response"] == "compact" {
@@ -552,6 +631,10 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
     } else {
         crate::responses::slice(&Value::Array(values), request)?
     };
+    if grouped {
+        result["group_by"] = json!("object_pair");
+        result["finding_count"] = json!(finding_count);
+    }
     result["revision"] = json!(revision);
     result["topology"] = topology(mesh);
     if request["response"] != "full" {
@@ -566,6 +649,13 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
     }
     result["complete"] = json!(complete);
     result["tested_triangle_pairs"] = json!(tested);
+    if let Some(tree) = &tree {
+        result["coverage"] = json!({
+            "index":"rtree", "selected_faces":selected.len(), "indexed_triangles":tree.size(),
+            "source_triangles_completed":visited, "include_neighbors":neighbours, "budget":budget,
+            "stopped_by":if complete { None } else if capped { Some("findings") } else { Some("max_pairs") }
+        });
+    }
     result["scope"] = json!({"tolerance":epsilon,"volume_containment":"not_checked","near_coplanar_flicker":"coplanar only within tolerance"});
     if !all && request["response"] == "compact" {
         result["scope"]["face_count"] = json!(selected.len());

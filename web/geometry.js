@@ -188,7 +188,7 @@ export function buildCornerNormals(mesh) {
         areas.push(Math.hypot(...normal));
         return unit(normal);
     });
-    const corners = faces.map((face, index) => face.map(vertex => {
+    const corners = faces.map((face, index) => mesh.panel_normals?.[faceIds[index]] ?? face.map(vertex => {
         if (flatFaces.has(Number(faceIds[index]))) { return normals[index]; }
         const angle = owners.get(vertex)?.smooth_angle;
         if (angle === undefined || angle === null || angle === 0) { return normals[index]; }

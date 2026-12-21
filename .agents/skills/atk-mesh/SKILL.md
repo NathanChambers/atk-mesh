@@ -13,6 +13,21 @@ Prefer direct atk-mesh MCP calls. Use `list_workspaces` if the session is unknow
 
 Search `help` with an `intent` and follow the most relevant `read` request. Continue with `next_offset` until null. Use `mesh_schema` for command parameters.
 
+Before choosing individual edits, look up the task in native help. For a local command reference, search the corresponding heading.
+
+| Task | Help topic | Reference heading |
+|---|---|---|
+| Infer scope, style and completion criteria from a brief | `modelling-intent` | Modelling intent |
+| Decide how a product is made and where detail matters | `construction-and-feature-importance` | Construction and feature importance |
+| Construct a continuous fuselage, fairing or hull and check joins before repeating parts | `vehicle-body-surfacing` | Vehicle body surfacing |
+| Adjust adjoining panels, arches or seams | `linked-panel-controls` | Linked panel controls |
+| Build and finish sets of buttons, dials, lamps or engine parts | `fitted-assemblies` | Fitted assemblies |
+| Start from photos or a brief, resume or verify a revision | `reference-modelling-workflow` | Reference modelling workflow |
+
+## Complete hard-surface assets
+
+Read `modelling-intent` and `reference-modelling-workflow` before choosing topology. Default to a complete object within scope. For manufactured objects use `construction-and-feature-importance` to plan and check the visible interfaces.
+
 ## Execute
 
 Use `mesh_edit` for native commands with inline previews and `batch` without automatic feedback. Scripts may submit commands and handle results. Do not generate vertex coordinates, polygon connectivity or modelling algorithms in scripts unless a native attempt demonstrates a gap. Limit the fallback to that gap and report it.

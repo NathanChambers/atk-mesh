@@ -80,7 +80,7 @@ impl Session {
         let record = self.read(&format!("/sessions/{session}/events/{event}"))?;
         let command = record["input"]["command"].as_str().unwrap_or("");
         if record["output"]["ok"] != true
-            || !matches!(command, "capture" | "compare_reference" | "review_run")
+            || !matches!(command, "capture" | "compare_reference" | "review_run" | "capture_views")
         {
             return Err(
                 "resource trace must name a successful capture, comparison or review run".into(),
@@ -126,14 +126,14 @@ impl Session {
                 image(key, view)?;
             }
         }
-        if command == "review_run" && selection.is_none_or(|key| key == "report") {
+        if matches!(command, "review_run" | "capture_views") && selection.is_none_or(|key| key == "report") {
             let bytes = serde_json::to_vec_pretty(&result).map_err(|e| e.to_string())?;
             artifacts.insert(
                 "report".to_owned(),
                 workflow::cache_file(directory, &bytes, "json")?,
             );
         }
-        let default = if command == "review_run" {
+        let default = if matches!(command, "review_run" | "capture_views") {
             if artifacts.contains_key("contact_sheet") {
                 "contact_sheet"
             } else {

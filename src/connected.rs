@@ -51,6 +51,10 @@ pub(super) fn strip_sections(mesh: &mut Mesh, request: &Value) -> Result<Value, 
         }
     }
     let mut surface = request.clone();
+    // Construction already removed the replaced region before dispatching the strip.
+    if surface["mode"] == "replace_region" {
+        surface["mode"] = json!("append");
+    }
     surface["points"] = json!(points);
     surface["polygons"] = json!(polygons);
     let mut result = patches::add_surface(mesh, &surface)?;
@@ -61,7 +65,120 @@ pub(super) fn strip_sections(mesh: &mut Mesh, request: &Value) -> Result<Value, 
     Ok(result)
 }
 
+fn guide_sections(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
+    for field in ["sections", "guides", "route", "roll", "envelope_guide", "guide_sampling", "segments", "reductions", "snap_object"] {
+        if request.get(field).is_some() {
+            return Err(format!("section_guides cannot be combined with {field}"));
+        }
+    }
+    let names = request["section_guides"].as_array().filter(|rows| (2..=256).contains(&rows.len()))
+        .ok_or("section_guides requires 2..256 named form guides")?;
+    let axis = match request.get("mirror_axis").map(Value::as_str) {
+        None => None,
+        Some(Some("x")) => Some(0),
+        Some(Some("y")) => Some(1),
+        Some(Some("z")) => Some(2),
+        _ => return Err("mirror_axis must be x, y or z".into()),
+    };
+
+    let mut rows = Vec::with_capacity(names.len());
+    let mut side = 0.0;
+    for name in names {
+        let key = name.as_str().ok_or("section_guides entries must be names")?;
+        let guide = mesh.form_guides.get(key).ok_or_else(|| format!("unknown guide {key}"))?;
+        if guide.closed || request["closed"] == true {
+            return Err("section_guides requires open rows".into());
+        }
+        let points = &guide.points;
+        let count = if axis.is_some() { points.len() * 2 - 1 } else { points.len() };
+        if count > 4096 || count * names.len() > 16384 {
+            return Err("section_guides exceeds strip vertex limits".into());
+        }
+
+        let mut row = Vec::with_capacity(count);
+        if let Some(axis) = axis {
+            if points[0][axis] != 0.0 {
+                return Err(format!("{key} must start on the mirror plane"));
+            }
+            for mut point in points[1..].iter().rev().copied() {
+                if side == 0.0 {
+                    side = point[axis].signum();
+                }
+                if point[axis] * side <= 0.0 {
+                    return Err("all off-seam landmarks must lie on the same side".into());
+                }
+                point[axis] = -point[axis];
+                row.push(point);
+            }
+        }
+        row.extend_from_slice(points);
+        rows.push(row);
+    }
+    let mut expanded = request.clone();
+    expanded["sections"] = json!(rows);
+    strip_sections(mesh, &expanded)
+}
+
+fn elliptical_loft(mesh: &mut Mesh, request: &Value, spec: &Value) -> Result<Value, String> {
+    for key in ["contours", "loops", "sections", "section_guides", "mirror_axis", "interpolation"] {
+        if request.get(key).is_some() {
+            return Err(format!("ellipses cannot be combined with {key}"));
+        }
+    }
+    if request.get("closed").is_some_and(|closed| closed != true) {
+        return Err("ellipses require closed rings".into());
+    }
+    let axis = match spec["axis"].as_str() {
+        Some("X") => 0,
+        Some("Y") => 1,
+        Some("Z") => 2,
+        _ => return Err("ellipses axis must be X, Y or Z".into()),
+    };
+    let stations = spec["stations"].as_array().filter(|s| (2..=256).contains(&s.len()))
+        .ok_or("ellipses require 2..256 stations")?;
+    let mut contours = Vec::with_capacity(stations.len());
+    let mut previous = f64::NEG_INFINITY;
+    for (index, station) in stations.iter().enumerate() {
+        let [x, y, z, u, v]: [f64; 5] = serde_json::from_value(station.clone())
+            .map_err(|_| format!("station {index} needs [x,y,z,radius_u,radius_v]"))?;
+        let center = [x, y, z];
+        if center[axis] <= previous {
+            return Err(format!("station {index} must advance along the positive axis"));
+        }
+        previous = center[axis];
+        let profile = crate::sweep::ellipse_profile(&json!({"sides":spec["sides"],"radii":[u,v]}))
+            .map_err(|error| format!("station {index}: {error}"))?;
+        let ring: Vec<_> = profile.into_iter().map(|[du, dv]| {
+            let mut point = center;
+            point[(axis + 1) % 3] += du;
+            point[(axis + 2) % 3] += dv;
+            point
+        }).collect();
+        contours.push(ring);
+    }
+    let mut expanded = request.clone();
+    expanded.as_object_mut().unwrap().remove("ellipses");
+    expanded["contours"] = json!(contours);
+    // Changing aspect ratio twists the spans between matching samples.
+    if expanded.get("side_faces").is_none() {
+        expanded["side_faces"] = json!("triangles");
+    }
+    loft(mesh, &expanded, false)
+}
+
 pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Value, String> {
+    if let Some(spec) = request.get("ellipses") {
+        if strip {
+            return Err("ellipses require connect loft".into());
+        }
+        return elliptical_loft(mesh, request, spec);
+    }
+    if request.get("section_guides").is_some() || request.get("mirror_axis").is_some() {
+        if !strip {
+            return Err("section_guides requires quad_strip".into());
+        }
+        return guide_sections(mesh, request);
+    }
     if strip && request.get("roll").is_some() {
         if request.get("route").is_some(){return Err("choose roll or route".into());}
         return roll::build(mesh,request);

@@ -105,6 +105,9 @@ impl Frame {
     }
 
     fn background(&self, source: &[u8], source_width: usize) -> Vec<u8> {
+        if self.crop == [0, 0, self.width, self.height] && source_width == self.width && source.len() == self.width * self.height * 3 {
+            return source.to_vec();
+        }
         let mut output = vec![235; self.width * self.height * 3];
         for y in 0..self.fitted[1] {
             for x in 0..self.fitted[0] {
@@ -282,8 +285,10 @@ pub(crate) fn compose(
     let opacity = request.get("reference_opacity").map_or(Some(1.0), Value::as_f64)
         .filter(|value| (0.0..=1.0).contains(value))
         .ok_or("reference_opacity must be between 0 and 1")?;
-    for channel in &mut background {
-        *channel = (235.0 + (f64::from(*channel) - 235.0) * opacity).round() as u8;
+    if opacity != 1.0 {
+        for channel in &mut background {
+            *channel = (235.0 + (f64::from(*channel) - 235.0) * opacity).round() as u8;
+        }
     }
     let overlay = match request
         .get("layout")
@@ -319,6 +324,19 @@ pub(crate) fn compose(
             }
         }
         annotate(&mut output, width, alignment);
+        if let Some(value) = request.get("masks") {
+            let masks: Vec<[usize;4]> = serde_json::from_value(value.clone()).map_err(|_| "invalid masks")?;
+            for [left,top,right,bottom] in masks {
+                let [x0,y0] = frame.to_canvas([left as f64,top as f64]);
+                let [x1,y1] = frame.to_canvas([right as f64,bottom as f64]);
+                for y in y0 as usize..(y1 as usize).min(height) {
+                    for x in x0 as usize..(x1 as usize).min(width) {
+                        let index = (y * width + x) * 3;
+                        output[index..index+3].fill(128);
+                    }
+                }
+            }
+        }
     } else {
         for y in 0..height {
             let target = y * output_width * 3;

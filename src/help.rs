@@ -114,7 +114,7 @@ pub(super) fn execute(request: &Value, mesh: &crate::Mesh, revision: u64) -> Res
                 "sculpt_geometry":["local-sculpting","bounded-surface-cleanup"],
                 "inspect_and_review":["visual-picking","workspace-resources","capture-cameras","validation-render-modes","saved-reference-reviews"],
                 "plan_repeated_parts":["linked-mesh-instances"],
-                "model_hard_surfaces":["hard-surface-modeling","linked-mesh-instances","silhouette-and-finish-pass"],
+            "model_hard_surfaces":["hard-surface-modeling","modelling-intent","construction-and-feature-importance","reference-modelling-workflow","vehicle-body-surfacing","linked-panel-controls","fitted-assemblies","linked-mesh-instances","silhouette-and-finish-pass"],
                 "repair_local_geometry":["boundary-preserving-patch-edits","repair-transactions"],
                 "check_moving_parts":["junction-review","independent-defect-diagnostics"],
                 "edit_materials":["uv-editing-and-vertex-painting","layered-textures-and-material-previews"],

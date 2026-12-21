@@ -716,6 +716,44 @@ pub(super) fn polygon_triangles(points: &[[f64; 2]]) -> Result<Vec<[usize; 3]>, 
     Ok(triangles)
 }
 
+fn inset_outline(points: &[[f64; 2]], offset: f64) -> Result<Vec<[f64; 2]>, String> {
+    let mut outline = vec![];
+    for i in 0..points.len() {
+        let previous = points[(i + points.len() - 1) % points.len()];
+        let p = points[i];
+        let next = points[(i + 1) % points.len()];
+        let a = [p[0] - previous[0], p[1] - previous[1]];
+        let b = [next[0] - p[0], next[1] - p[1]];
+        let la = a[0].hypot(a[1]);
+        let lb = b[0].hypot(b[1]);
+        let na = [-a[1] / la, a[0] / la];
+        let nb = [-b[1] / lb, b[0] / lb];
+        let denominator = 1.0 + na[0] * nb[0] + na[1] * nb[1];
+        if denominator < 1e-8 {
+            return Err("bevel encounters a reversing outline corner".into());
+        }
+        outline.push([
+            p[0] + offset * (na[0] + nb[0]) / denominator,
+            p[1] + offset * (na[1] + nb[1]) / denominator,
+        ]);
+    }
+    for i in 0..points.len() {
+        let j = (i + 1) % points.len();
+        let dot: f64 = (0..2)
+            .map(|axis| {
+                (outline[j][axis] - outline[i][axis]) * (points[j][axis] - points[i][axis])
+            })
+            .sum();
+        if dot <= 0.0 {
+            return Err(format!(
+                "bevel collapses an outline edge between points {i} and {j} (zero-based) at offset {offset}; reduce bevel width"
+            ));
+        }
+    }
+    polygon_triangles(&outline)?;
+    Ok(outline)
+}
+
 pub(super) fn extrude_polygon(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
     let mut points: Vec<[f64; 2]> = serde_json::from_value(request["points"].clone())
         .map_err(|_| "points must be a simple polygon of [u,v] coordinates")?;
@@ -772,10 +810,17 @@ pub(super) fn extrude_polygon(mesh: &mut Mesh, request: &Value) -> Result<Value,
             .ok_or("bevel_segments must be from 1 to 16")? as usize,
         None => 3,
     };
+    let pressing = request.get("pressing");
+    if pressing.is_some() && (!cap_start || !cap_end || request.get("uv").is_some()) {
+        return Err("pressing needs both caps and a separate uv_project".into());
+    }
     if let Some(holes) = request.get("holes") {
         let holes: Vec<Vec<[f64; 2]>> = serde_json::from_value(holes.clone())
             .map_err(|_| "holes must be a list of [u,v] outlines")?;
         if !holes.is_empty() {
+            if pressing.is_some() {
+                return Err("pressing and through holes cannot share a cap".into());
+            }
             if !closed || bevel != 0.0 {
                 return Err("polygon holes require a closed profile and bevel 0".into());
             }
@@ -804,40 +849,7 @@ pub(super) fn extrude_polygon(mesh: &mut Mesh, request: &Value) -> Result<Value,
             outlines.push(points.clone());
             continue;
         }
-        let mut outline = vec![];
-        for i in 0..points.len() {
-            let previous = points[(i + points.len() - 1) % points.len()];
-            let p = points[i];
-            let next = points[(i + 1) % points.len()];
-            let a = [p[0] - previous[0], p[1] - previous[1]];
-            let b = [next[0] - p[0], next[1] - p[1]];
-            let la = a[0].hypot(a[1]);
-            let lb = b[0].hypot(b[1]);
-            let na = [-a[1] / la, a[0] / la];
-            let nb = [-b[1] / lb, b[0] / lb];
-            let denominator = 1.0 + na[0] * nb[0] + na[1] * nb[1];
-            if denominator < 1e-8 {
-                return Err("bevel encounters a reversing outline corner".into());
-            }
-            outline.push([
-                p[0] + offset * (na[0] + nb[0]) / denominator,
-                p[1] + offset * (na[1] + nb[1]) / denominator,
-            ]);
-        }
-        for i in 0..points.len() {
-            let j = (i + 1) % points.len();
-            let dot: f64 = (0..2)
-                .map(|axis| {
-                    (outline[j][axis] - outline[i][axis]) * (points[j][axis] - points[i][axis])
-                })
-                .sum();
-            if dot <= 0.0 {
-                return Err(format!(
-                    "bevel collapses an outline edge between points {i} and {j} (zero-based) at offset {offset}; reduce bevel width"
-                ));
-            }
-        }
-        polygon_triangles(&outline)?;
+        let outline = inset_outline(&points, *offset)?;
         outlines.push(outline);
     }
     let triangles = if closed {
@@ -859,12 +871,74 @@ pub(super) fn extrude_polygon(mesh: &mut Mesh, request: &Value) -> Result<Value,
         rings.push(ring);
     }
     let last = rings.len() - 1;
-    for triangle in triangles {
-        if cap_start {
-            mesh.add_face(triangle.iter().rev().map(|i| rings[0][*i]).collect())?;
+    if let Some(press) = pressing {
+        let mut lip: Vec<[f64; 2]> = serde_json::from_value(press["points"].clone())
+            .map_err(|_| "pressing points must be a closed outline")?;
+        let profile: Vec<[f64; 2]> = serde_json::from_value(press["profile"].clone())
+            .map_err(|_| "pressing profile needs [inset,depth] pairs")?;
+        if profile.is_empty() || profile.len() > 16 {
+            return Err("pressing needs 1..16 profile stages".into());
         }
-        if cap_end {
-            mesh.add_face(triangle.iter().map(|i| rings[last][*i]).collect())?;
+        polygon_triangles(&lip)?;
+        if outline_area(&lip) < 0.0 {
+            lip.reverse();
+        }
+        let (_, surround) = cap_geometry(outlines[0].clone(), vec![lip.clone()], true)?;
+        let mut bands = vec![(lip.clone(), 0.0)];
+        let mut previous = 0.0;
+        for [inset, drop] in profile {
+            if inset <= previous || drop.abs() >= depth * 0.5 {
+                return Err("pressing insets must increase from zero and depth stay below half thickness".into());
+            }
+            bands.push((inset_outline(&lip, inset)?, drop));
+            previous = inset;
+        }
+        let floor = polygon_triangles(&bands.last().unwrap().0)?;
+        for (end, sign) in [(0, -1.0), (last, 1.0)] {
+            let mut rows = Vec::new();
+            for (outline, drop) in &bands {
+                let mut row = Vec::new();
+                for p in outline {
+                    let mut position = center;
+                    position[axis] += stages[end].0 - sign * drop;
+                    position[(axis+1)%3] += p[0];
+                    position[(axis+2)%3] += p[1];
+                    row.push(mesh.add_vertex(position)?);
+                }
+                mesh.objects.get_mut(&object).unwrap().vertices.extend(&row);
+                rows.push(row);
+            }
+            let mut face = |mut ids: Vec<u64>| -> Result<(), String> {
+                if end == 0 {
+                    ids.reverse();
+                }
+                mesh.add_face(ids)?;
+                Ok(())
+            };
+            let mut ids = rings[end].clone();
+            ids.extend(rows[0].iter().rev());
+            for triangle in &surround {
+                face(triangle.iter().map(|i| ids[*i]).collect())?;
+            }
+            for pair in rows.windows(2) {
+                for i in 0..lip.len() {
+                    let j = (i+1)%lip.len();
+                    face(vec![pair[0][i],pair[0][j],pair[1][j],pair[1][i]])?;
+                }
+            }
+            let bottom = rows.last().unwrap();
+            for triangle in &floor {
+                face(triangle.iter().map(|i| bottom[*i]).collect())?;
+            }
+        }
+    } else {
+        for triangle in triangles {
+            if cap_start {
+                mesh.add_face(triangle.iter().rev().map(|i| rings[0][*i]).collect())?;
+            }
+            if cap_end {
+                mesh.add_face(triangle.iter().map(|i| rings[last][*i]).collect())?;
+            }
         }
     }
     for pair in rings.windows(2) {

@@ -133,7 +133,7 @@ impl Prepared {
     fn sample(&self, name: &str, uv: [f64; 2], lod: f64) -> [f64; 4] {
         let levels = &self.maps[name];
         let base = &levels[0];
-        if !self.linear {
+        if !self.linear || (base.width == 1 && base.height == 1) {
             let index = crate::uv::texel_offset(base.width, base.height, uv);
             return std::array::from_fn(|axis| f64::from(base.pixels[index + axis]) / 255.0);
         }
@@ -179,7 +179,8 @@ pub(super) fn frame(points: [[f64; 3]; 3], uvs: [[f64; 2]; 3]) -> Option<[[f64; 
 pub(super) struct Studio {
     yaw: (f64, f64),
     gain: f64,
-    light: [f64; 3],
+    pub(super) light: [f64; 3],
+    pub(super) key: f64,
     environment: f64,
 }
 
@@ -208,7 +209,7 @@ impl Studio {
         let (s, c) = angle.to_radians().sin_cos();
         let (y, x) = direction.to_radians().sin_cos();
         let light = [0.8*x*c + 0.6*s, 0.8*y, 0.6*c - 0.8*x*s];
-        Ok(Self { yaw: (s,c), gain: stops.exp2(), light, environment })
+        Ok(Self { key: 1.0, yaw: (s,c), gain: stops.exp2(), light, environment })
     }
 }
 
@@ -303,7 +304,7 @@ pub(super) fn shade(
         let dielectric = (specular[axis] * scale + bias) / (1.0 - lost(specular[axis]));
         let diffuse = diffuse_color[axis] * (1.0 - dielectric);
         let indirect = ao * diffuse * irradiance + specular_ao * (radiance * single + irradiance * multiple);
-        (direct[axis] + indirect) * studio.gain
+        (direct[axis] * studio.key + indirect) * studio.gain
     });
     studio::display(linear)
 }

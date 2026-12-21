@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mesh review</title>
+<style>
+body{background:#17202a;color:#edf2f6;margin:3vh auto;width:min(95vw,1280px);font:16px system-ui}
+header{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}h1{font-size:1.2rem}select,input{font:inherit;accent-color:#74ded2}
+figure{margin:1rem 0;position:relative}img{display:block;width:100%;max-height:73vh;object-fit:contain}
+#current{position:absolute;inset:0}p,a{color:#96e1d9}pre{white-space:pre-wrap}
+</style>
+<header><h1>Mesh review</h1><select aria-label="View"></select>
+<label id="photo" hidden>Photo <input type="range" min="0" max="100" value="50" aria-label="Reveal model over photo"> Model</label>
+<label hidden>Before <input type="range" min="0" max="100" value="50" aria-label="Reveal current revision"> After</label>
+<a>Measurements</a></header>
+<p></p>
+<figure><img id="base" alt="Baseline"><img id="current" alt="Current review"></figure>
+<pre></pre>
+<script>
+const data = __REVIEW__;
+const select = document.querySelector("select");
+const slider = document.querySelector("input[aria-label='Reveal current revision']");
+const photo = document.querySelector("#photo");
+const blend = photo.querySelector("input");
+const current = document.querySelector("#current");
+const base = document.querySelector("#base");
+const paired = data.previous !== null;
+const link = document.querySelector("a");
+link.href = data.event + ".review.json";
+slider.parentElement.hidden = !paired;
+for (const item of data.rows) {
+  const name = [item.name, item.variant, item.key.split("_")[0]].filter(Boolean).join(" · ");
+  select.add(new Option(name));
+}
+const statusText = data.complete === true ? data.findings + " findings" : data.complete === false ? "Inspection incomplete" : "Inspection omitted";
+const scoped = data.coverage?.mode === "scoped";
+document.querySelector("p").textContent = "Revision " + data.revision + " · " + statusText +
+  (scoped ? " · Scoped since " + data.coverage.since + " · " + data.coverage.skipped_views.length + " unchanged views skipped" : "");
+let layered = false;
+function reveal() {
+  const percent = !photo.hidden ? Number(blend.value) / (layered ? 1 : 2) : paired ? Number(slider.value) : 100;
+  current.style.clipPath = "inset(0 0 0 " + (100 - percent) + "%)";
+}
+function display() {
+  const row = data.rows[select.selectedIndex];
+  layered = scoped && row.key.startsWith("overlay_");
+  photo.hidden = !layered && !row.key.startsWith("comparison_");
+  slider.parentElement.hidden = !paired || !photo.hidden;
+  base.src = (photo.hidden ? data.previous ?? data.event : data.event) + "." + row.key + ".png";
+  current.src = data.event + "." + (layered ? row.key.replace("overlay_", "view_") : row.key) + ".png";
+  for (const img of [base, current]) {
+    img.style.width = photo.hidden || layered ? "100%" : "200%";
+    img.style.maxHeight = photo.hidden || layered ? "73vh" : "none";
+  }
+  base.parentElement.style.overflow = "hidden";
+  current.style.transform = photo.hidden || layered ? "" : "translateX(-50%)";
+  document.querySelector("pre").textContent = row.residuals ? JSON.stringify(row.residuals, null, 2) : "";
+  reveal();
+}
+slider.oninput = reveal;
+blend.oninput = reveal;
+select.onchange = display;
+display();
+</script>
+</html>

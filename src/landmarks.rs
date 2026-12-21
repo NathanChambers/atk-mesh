@@ -21,7 +21,7 @@ impl Landmark {
         }
     }
 
-    fn position(&self, mesh: &Mesh) -> Option<[f64; 3]> {
+    pub(crate) fn position(&self, mesh: &Mesh) -> Option<[f64; 3]> {
         match self {
             Self::Fixed { position } => Some(*position),
             Self::Bound { vertices } => {

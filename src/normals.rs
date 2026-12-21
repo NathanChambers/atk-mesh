@@ -88,6 +88,10 @@ pub(super) fn corners(mesh: &Mesh) -> BTreeMap<u64, Vec<[f64; 3]>> {
     }
     let mut output = BTreeMap::new();
     for (id, f) in &mesh.faces {
+        if let Some(values) = mesh.panel_normals.get(id) {
+            output.insert(*id, values.clone());
+            continue;
+        }
         let mut result = vec![];
         for vertex in f {
             if mesh.flat_faces.contains(id) {

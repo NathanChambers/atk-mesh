@@ -1,5 +1,7 @@
 #[path = "patch_context.rs"]
 mod patch_context;
+#[path = "studio_review.rs"]
+mod studio_review;
 
 use crate::{Mesh, View, base64, visible};
 use serde_json::{Value, json};
@@ -22,6 +24,7 @@ enum Mode {
     Textured,
     Material,
     VertexColors,
+    Curvature,
     LitVertexColors,
 }
 
@@ -31,6 +34,7 @@ pub(super) struct Options {
     mode: Mode,
     pub clean: bool,
     depth_range: Option<[f64; 2]>,
+    review: bool,
     thin_feature_pixels: f64,
     studio: crate::material::Studio,
 }
@@ -69,7 +73,8 @@ impl Options {
             "material" => Mode::Material,
             "lit_vertex_colors" => Mode::LitVertexColors,
             "vertex_colors" => Mode::VertexColors,
-            _ => return Err("unknown render mode: use shaded, topology, tessellation, normals, reflection_stripes, depth, silhouette, face_ids, object_ids, collection_ids, orientation, uv_checker, textured, material, lit_vertex_colors or vertex_colors".into()),
+            "curvature" => Mode::Curvature,
+            _ => return Err("unknown render mode: use shaded, topology, tessellation, normals, curvature, reflection_stripes, depth, silhouette, face_ids, object_ids, collection_ids, orientation, uv_checker, textured, material, lit_vertex_colors or vertex_colors".into()),
         };
         if request.get("mode").is_some_and(|value| !value.is_string()) {
             return Err("mode must be a string".into());
@@ -98,6 +103,11 @@ impl Options {
             value.as_f64().filter(|v| v.is_finite() && *v > 0.0).ok_or("thin_feature_pixels must be finite and positive")
         }).transpose()?.unwrap_or(2.0);
         Ok(Self {
+            review: match request.get("review") {
+                None => false,
+                Some(value) if value == "studio" && mode == Mode::Material && clean => true,
+                _ => return Err("review requires studio with mode material and clean true".into()),
+            },
             thin_feature_pixels,
             studio: crate::material::Studio::parse(request)?,
             width,
@@ -126,6 +136,7 @@ impl Options {
             Mode::Material => "material",
             Mode::LitVertexColors => "lit_vertex_colors",
             Mode::VertexColors => "vertex_colors",
+            Mode::Curvature => "curvature",
         }
     }
 }
@@ -388,6 +399,11 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
         face_ids: vec![0; width * height],
         occupied: vec![false; width * height],
     };
+    let rig = if options.review {
+        studio_review::Rig::new(mesh, view, options.studio.light)?
+    } else {
+        None
+    };
     let mut transparent: Option<Canvas> = None;
     let blend = matches!(options.mode, Mode::Material | Mode::LitVertexColors | Mode::Textured);
     let minimum = view
@@ -446,6 +462,8 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
         None
     };
     let corner_normals = crate::normals::corners(mesh);
+    let curvature = (options.mode == Mode::Curvature).then(|| crate::appearance_tools::curvature_colors(mesh));
+    let vertex_colors = curvature.as_ref().unwrap_or(&mesh.vertex_colors);
     let materials: BTreeMap<_, _> = if options.mode == Mode::Material {
         mesh.textures
             .iter()
@@ -582,9 +600,15 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                     view.camera.raster_point(triangle[1].position)?,
                     view.camera.raster_point(triangle[2].position)?,
                 ];
+                let vertices = [face[i0], face[i1], face[i2]];
+                let colors = vertices.map(|v| vertex_colors.get(&v).copied().unwrap_or([1.0; 3]));
+                let coords = if complete_uv {
+                    vertices.map(|v| mesh.uvs[id][&v])
+                } else {
+                    [[0.0; 2]; 3]
+                };
                 let gradients = if material.is_some() && complete_uv {
-                    let corners = [face[i0], face[i1], face[i2]];
-                    let uv = triangle.map(|corner| std::array::from_fn(|axis| (0..3).map(|i| mesh.uvs[id][&corners[i]][axis] * corner.weights[i]).sum()));
+                    let uv = triangle.map(|corner| std::array::from_fn(|axis| (0..3).map(|i| coords[i][axis] * corner.weights[i]).sum()));
                     Some(crate::material::Gradients::new(points, uv, view.camera.perspective()))
                 } else { None };
                 target.triangle(points, *id, |depth, mut weights| {
@@ -599,20 +623,17 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                     });
                     if matches!(
                         options.mode,
-                        Mode::UvChecker | Mode::Textured | Mode::VertexColors | Mode::LitVertexColors | Mode::Material
+                        Mode::UvChecker | Mode::Textured | Mode::VertexColors | Mode::Curvature | Mode::LitVertexColors | Mode::Material
                     ) {
-                        let vertices = [face[i0], face[i1], face[i2]];
                         let paint: [f64; 3] = std::array::from_fn(|axis| {
                             (0..3)
                                 .map(|corner| {
-                                    mesh.vertex_colors
-                                        .get(&vertices[corner])
-                                        .unwrap_or(&[1.0; 3])[axis]
+                                    colors[corner][axis]
                                         * original_weights[corner]
                                 })
                                 .sum()
                         });
-                        if options.mode == Mode::VertexColors {
+                        if matches!(options.mode, Mode::VertexColors | Mode::Curvature) {
                             return Some(paint
                                 .map(|channel| (channel * 255.0).round().clamp(0.0, 255.0) as u8));
                         }
@@ -621,7 +642,7 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                             [0.0; 2]
                         } else if complete_uv {
                             std::array::from_fn(|axis| {
-                                (0..3).map(|corner| mesh.uvs[id][&vertices[corner]][axis] * original_weights[corner]).sum()
+                                (0..3).map(|corner| coords[corner][axis] * original_weights[corner]).sum()
                             })
                         } else {
                             return Some([255, 0, 255]);
@@ -640,7 +661,7 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                             let position = std::array::from_fn(|axis| {
                                 (0..3)
                                     .map(|corner| {
-                                        mesh.vertices[&vertices[corner]][axis]
+                                        original[corner][axis]
                                             * original_weights[corner]
                                     })
                                     .sum()
@@ -655,7 +676,11 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                                 tangent_frame,
                                 toward,
                                 back_facing,
-                                options.studio,
+                                rig.as_ref().map_or(options.studio, |rig| {
+                                    let mut studio = options.studio;
+                                    studio.key = rig.visibility(position, triangle_normal);
+                                    studio
+                                }),
                             );
                             if lit_paint && opacity.is_some_and(|value| value < 1.0) {
                                 return Some(options.studio.clear_surface(smooth, toward, shaded));
@@ -869,12 +894,21 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
         }
         lasso_data = Some(data);
     }
+    if let Some(rig) = &rig {
+        rig.finish(view, &mut canvas);
+    }
     let png = encode_png(width, height, png::ColorType::Rgb, &canvas.pixels)?;
     let encoded = base64::encode(&png);
     let svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\"><image width=\"{width}\" height=\"{height}\" href=\"data:image/png;base64,{encoded}\"/></svg>"
     );
     let mut result = json!({"svg":svg, "png_base64":encoded, "mode":options.name(), "clean":options.clean, "background_rgb":background, "depth_range":range, "depth_encoding":"linear camera-space z: far=32, near=255; background=0; larger z is nearer", "normal_space":"world", "normal_encoding":"RGB = round(255 * (normal + 1) / 2); no lighting or gamma", "face_id_colors":palette, "object_id_colors":object_palette, "collection_id_colors":if options.mode == Mode::CollectionIds {json!(collection_palette.as_ref().unwrap().legend)} else {json!({})}, "unassigned_collection_rgb":[128,128,128], "projection":if view.camera.perspective() {"perspective"} else {"orthographic"}});
+    if let Some(rig) = rig {
+        result["review"] = json!({"preset":"studio","version":1,"ground_y":rig.floor,
+            "light":options.studio.light,"environment":"room","shadow_size":studio_review::SIZE,
+            "camera":view.camera.metadata(),"filter":"contrast","output":"sRGB"});
+        result["background_rgb"] = Value::Null;
+    }
     if let Some(detail) = focus {
         result["views"] = json!({"detail":detail});
     }
@@ -1065,7 +1099,7 @@ fn shade(
             [value; 3]
         }
         Mode::Silhouette => [0, 0, 0],
-        Mode::UvChecker | Mode::Textured | Mode::VertexColors | Mode::LitVertexColors | Mode::Material | Mode::ReflectionStripes => [255, 0, 255],
+        Mode::UvChecker | Mode::Textured | Mode::VertexColors | Mode::Curvature | Mode::LitVertexColors | Mode::Material | Mode::ReflectionStripes => [255, 0, 255],
         Mode::FaceIds | Mode::ObjectIds | Mode::CollectionIds => face_color,
         Mode::Orientation => {
             if front {

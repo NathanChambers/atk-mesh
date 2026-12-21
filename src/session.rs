@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 mod export_verify;
 mod resources;
-mod inspection_views;
+pub(crate) mod inspection_views;
+mod reference_sets;
+mod stages;
 mod texture_files;
 mod material_import;
 use crate::suggestions;
@@ -235,9 +237,17 @@ impl Session {
     }
 
     fn compare_reference(&mut self, request: &Value) -> Result<Value, String> {
+        let (source, result, capture, alignment) = self.reference_render(request)?;
+        crate::comparison::compose(&source, &result, &capture, &alignment)
+    }
+
+    fn reference_render(&mut self, request: &Value) -> Result<(Vec<u8>, Value, Value, Value), String> {
         let context = self.reference_context(request)?;
         let visibility = crate::render::CaptureVisibility::parse(request, &self.document.mesh)?;
         let mut resource = context.resource.clone();
+        if let Some(value) = request.get("masks") {
+            reference_sets::mask_landmarks(&mut resource, value)?;
+        }
         let mut omitted = 0;
         if [
             "hide_objects",
@@ -290,6 +300,9 @@ impl Session {
             return Err("layout must be side_by_side or overlay".into());
         }
         let mut capture = context.view;
+        if let Some(masks) = request.get("masks") {
+            capture["masks"] = masks.clone();
+        }
         capture["command"] = json!("capture");
         capture["reference"] = context.resource["id"].clone();
         capture["layout"] = json!(layout);
@@ -316,7 +329,7 @@ impl Session {
             capture["clean"] = json!(true);
         }
         let result = self.document.execute(capture.clone())?;
-        crate::comparison::compose(&context.bytes, &result, &capture, &alignment)
+        Ok((context.bytes, result, capture, alignment))
     }
 
     fn review_command(&mut self, request: &Value) -> Result<Value, String> {
@@ -351,8 +364,16 @@ impl Session {
                 !name.trim().is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
             })
             .ok_or("name must contain 1..256 printable characters")?;
+        if request.get("revision").is_some_and(|value| value.as_u64() != Some(self.document.revision())) {
+            return Err("stale document revision".into());
+        }
         if command == "review_define" || command == "review_update" {
             let previous = self.workflow.review_presets.get(name).cloned();
+            if let Some(expected) = request.get("preset_version") {
+                if expected.as_u64().is_none() || previous.as_ref().and_then(|p| p["version"].as_u64()) != expected.as_u64() {
+                    return Err("stale review preset version".into());
+                }
+            }
             if (command == "review_define" && previous.is_some())
                 || (command == "review_update" && previous.is_none())
             {
@@ -363,6 +384,7 @@ impl Session {
             }
             let mut preset = previous.clone().unwrap_or_else(|| json!({}));
             for key in [
+                "calibration",
                 "reference",
                 "view",
                 "crop",
@@ -395,7 +417,7 @@ impl Session {
                 return Err("defects must be a boolean or an inspect_defects options object".into());
             }
             if let Some(named_views) = request.get("views") {
-                preset["views"] = inspection_views::freeze(named_views, &self.document.mesh)?;
+                preset["views"] = self.freeze_references(named_views)?;
                 if preset.get("view").is_none() {
                     preset["view"] = preset["views"][0]["view"].clone();
                 }
@@ -405,6 +427,12 @@ impl Session {
                             preset[option] = json!(false);
                         }
                     }
+                }
+            }
+            if preset.get("calibration").is_some() {
+                self.measure_scale(&preset)?;
+                if preset.get("view").is_none() {
+                    preset["view"] = json!({"projection":"orthographic","yaw":0,"pitch":0});
                 }
             }
             if let Some(pairs) = preset.get("landmark_pairs") {
@@ -486,15 +514,10 @@ impl Session {
         if request.as_object().unwrap().keys().any(|key| {
             !matches!(
                 key.as_str(),
-                "command" | "name" | "response" | "revision" | "preset_version" | "cli_request_id"
+                "command" | "name" | "response" | "revision" | "preset_version" | "cli_request_id" | "compare_event" | "checkpoint" | "since" | "motion"
             )
         }) {
             return Err("review_run uses its fixed preset; change camera/crop explicitly with review_update".into());
-        }
-        if let Some(revision) = request.get("revision") {
-            if revision.as_u64() != Some(self.document.revision()) {
-                return Err("stale document revision".into());
-            }
         }
         let preset = self
             .workflow
@@ -509,7 +532,9 @@ impl Session {
                 );
             }
         }
+        let (preset, coverage) = self.review_scope(request, preset)?;
         let has_reference = !preset["reference"].is_null();
+        let calibration = self.measure_scale(&preset)?;
         if has_reference {
             let id = preset["reference"].as_str().ok_or("preset reference is invalid")?;
             let reference = self.workflow.reference(id, self.workflow_directory())?;
@@ -567,8 +592,12 @@ impl Session {
                 views.insert(label.into(),self.document.execute(capture)?);
             }
         }
+        let mut measurements = None;
         if let Some(cameras) = preset.get("views") {
-            inspection_views::capture(&mut self.document, cameras, &preset, &mut views)?;
+            self.check_references(cameras)?;
+            measurements = inspection_views::capture(&mut self.document, cameras, &preset, &mut views, true)?;
+            let scoped = coverage.as_ref().is_some_and(|c| c["mode"] == "scoped");
+            self.compare_views(cameras, &preset, &mut views, scoped)?;
         }
         let mut dimensions = vec![];
         if let Some(values) = preset["dimensions"].as_array() {
@@ -608,12 +637,9 @@ impl Session {
                 volumes.push(crate::diagnostics::volume(&self.document.mesh, query)?);
             }
         }
-        let defects = if preset["defects"] == false {
-            Value::Null
-        } else {
-            let options = preset.get("defects").filter(|value| value.is_object());
-            let default = json!({"limit":256});
-            crate::diagnostics::inspect(&self.document.mesh, options.unwrap_or(&default), self.document.revision())?
+        let (defects, metrics) = match measurements {
+            Some(values) => values,
+            None => inspection_views::geometry(&self.document, &preset)?,
         };
         let mut sections = Vec::new();
         if let Some(values) = preset["sections"].as_array() {
@@ -628,13 +654,39 @@ impl Session {
             }
         }
         let mut report = json!({"name":name,"preset_version":preset["version"],"revision":self.document.revision(),"fixed_view":preset["view"],"reference":preset["reference"],"views":views,"dimensions":dimensions,"clearances":clearances,"protected_volumes":volumes,"defects":defects});
+        if let Some(scale) = calibration {
+            report["calibration"] = scale;
+        }
+        if let Some(cameras) = preset.get("views") {
+            report["fixed_views"] = cameras.clone();
+            if let Some(event) = request.get("compare_event") {
+                let event = event.as_u64().ok_or("compare_event must be a review event number")?;
+                let path = self.directory().join("artifacts").join(format!("{event}.review.json"));
+                let bytes = fs::read(path).map_err(|_| "missing review event in this session")?;
+                let prior: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid prior review report")?;
+                for key in ["name","preset_version","fixed_views"] {
+                    if prior[key] != report[key] {
+                        return Err("review settings differ from the baseline event".into());
+                    }
+                }
+                report["comparison"] = json!({"event":event,"revision":prior["revision"]});
+            }
+        } else if request.get("compare_event").is_some() {
+            return Err("compare_event needs named views".into());
+        }
         if preset.get("sections").is_some() {
             report["sections"] = json!(sections);
         }
         if let Some(shading) = preset.get("shading") {
             report["shading"] = crate::regions::inspect(&self.document.mesh, shading, self.document.revision())?;
         }
-        report["source_metrics"] = crate::source_metrics::inspect(&self.document.mesh, &json!({}))?;
+        report["source_metrics"] = metrics;
+        if let Some(coverage) = coverage {
+            self.compare_stage(&mut report, coverage)?;
+        }
+        if let Some(motion) = request.get("motion") {
+            report["motion"] = self.check_motion(motion)?;
+        }
         if let Some(options) = preset.get("export") {
             let (receipt, payload) = self.verify_export(&json!({"export":options}), &preset["version"])?;
             report["export_verification"] = receipt;
@@ -643,6 +695,9 @@ impl Session {
                     if key=="obj" || key.ends_with("_base64") { report[key]=value.clone(); }
                 }
             }
+        }
+        if let Some(stage) = request.get("checkpoint") {
+            report["checkpoint"] = self.save_stage(stage, request, Some((&preset, &report)))?;
         }
         Ok(report)
     }
@@ -853,7 +908,14 @@ impl Session {
                     view[key] = value.clone();
                 }
             }
-            let mut result = workflow.update_reference(id, Some(view), None)?;
+            let preview = request.get("preview").map_or(Ok(false), |v| v.as_bool().ok_or("preview must be boolean"))?;
+            let mut result = if preview {
+                json!({"preview":true, "reference":id, "alignment_version":context.resource["alignment_version"].as_u64().unwrap_or(0)})
+            } else {
+                workflow.update_reference(id, Some(view), None)?
+            };
+            result["camera"] = camera.metadata();
+            result["residuals"] = reference_sets::residuals(&after, request.get("names"), request.get("uncertainty_px"))?;
             result["camera_only"] = json!(true);
             result["before_rms_error_pixels"] = before["rms_error_pixels"].clone();
             result["after_rms_error_pixels"] = after["rms_error_pixels"].clone();
@@ -868,8 +930,10 @@ impl Session {
         } else {
             return Err("unknown reference command".into());
         };
-        workflow.save(self.workflow_directory())?;
-        self.workflow = workflow;
+        if result["preview"] != true {
+            workflow.save(self.workflow_directory())?;
+            self.workflow = workflow;
+        }
         result["revision"] = json!(self.document.revision());
         Ok(result)
     }
@@ -1029,7 +1093,11 @@ impl Session {
                 }
             }
         }
-        if matches!(command,"review_run" | "export_verify") {
+        if command == "review_run" && result["fixed_views"].is_array() {
+            let page = reference_sets::page(result, event);
+            write("comparison", "review.html", page.into_bytes())?;
+        }
+        if matches!(command,"review_run" | "export_verify" | "capture_views") {
             write(
                 "report",
                 "review.json",
@@ -1293,6 +1361,8 @@ impl Session {
                 let source=crate::rig::study::read_reference(self.workflow_directory(),request["path"].as_str().ok_or("reference path required")?)?;
                 crate::rig::study::analyze(self.document.mesh.rig.as_ref().ok_or("missing rig")?,request["clip"].as_str().ok_or("clip required")?,&request,Some(&source))
             })()
+        } else if request["command"] == "model_stage" {
+            self.model_stage(&request)
         } else if request["command"] == "visual_brief" {
             self.visual_brief(&request)
         } else if request["command"] == "export_verify" {
@@ -1405,6 +1475,7 @@ impl Session {
                 || command == "query_boundaries"
                 || command == "inspect_defects"
                 || command == "query_reviews"
+                || command == "model_stage"
                 || command == "visual_brief"
                 || command == "query_instance"
                 || command == "query_record"
@@ -1412,6 +1483,9 @@ impl Session {
             if !paged_query {
                 let result = output["result"].take();
                 output["result"] = responses::compact(result);
+                if command=="review_run" && let Some(coverage)=full["result"].get("coverage") {
+                    output["result"]["coverage"]=coverage.clone();
+                }
                 if command=="review_run" && let Some(receipt)=full["result"].get("export_verification") {
                     output["result"]["export_verification"]=json!({"status":receipt["status"],"artifact_hash":receipt["artifact_hash"],"bytes":receipt["bytes"],"format":receipt["format"]});
                 }

@@ -6,6 +6,7 @@ animation_set
 animation_track_remove
 animation_track_set
 animation_update
+assembly
 bake_surface_map
 batch
 batch_status
@@ -16,6 +17,7 @@ bisect_plane
 build_structure
 capture
 capture_uv
+capture_views
 collection_create
 collection_delete
 collection_update
@@ -56,6 +58,7 @@ insert_edge_loop
 inset
 inset_region
 inspect
+inspect_continuity
 inspect_defects
 inspect_edge_flow
 inspect_fit
@@ -84,6 +87,7 @@ material_import
 material_source
 measure_clearance
 mirror_weld
+model_stage
 mold_panel
 move
 move_in_reference
@@ -124,6 +128,7 @@ query_resources
 query_reviews
 query_rig
 query_selections
+query_surface_controls
 query_surface_deviation
 query_surfaces
 query_texture_faces
@@ -174,6 +179,7 @@ split_edge
 split_face
 split_vertices
 surface_add
+surface_control
 surface_region
 sweep
 texture_assign

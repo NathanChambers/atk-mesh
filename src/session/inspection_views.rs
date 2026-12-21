@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 pub(super) fn freeze(input: &Value, mesh: &crate::Mesh) -> Result<Value, String> {
     let entries = input
         .as_array()
-        .filter(|views| (1..=8).contains(&views.len()))
-        .ok_or("views must contain 1..8 named cameras")?;
+        .filter(|views| (1..=12).contains(&views.len()))
+        .ok_or("views must contain 1..12 named cameras")?;
     let mut cameras = Vec::new();
     let mut names = BTreeSet::new();
     for entry in entries {
@@ -21,9 +21,33 @@ pub(super) fn freeze(input: &Value, mesh: &crate::Mesh) -> Result<Value, String>
         }
         let camera = Camera::parse(&entry["view"])?;
         let mut frozen = json!({"name":name,"view":camera.metadata()});
+        // A degrees -> radians -> degrees round trip can change a raster edge.
+        if entry["view"].get("target").is_none() {
+            for field in ["yaw", "pitch", "fov"] {
+                if field == "fov" && !camera.perspective() {
+                    continue;
+                }
+                if let Some(angle) = entry["view"].get(field) {
+                    frozen["view"][field] = angle.clone();
+                }
+            }
+        }
+        if let Some(lighting) = entry.get("lighting") {
+            let fields = lighting.as_object().ok_or("lighting must be an object")?;
+            if fields.keys().any(|k| !matches!(k.as_str(), "light_yaw" | "light_pitch" | "exposure" | "light_direction" | "environment_intensity")) {
+                return Err("lighting accepts light_yaw, light_pitch, light_direction, environment_intensity and exposure".into());
+            }
+            crate::render::Options::parse(lighting)?;
+            frozen["lighting"] = lighting.clone();
+        }
         if let Some(mode) = entry.get("mode") {
             crate::render::Options::parse(&json!({"mode":mode,"clean":true}))?;
             frozen["mode"] = mode.clone();
+        }
+        if let Some(review) = entry.get("review") {
+            let mode = entry.get("mode").cloned().unwrap_or_else(|| json!("material"));
+            crate::render::Options::parse(&json!({"mode":mode,"clean":true,"review":review}))?;
+            frozen["review"] = review.clone();
         }
         if let Some(visibility) = entry.get("visibility") {
             let options = visibility.as_object().ok_or("view visibility must be an object")?;
@@ -42,15 +66,38 @@ pub(super) fn freeze(input: &Value, mesh: &crate::Mesh) -> Result<Value, String>
     Ok(json!(cameras))
 }
 
+pub(crate) fn batch(document: &mut Document, request: &Value) -> Result<Value, String> {
+    let cameras = freeze(&request["views"], &document.mesh)?;
+    if request["views"].as_array().unwrap().iter().any(|v| v.get("reference").is_some()) {
+        return Err("use review_define for registered image comparisons".into());
+    }
+    let mut views = Map::new();
+    capture(document, &cameras, &json!({}), &mut views, false)?;
+    Ok(json!({"revision":document.revision(), "views":views}))
+}
+
+pub(super) fn geometry(document: &Document, preset: &Value) -> Result<(Value, Value), String> {
+    let defects = if preset["defects"] == false {
+        Value::Null
+    } else {
+        let default = json!({"limit":256});
+        let options = preset.get("defects").filter(|v| v.is_object()).unwrap_or(&default);
+        crate::diagnostics::inspect(&document.mesh, options, document.revision())?
+    };
+    let metrics = crate::source_metrics::inspect(&document.mesh, &json!({}))?;
+    Ok((defects, metrics))
+}
+
 pub(super) fn capture(
     document: &mut Document,
     cameras: &Value,
     preset: &Value,
     views: &mut Map<String, Value>,
-) -> Result<(), String> {
+    inspect: bool,
+) -> Result<Option<(Value, Value)>, String> {
     let entries = cameras
         .as_array()
-        .filter(|views| (1..=8).contains(&views.len()))
+        .filter(|views| (1..=12).contains(&views.len()))
         .ok_or("invalid saved inspection views")?;
     let tile = entries
         .iter()
@@ -65,11 +112,17 @@ pub(super) fn capture(
     let height = entries.len().div_ceil(columns) * (tile + 34);
     let mut pixels = vec![32; width * height * 3];
     let mut labels = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
-        let name = entry["name"]
-            .as_str()
-            .ok_or("saved view is missing its name")?;
+    let mut requests = Vec::new();
+    for entry in entries {
         let mut request = entry["view"].clone();
+        if let Some(lighting) = entry["lighting"].as_object() {
+            for (key, value) in lighting {
+                request[key] = value.clone();
+            }
+        }
+        if let Some(review) = entry.get("review") {
+            request["review"] = review.clone();
+        }
         let filters = entry.get("visibility").unwrap_or(&preset["visibility"]);
         if let Some(options) = filters.as_object() {
             for (key, value) in options {
@@ -85,7 +138,39 @@ pub(super) fn capture(
         if let Some(guides) = entry.get("form_guides") {
             request["form_guides"] = guides.clone();
         }
-        let mut view = document.execute(request)?;
+        requests.push(request);
+    }
+    let mut rendered = Vec::new();
+    let available = std::thread::available_parallelism().map_or(1, usize::from);
+    let large = document.mesh.faces.len() > 300_000 || requests.iter().any(|r| {
+        let width = r["width"].as_u64().unwrap_or_default();
+        let height = r["height"].as_u64().unwrap_or_default();
+        width.saturating_mul(height) > 2_000_000
+    });
+    let small = document.mesh.faces.len() <= 20_000 && requests.iter().all(|r| {
+        let w = r["width"].as_u64().unwrap_or_default();
+        let h = r["height"].as_u64().unwrap_or_default();
+        w.saturating_mul(h) <= 400_000
+    });
+    let workers = if large { 1 } else if small { available.min(6) } else { available.min(3) };
+    let mut measurements = None;
+    for group in requests.chunks(workers) {
+        let shared = &*document;
+        let concurrent = inspect && rendered.is_empty() && available > 1 && !large && shared.mesh.faces.len() <= 50_000;
+        let frames = std::thread::scope(|scope| {
+            let checks = concurrent.then(|| scope.spawn(|| geometry(shared, preset)));
+            let handles: Vec<_> = group.iter().map(|request| scope.spawn(move || shared.render_static(request))).collect();
+            if let Some(checks) = checks {
+                measurements = Some(checks.join().map_err(|_| "geometry worker failed")??);
+            }
+            handles.into_iter().map(|handle| handle.join().map_err(|_| "render worker failed")?).collect::<Result<Vec<_>, String>>()
+        })?;
+        for (result, view) in frames {
+            rendered.push(document.remember_view(result, view));
+        }
+    }
+    for (index, (entry, mut view)) in entries.iter().zip(rendered).enumerate() {
+        let name = entry["name"].as_str().ok_or("saved view is missing its name")?;
         let encoded = view["png_base64"]
             .as_str()
             .ok_or("capture did not produce a PNG")?;
@@ -113,7 +198,7 @@ pub(super) fn capture(
         "contact_sheet".into(),
         json!({"width":width,"height":height,"tiles":labels,"png_base64":base64::encode(&png)}),
     );
-    Ok(())
+    Ok(measurements)
 }
 
 // Five columns per glyph, least significant bit at the top.

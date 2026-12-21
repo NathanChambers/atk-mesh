@@ -59,11 +59,71 @@ fn residuals(
     Ok(values)
 }
 
+fn orthographic(initial: &Camera, anchors: &[([f64; 3], [f64; 2])]) -> Result<Value, String> {
+    if anchors.len() < 2 {
+        return Err("orthographic fitting needs two or more distinct landmarks".into());
+    }
+
+    let count = anchors.len() as f64;
+    let mut samples = Vec::with_capacity(anchors.len());
+    let mut mean = [0.0; 2];
+    let mut target = [0.0; 2];
+    for &(world, pixel) in anchors {
+        let projected = initial.project(world)?;
+        for axis in 0..2 {
+            mean[axis] += projected[axis] / count;
+            target[axis] += pixel[axis] / count;
+        }
+        samples.push((projected, pixel));
+    }
+
+    // One shared scale preserves aspect ratio. Translation is fixed by the centroids.
+    let mut covariance = 0.0;
+    let mut variance = 0.0;
+    for (projected, pixel) in samples {
+        for axis in 0..2 {
+            let delta = projected[axis] - mean[axis];
+            covariance += delta * (pixel[axis] - target[axis]);
+            variance += delta * delta;
+        }
+    }
+    let scale = covariance / variance;
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("check landmark spacing and orthographic view direction".into());
+    }
+
+    let principal = initial.principal_point();
+    let offset = std::array::from_fn(|i| mean[i] - principal[i] - (target[i] - principal[i]) / scale);
+    let shift = initial.displacement(offset, initial.center)?;
+    let center: [f64; 3] = std::array::from_fn(|i| initial.center[i] + shift[i]);
+    let mut options = initial.metadata();
+    options["center"] = json!(center);
+    options["zoom"] = json!(options["zoom"].as_f64().unwrap() * scale);
+    let camera = Camera::parse(&options)?;
+    let mut error = 0.0;
+    for &(world, pixel) in anchors {
+        let [x, y, _] = camera.project(world)?;
+        error += (x - pixel[0]).powi(2) + (y - pixel[1]).powi(2);
+    }
+    options["fit_diagnostics"] = json!({
+        "anchor_count": anchors.len(), "rms_canvas_pixels": (error / count).sqrt(),
+        "parameters": ["zoom", "horizontal_pan", "vertical_pan"],
+        "limitation": "fixed orientation and view depth, uniform image scale"
+    });
+    Ok(options)
+}
+
 pub(crate) fn fit(
     initial: &Camera,
     anchors: &[([f64; 3], [f64; 2])],
     request: &Value,
 ) -> Result<Value, String> {
+    if !initial.perspective() {
+        if request.get("fit_parameters").is_some() || request.get("bounds").is_some() {
+            return Err("fit_parameters and bounds are perspective-only".into());
+        }
+        return orthographic(initial, anchors);
+    }
     if anchors.len() < 6 {
         return Err("perspective fitting requires at least six bound landmarks spread across the image and scene depth".into());
     }
@@ -217,5 +277,19 @@ pub(crate) fn fit(
     }
     let mut result = camera(&base, parameters)?.metadata();
     result["fit_diagnostics"] = json!({"iterations":iterations,"anchor_count":anchors.len(),"rms_canvas_pixels":(cost/anchors.len() as f64).sqrt(),"parameters":selected,"bounds":request["bounds"],"limitation":"local least-squares fit with zero roll and fixed lens shift; manually interpreted anchors and geometry may be inconsistent"});
+    let span = |axis: usize| {
+        let coordinates = anchors.iter().map(|(_, pixel)| pixel[axis]);
+        coordinates.clone().fold(f64::NEG_INFINITY, f64::max) - coordinates.fold(f64::INFINITY, f64::min)
+    };
+    let depth = anchors.iter().map(|(point, _)| initial.camera_depth(*point));
+    let spread = depth.clone().fold(f64::NEG_INFINITY, f64::max) - depth.fold(f64::INFINITY, f64::min);
+    let mut warnings = Vec::new();
+    if spread < 0.05 * extent {
+        warnings.push("Little anchor depth variation. Focal length and camera distance may be ambiguous.");
+    }
+    if span(0) < 0.1 * initial.width as f64 || span(1) < 0.1 * initial.height as f64 {
+        warnings.push("Anchors cover less than 10% of a canvas axis. Check landmarks farther apart.");
+    }
+    result["fit_diagnostics"]["warnings"] = json!(warnings);
     Ok(result)
 }

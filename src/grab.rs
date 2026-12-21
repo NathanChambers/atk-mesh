@@ -8,14 +8,14 @@ use serde_json::{Value, json};
 
 type Point = [f64; 3];
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Dab {
-    center: Point,
-    radii: Point,
-    delta: Point,
+pub(super) struct Dab {
+    pub(super) center: Point,
+    pub(super) radii: Point,
+    pub(super) delta: Point,
     #[serde(default)]
-    mirror_x: bool,
+    pub(super) mirror_x: bool,
 }
 
 pub(super) fn schema() -> Value {
@@ -28,7 +28,7 @@ pub(super) fn schema() -> Value {
 }
 
 impl Dab {
-    fn offset(&self, p: Point) -> Point {
+    pub(super) fn offset(&self, p: Point) -> Point {
         let mut center = self.center;
         let mut delta = self.delta;
         if self.mirror_x {

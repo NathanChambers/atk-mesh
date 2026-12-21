@@ -242,6 +242,10 @@ fn sweep_profile(value: &Value) -> Result<Vec<[f64; 2]>, String> {
         return serde_json::from_value(value.clone())
             .map_err(|_| "profile must contain [u,v] points or an ellipse descriptor".into());
     };
+    ellipse_profile(ellipse)
+}
+
+pub(super) fn ellipse_profile(ellipse: &Value) -> Result<Vec<[f64; 2]>, String> {
     let radii: [f64; 2] = serde_json::from_value(ellipse["radii"].clone())
         .map_err(|_| "ellipse radii must contain two positive numbers")?;
     if radii

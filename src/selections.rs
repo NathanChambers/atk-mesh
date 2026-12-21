@@ -126,7 +126,7 @@ pub(crate) fn query(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value
     Ok(json!({"revision":revision,"items":items}))
 }
 
-fn resolve(mesh: &Mesh, field: &str, value: &mut Value) -> Result<(), String> {
+pub(crate) fn resolve(mesh: &Mesh, field: &str, value: &mut Value) -> Result<(), String> {
     let Some(map) = value.as_object() else {
         return Ok(());
     };

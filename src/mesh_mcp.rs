@@ -15,7 +15,7 @@ pub(super) fn catalog(compact: bool) -> Vec<Value> {
     if compact {
         for tool in &mut tools {
             if tool["name"] == "inspect_defects" {
-                tool["description"] = json!("Check defects. Default gives counts and samples. Set offset:0 for all findings on the first page, then follow next_offset. Use response:full for scope IDs.");
+                tool["description"] = json!("Check defects. Use group_by:object_pair to rank problem joins. Default gives counts and samples. Set offset:0 for all findings on the first page, then follow next_offset. Use response:full for scope IDs.");
             }
             if tool["name"] == "query_mesh" {
                 tool["description"] = json!("Page geometry. Objects default to id, name and vertex_count. Use fields for bounds and counts, ids to filter, response:full for links and context.");
@@ -448,7 +448,7 @@ fn compact_defects(result: &mut Value, overview: bool) {
     if let Some(fields) = topology.as_object_mut() {
         fields.remove("components");
     }
-    if !overview {
+    if !overview || result["group_by"] == "object_pair" {
         return;
     }
     let Some(items) = result.get_mut("items").and_then(Value::as_array_mut) else { return };

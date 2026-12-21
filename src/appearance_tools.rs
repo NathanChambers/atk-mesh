@@ -175,6 +175,43 @@ fn axis(value: &Value) -> Result<usize, String> {
     Ok(axis as usize)
 }
 
+fn signed_bend(mesh: &Mesh, id: u64, normal: [f64; 3], neighbors: &BTreeSet<u64>) -> f64 {
+    let mut bend = 0.0;
+    for other in neighbors {
+        let chord = crate::geometry::sub(mesh.vertices[&id], mesh.vertices[other]);
+        if let Ok(direction) = unit(chord) {
+            bend += crate::geometry::dot(direction, normal);
+        }
+    }
+    (bend * 4. / neighbors.len().max(1) as f64).clamp(-1., 1.)
+}
+
+pub(super) fn curvature_colors(mesh: &Mesh) -> BTreeMap<u64, [f64; 3]> {
+    let mut rings = BTreeMap::<u64, BTreeSet<u64>>::new();
+    let mut normals = BTreeMap::new();
+    for (face, corners) in &mesh.faces {
+        let n = normal(mesh, *face);
+        for (i, &a) in corners.iter().enumerate() {
+            let b = corners[(i + 1) % corners.len()];
+            rings.entry(a).or_default().insert(b);
+            rings.entry(b).or_default().insert(a);
+            let sum = normals.entry(a).or_insert([0.0; 3]);
+            for axis in 0..3 {
+                sum[axis] += n[axis];
+            }
+        }
+    }
+    for (id, color) in &mut normals {
+        let Ok(n) = unit(*color) else {
+            *color = [1., 0., 1.];
+            continue;
+        };
+        let bend = signed_bend(mesh, *id, n, &rings[id]);
+        *color = [0.5 + bend * 0.5, 0.5 - bend.abs() * 0.23, 0.5 - bend * 0.5];
+    }
+    normals
+}
+
 pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Value, String> {
     if command == "uv_project" {
         return project(mesh, request);
@@ -257,16 +294,7 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         for id in &vertices {
             let mut n = unit(normals[id])?;
             // Signed one-ring curvature, independent of the painted light direction.
-            let mut bend = 0.0;
-            if let Some(ring) = neighbors.get(id) {
-                for other in ring {
-                    let chord = crate::geometry::sub(mesh.vertices[id], mesh.vertices[other]);
-                    if let Ok(v) = unit(chord) {
-                        bend += crate::geometry::dot(v, n);
-                    }
-                }
-                bend = (bend * 4. / ring.len() as f64).clamp(-1., 1.);
-            }
+            let bend = neighbors.get(id).map_or(0., |ring| signed_bend(mesh, *id, n, ring));
             for axis in &absolute {
                 n[*axis] = n[*axis].abs();
             }

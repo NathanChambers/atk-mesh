@@ -70,6 +70,23 @@ fn reconstructs_masked_depth_and_fits_visible_vertices() {
 }
 
 #[test]
+fn orthographic_landmarks_fit_uniform_scale_and_pan() {
+    let root = std::env::temp_dir().join(format!("mesh-ortho-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let request = json!({
+        "command":"reference_guides",
+        "camera":{"width":800,"height":600,"yaw":0,"pitch":0,"center":[1,2,3]},
+        "anchors":[{"world":[0,0,0],"pixel":[200,400]},{"world":[2,0,0],"pixel":[600,400]}],
+        "guides":[{"kind":"landmark","points":[[400,200]]}]
+    });
+    let result = invoke(&root, request, "alignment.json");
+    assert_eq!(result["camera"]["pixels_per_unit"], 200.0);
+    assert_eq!(result["fit_diagnostics"]["rms_canvas_pixels"], 0.0);
+    assert_eq!(result["guides"][0]["rays"][0]["origin"], json!([1.0,1.0,3.0]));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn exports_reference_guides_and_fits_camera() {
     let root = std::env::temp_dir().join(format!("mesh-reconstruction-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
