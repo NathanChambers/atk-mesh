@@ -4,9 +4,11 @@ use crate::{base64, render, uv};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Write},
     path::Path,
+    sync::Arc,
 };
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -151,6 +153,83 @@ pub(super) fn externalize(root: &Path, mesh: &mut Value) -> io::Result<()> {
         visit(textures, &mut |v, w, h| store(root, v, w, h))?;
     }
     Ok(())
+}
+
+/// File references for the textures last saved, reused while a texture is unchanged.
+#[derive(Default)]
+pub(super) struct SavedTextures(BTreeMap<String, (Arc<uv::Texture>, Value)>);
+
+impl SavedTextures {
+    /// Copies the serialized mesh with its images replaced by file references.
+    pub(super) fn externalize(
+        &mut self,
+        root: &Path,
+        mesh: &Value,
+        textures: &BTreeMap<String, Arc<uv::Texture>>,
+    ) -> io::Result<Value> {
+        let fields = mesh.as_object().ok_or_else(|| invalid("expected a mesh object"))?;
+        let mut result = serde_json::Map::new();
+        for (field, value) in fields {
+            let value = match value.as_object() {
+                Some(images) if field == "textures" => self.references(root, images, textures)?,
+                _ => value.clone(),
+            };
+            result.insert(field.clone(), value);
+        }
+        Ok(Value::Object(result))
+    }
+
+    fn references(
+        &mut self,
+        root: &Path,
+        images: &serde_json::Map<String, Value>,
+        textures: &BTreeMap<String, Arc<uv::Texture>>,
+    ) -> io::Result<Value> {
+        fs::create_dir_all(root.join("textures"))?;
+        self.0.retain(|name, _| textures.contains_key(name));
+
+        let mut result = serde_json::Map::new();
+        for (name, image) in images {
+            let texture = textures.get(name).ok_or_else(|| invalid("unknown texture"))?;
+            let saved = self.0.get(name).filter(|(source, _)| Arc::ptr_eq(source, texture));
+            if let Some((_, reference)) = saved && files_exist(root, reference)? {
+                result.insert(name.clone(), reference.clone());
+                continue;
+            }
+
+            let mut reference = image.clone();
+            visit(&mut reference, &mut |v, w, h| store(root, v, w, h))?;
+            self.0.insert(name.clone(), (texture.clone(), reference.clone()));
+            result.insert(name.clone(), reference);
+        }
+        Ok(Value::Object(result))
+    }
+}
+
+fn files_exist(root: &Path, reference: &Value) -> io::Result<bool> {
+    match reference {
+        Value::Array(items) => {
+            for item in items {
+                if !files_exist(root, item)? {
+                    return Ok(false);
+                }
+            }
+        }
+        Value::Object(fields) => {
+            if let Some(relative) = fields.get("file").and_then(Value::as_str) {
+                check_path(root, relative)?;
+                return root.join(relative).try_exists();
+            }
+
+            for field in fields.values() {
+                if !files_exist(root, field)? {
+                    return Ok(false);
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(true)
 }
 
 pub(super) fn expand(root: &Path, project: &mut Value) -> io::Result<()> {

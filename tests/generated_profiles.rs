@@ -2,6 +2,50 @@ use atk_mesh::Document;
 use serde_json::json;
 
 #[test]
+fn warped_loft_keeps_rows_and_uvs_through_subdivision() {
+    let mut document = Document::empty();
+    let result = document.execute(json!({
+        "command":"loft","name":"Cloth","closed":false,"side_faces":"warped_quads",
+        "uv":{"side_region":[0,0,1,1],"cap_region":[0,0,1,1]},
+        "contours":[[[-2,1,0],[0,1,-1],[2,1,0]],[[-3,0,0],[0,0,-2.5],[3,0,0]],
+                    [[-4,-1,0],[0,-1,-3],[4,-1,0]]]
+    })).unwrap();
+    assert_eq!(result["operation"]["side_faces"], "warped_quads");
+    assert!(result["operation"].get("side_diagonal").is_none());
+    assert_eq!(result["mesh"]["faces"]["1"], json!([1,2,5,4]));
+    assert_eq!(result["mesh"]["faces"].as_object().unwrap().len(), 4);
+
+    document.execute(json!({"command":"refine","action":"subdivide",
+        "source":1,"name":"Smooth cloth","levels":2})).unwrap();
+    document.execute(json!({"command":"object_delete","object":1})).unwrap();
+    let saved = document.execute(json!({"command":"save"})).unwrap();
+    let faces = saved["mesh"]["faces"].as_object().unwrap();
+    assert_eq!(faces.len(), 64);
+    for (id, face) in faces {
+        assert_eq!(face.as_array().unwrap().len(), 4);
+        assert_eq!(saved["mesh"]["uvs"][id].as_object().unwrap().len(), 4);
+    }
+}
+
+#[test]
+fn warped_loft_rejects_foldovers_collapses_and_diagonal_options_atomically() {
+    let mut document = Document::empty();
+    let before = document.execute(json!({"command":"save"})).unwrap();
+    let mut request = json!({"command":"loft","name":"Fold","closed":false,
+        "side_faces":"warped_quads","contours":[[[0,0,0],[1,0,0]],[[1,1,0],[0,1,0]]]});
+    for row in [json!([[1,1,0],[0,1,0]]), json!([[0,1,0],[0,1,0]]),
+                json!([[0,1,0],[0.2,0.2,0]])] {
+        request["contours"][1] = row;
+        let error = document.execute(request.clone()).unwrap_err();
+        assert!(error.contains("span 0"), "{error}");
+        assert_eq!(document.execute(json!({"command":"save"})).unwrap(), before);
+    }
+    request["contours"][1] = json!([[0,1,0],[1,1,0.2]]);
+    request["side_diagonal"] = json!("forward");
+    assert!(document.execute(request).unwrap_err().contains("side_diagonal"));
+}
+
+#[test]
 fn interpolated_loft_matches_explicit_sections() {
     let start = [
         [-1.0, 0.0, -1.0],

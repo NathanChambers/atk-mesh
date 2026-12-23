@@ -293,8 +293,8 @@ pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Valu
         return Err("side_faces and side_diagonal are only available on loft".into());
     }
     let side_faces = request.get("side_faces").map(|value| value.as_str().unwrap_or("")).unwrap_or("quads");
-    if !matches!(side_faces, "quads" | "triangles") {
-        return Err("side_faces must be quads or triangles".into());
+    if !matches!(side_faces, "quads" | "warped_quads" | "triangles") {
+        return Err("side_faces must be quads, warped_quads or triangles".into());
     }
     let diagonal = request.get("side_diagonal").map(|value| value.as_str().unwrap_or("")).unwrap_or("forward");
     if request.get("side_diagonal").is_some() && (side_faces != "triangles" || !matches!(diagonal, "forward" | "backward")) {
@@ -333,7 +333,11 @@ pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Valu
                 }
             } else {
                 let quad = vec![a, b, c, d];
-                topology::convex_face(mesh, &quad).map_err(side_error)?;
+                if side_faces == "warped_quads" {
+                    patches::validate_surface_face(mesh, &quad).map_err(side_error)?;
+                } else {
+                    topology::convex_face(mesh, &quad).map_err(side_error)?;
+                }
                 faces.push(mesh.add_face(quad).map_err(side_error)?);
             }
         }
@@ -384,8 +388,10 @@ pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Valu
         .extend(rings.iter().flatten());
     mesh.selection = rings.last().unwrap().iter().copied().collect();
     let mut result = json!({"object":object,"rings":rings,"created_faces":faces,"closed":closed,"cap_start":cap_start,"cap_end":cap_end,"correspondence":"contour index order; no inferred rotation or reversal"});
-    if side_faces == "triangles" {
+    if side_faces != "quads" {
         result["side_faces"] = json!(side_faces);
+    }
+    if side_faces == "triangles" {
         result["side_diagonal"] = json!(diagonal);
     }
     Ok(result)

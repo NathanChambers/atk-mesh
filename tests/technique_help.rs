@@ -17,10 +17,38 @@ fn discovered_topic_is_readable_without_an_editor() {
     assert!(!run(&["discover", "--topic", "unknown-topic"]).status.success());
 }
 #[test]
+fn spatial_acceptance_requires_explicit_contact_allowances() {
+    let root = std::env::temp_dir().join(format!("mesh-acceptance-{}", std::process::id()));
+    let mut session = Session::new(root.clone()).unwrap();
+    let duplicate = session.execute(json!({"command":"object_duplicate","object":1,"name":"Duplicate"}));
+    assert_eq!(duplicate["ok"], true);
+    assert_eq!(session.preview_spatial()["status"], "needs_repair");
+    for request in [
+        json!({"command":"region_define","name":"original","object":1,"faces":[1,2,3,4,5,6]}),
+        json!({"command":"region_define","name":"copy","object":2,"faces":[7,8,9,10,11,12]}),
+        json!({"command":"intersection_allow","regions":["original","copy"],"reason":"Paired test surfaces"}),
+    ] {
+        let reply = session.execute(request);
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+    assert_eq!(session.preview_spatial()["status"], "intentional");
+    drop(session);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn search_is_read_only_and_topics_resolve() {
     let root = std::env::temp_dir().join(format!("mesh-intent-{}", std::process::id()));
     let mut session = Session::new(root.clone()).unwrap();
     let initial = session.state();
+    let quick = session.execute(json!({"command":"help","topic":"skill"}));
+    assert!(quick["result"]["text"].as_str().unwrap().contains("mesh_edit"));
+    let combined = session.execute(json!({"command":"help","intent":"lathe, paint, object_move and query_mesh"}));
+    let guide = &combined["result"];
+    for command in ["revolve", "vertex_color_set", "object_move", "query_mesh"] {
+        assert!(guide["signatures"][command].is_object(), "{guide}");
+    }
+    assert!(guide["workflow"].as_str().unwrap().contains("spatial.status"));
     let index = session.execute(json!({"command":"help"}));
     let start = session.execute(index["result"]["start"].clone());
     assert!(start["result"]["text"].as_str().unwrap().contains("Choosing a construction strategy"));
@@ -93,6 +121,100 @@ fn search_is_read_only_and_topics_resolve() {
     let unknown = session.execute(json!({"command":"help","intent":"xyzzy"}));
     assert_eq!(unknown["result"]["techniques"], json!([]));
     assert_eq!(initial, session.state());
+    drop(session);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn curved_cage_guidance_is_discoverable() {
+    let mut document = atk_mesh::Document::empty();
+    for intent in ["build a draped cloak", "loft a deforming limb", "loft warped quads for a panel"] {
+        let result = document.execute(json!({"command":"help","intent":intent})).unwrap();
+        let read = &result["techniques"][0]["read"];
+        assert_eq!(read["topic"], "loft-topology", "{intent}");
+        let page = document.execute(read.clone()).unwrap();
+        let text = page["text"].as_str().unwrap();
+        assert!(text.contains("warped_quads") && text.contains("strain"));
+    }
+    for topic in ["character-construction", "joint-deformation-topology", "vehicle-body-surfacing"] {
+        let page = document.execute(json!({"command":"help","topic":topic})).unwrap();
+        assert!(page["text"].as_str().unwrap().contains("loft-topology"), "{topic}");
+    }
+}
+
+#[test]
+fn character_briefs_and_transition_studies() {
+    let mut document = atk_mesh::Document::empty();
+    for (intent, topic) in [
+        ("build a bald man in underwear for a military shooter", "character-construction"),
+        ("build a human man character for a military shooter masculine and bauld", "character-construction"),
+        ("make a stylised female adventurer", "character-construction"),
+        ("create a muscular fantasy creature", "character-construction"),
+        ("make an articulated humanoid robot", "character-construction"),
+        ("create a realistic human head", "anatomical-edge-flow"),
+        ("animate a walking character", "motion-authoring"),
+    ] {
+        let result = document.execute(json!({"command":"help","intent":intent})).unwrap();
+        assert_eq!(result["techniques"][0]["read"]["topic"], topic, "{intent}");
+    }
+    let result = document.execute(json!({"command":"help","intent":"a the with for"})).unwrap();
+    assert_eq!(result["techniques"], json!([]));
+
+    for topic in ["character-construction", "character-proportions", "hands-and-feet", "body-anatomical-edge-flow", "joint-deformation-topology"] {
+        let page = document.execute(json!({"command":"help","topic":topic})).unwrap();
+        let text = page["text"].as_str().unwrap();
+        assert!(!text.is_empty());
+        if matches!(topic, "body-anatomical-edge-flow" | "joint-deformation-topology") {
+            let study = text.lines().find(|line| line.trim_start().starts_with('{')).unwrap();
+            let request = serde_json::from_str(study).unwrap();
+            let mut study = atk_mesh::Document::empty();
+            let result = study.execute(request).unwrap();
+            assert_eq!(result["topology"]["non_manifold_edges"], 0);
+            assert_eq!(result["topology"]["disconnected_components"], 1, "{}", result["topology"]);
+        }
+    }
+}
+
+#[test]
+fn automatic_cell_guidance_respects_layout_and_opt_out() {
+    let mut construction = atk_mesh::Construction::default();
+    let mut seen = Default::default();
+    for request in [
+        json!({"command":"build_structure","name":"Head","options":{"network":{}}}),
+        json!({"command":"build_structure","name":"Torso","options":{"seed":{}}}),
+        json!({"command":"build_structure","name":"Head","suggestions":false}),
+        json!({"command":"transaction","commit":false,"commands":[{"command":"build_structure","name":"Head"}]}),
+    ] {
+        assert!(!construction.observe(&request));
+    }
+    for (name, topic) in [("Torso", "body-anatomical-edge-flow"), ("Head", "anatomical-edge-flow"), ("Left leg", "edge-networks"), ("Right leg", "joint-deformation-topology")] {
+        assert!(construction.observe(&json!({"command":"build_structure","name":name})));
+        let mut result = json!({});
+        construction.suggest(&mut result, &mut seen);
+        assert_eq!(result["suggestion"]["request"]["topic"], topic);
+    }
+}
+
+#[test]
+fn session_warns_about_head_cells_once_and_links_to_readable_help() {
+    let root = std::env::temp_dir().join(format!("mesh-character-advice-{}", std::process::id()));
+    let mut session = Session::new(root.clone()).unwrap();
+    let build = |name: &str| json!({
+        "command":"build_structure", "name":name,
+        "recipe":{"bounds":[[-1.5,-1.5,-1.5],[1.5,1.5,1.5]],
+                  "parts":[{"kind":"volume","id":"shell","radii":[1,0.9,0.8]}]},
+        "options":{"spacing":0.25}
+    });
+    let first = session.execute(build("Head"));
+    assert_eq!(first["ok"], true, "{first}");
+    let request = &first["result"]["suggestion"]["request"];
+    assert_eq!(request["topic"], "anatomical-edge-flow");
+    let help = session.execute(request.clone());
+    assert_eq!(help["ok"], true);
+
+    let second = session.execute(build("Jaw"));
+    assert_eq!(second["ok"], true);
+    assert_ne!(second["result"]["suggestion"]["request"], *request);
     drop(session);
     std::fs::remove_dir_all(root).unwrap();
 }

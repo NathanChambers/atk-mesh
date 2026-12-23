@@ -21,9 +21,9 @@ fn axis(request: &Value) -> Result<usize, String> {
         None => "Y",
     };
     match value {
-        "X" => Ok(0),
-        "Y" => Ok(1),
-        "Z" => Ok(2),
+        "X" | "x" => Ok(0),
+        "Y" | "y" => Ok(1),
+        "Z" | "z" => Ok(2),
         _ => Err("axis must be X, Y or Z".into()),
     }
 }
@@ -548,16 +548,15 @@ pub(super) fn revolve(mesh: &mut Mesh, request: &Value) -> Result<Value, String>
     if !closed_profile && (points[0][0] != 0.0 || points.last().unwrap()[0] != 0.0) {
         return Err("profile endpoints must lie on the axis for a closed solid".into());
     }
-    polygon_triangles(&points)?;
+    let cap_triangles = polygon_triangles(&points)?;
     let area: f64 = (0..points.len())
         .map(|i| {
             points[i][0] * points[(i + 1) % points.len()][1]
                 - points[(i + 1) % points.len()][0] * points[i][1]
         })
         .sum();
-    if area <= 0.0 {
-        return Err("revolve profile must be counterclockwise in radius/height coordinates".into());
-    }
+    // Keep profile order stable for ring and band references in later batch steps.
+    let clockwise = area < 0.0;
     let object = objects::destination_object(mesh, request)?;
     let mut rings = vec![];
     let mut created = BTreeSet::new();
@@ -605,6 +604,9 @@ pub(super) fn revolve(mesh: &mut Mesh, request: &Value) -> Result<Value, String>
             if face.first() == face.last() {
                 face.pop();
             }
+            if clockwise {
+                face.reverse();
+            }
             mesh.add_face(face)?;
         }
         bands.push(json!({"first_face":first,"count":segments}));
@@ -615,9 +617,9 @@ pub(super) fn revolve(mesh: &mut Mesh, request: &Value) -> Result<Value, String>
                 .iter()
                 .map(|ring| ring[if ring.len() == 1 { 0 } else { end }])
                 .collect();
-            for triangle in polygon_triangles(&points)? {
+            for triangle in &cap_triangles {
                 let mut face: Vec<_> = triangle.iter().map(|i| ids[*i]).collect();
-                if end == segments {
+                if (end == segments) != clockwise {
                     face.reverse();
                 }
                 mesh.add_face(face)?;
@@ -634,9 +636,11 @@ pub(super) fn revolve(mesh: &mut Mesh, request: &Value) -> Result<Value, String>
         .iter()
         .map(|ring| json!({"first_vertex":ring[0],"count":ring.len()}))
         .collect();
-    Ok(
-        json!({"object":object,"rings":rings,"bands":bands,"segments":segments,"profile_points":points.len()}),
-    )
+    let mut operation = json!({"object":object,"rings":rings,"bands":bands,"segments":segments,"profile_points":points.len()});
+    if clockwise {
+        operation["winding_corrected"] = json!(true);
+    }
+    Ok(operation)
 }
 
 pub(super) fn polygon_triangles(points: &[[f64; 2]]) -> Result<Vec<[usize; 3]>, String> {

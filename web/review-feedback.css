@@ -1,0 +1,61 @@
+.viewer-modes:has(#review-open:not([hidden])) { grid-template-columns: auto auto auto; width: max-content; }
+#review-open[aria-expanded=true] { color: #9adfce; background: #25443f; }
+#viewer:has(#objects-panel:not([hidden])) #camera-gizmo { visibility: hidden; }
+#review-panel {
+    position: absolute; z-index: 4; top: 76px; bottom: 80px; right: 18px;
+    width: min(316px, 40vw); padding: 16px; overflow: auto; scrollbar-width: thin;
+    color: #eaf0f9; background: #161d27f7; border: 1px solid #425064;
+    box-shadow: 0 14px 36px #0005; border-radius: 12px; font-size: 13px;
+}
+#review-panel [hidden], #review-panel[hidden], #review-open[hidden] { display: none; }
+#review-panel .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+#review-panel form, #review-panel section { display: grid; gap: 10px; margin-top: 14px; }
+#review-panel button { padding: 6px 10px; min-height: 32px; border: 1px solid #475469; border-radius: 6px; background: #273344; color: inherit; font: inherit; cursor: pointer; }
+#review-panel button:hover { background: #364960; }
+#review-panel button[aria-pressed=true] { color: #ffcb88; border-color: #e5a458; }
+#review-panel button.primary { color: #11292a; background: #9adfce; font-weight: 600; }
+#review-panel textarea { resize: vertical; width: 100%; background: #0f151d; color: inherit; font: inherit; padding: 10px; border: 1px solid #425064; border-radius: 6px; }
+#review-panel :is(output,small,[data-time]) { font-variant-numeric: tabular-nums; color: #b3c5dc; }
+#review-panel [role=status] { color: #ffd6a0; margin: 10px 0; }
+#review-panel [data-list] { display: grid; gap: 6px; margin-top: 10px; max-height: 24vh; overflow: auto; }
+#review-panel:has(section:not([hidden])) [data-list] { max-height: 11vh; }
+#review-panel [data-target], #review-panel [data-selection] { color: #b3c5dc; font-size: 12px; }
+#review-panel [data-list] button { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+#review-panel :is(p,[data-target]) { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+#review-panel img, #review-panel input { width: 100%; }
+#review-panel input { accent-color: #9adfce; }
+#review-region { position: absolute; inset: 0; pointer-events: none; touch-action: none; }
+#review-region.drawing { cursor: crosshair; pointer-events: auto; }
+#review-region div { position: absolute; border: 2px solid #ffbe54; background: #ffbe541a; }
+@media(max-width: 760px) {
+    #review-panel { top: 110px; bottom: 12px; right: 8px; width: min(300px, 68vw); }
+}
+#viewer header { grid-template-columns: minmax(0,1fr) auto auto; }
+.workspace button { pointer-events: auto; flex-shrink: 0; }
+#objects-panel { left: 16px; right: auto; width: min(304px, 44%); }
+#hover-name, #selection-actions, #leave-presentation {
+    position: absolute; z-index: 5; border-radius: 8px; color: #ebf2ff;
+    background: #19212ef5; padding: 7px 10px; font-size: 12px; border: 1px solid #45566a;
+}
+#hover-name { pointer-events: none; }
+#selection-actions:not([hidden]) {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 4px; bottom: 84px;
+    left: 50%; transform: translateX(-50%); width: max-content; max-width: 94%;
+}
+#selection-label, #selection-metrics { display: block; max-width: 290px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#selection-metrics { color: #adc4da; }
+#viewer.presenting > :not(#viewport, #leave-presentation), #selection-actions[hidden], #selection-actions button[hidden] { display: none; }
+#leave-presentation { right: 18px; top: 18px; }
+#review-comparison { background: #161d27; color: white; border: 1px solid #536884; border-radius: 10px; }
+#review-comparison::backdrop { background: #090c12db; }
+#review-comparison .pair { position: relative; }
+#review-comparison img { display: block; max-width: 86vw; max-height: 74vh; }
+#review-comparison img + img { position: absolute; inset: 0; }
+#review-comparison input { width: 100%; }
+#review-comparison > div:first-child { display: flex; align-items: center; justify-content: space-between; }
+#review-panel [data-playback]:not([hidden]) { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); width: min(430px, 46vw); background: #161d27; padding: 8px; border-radius: 10px; }
+@media(max-width: 960px) {
+    #viewer header { display: flex; flex-wrap: wrap; gap: 5px; }
+    .workspace { flex: 1; }
+    #review-panel, #objects-panel { top: 118px; }
+}

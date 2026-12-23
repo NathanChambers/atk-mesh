@@ -379,8 +379,11 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
             let translation = request.get("value").map(vector).unwrap_or(Ok([0.0; 3]))?;
             let origin: [f64; 3] =
                 std::array::from_fn(|axis| object.origin[axis] + translation[axis]);
-            let destination =
-                destination_object(mesh, &json!({"name":request["name"],"origin":origin}))?;
+            let name = match request.get("name") {
+                Some(name) => name.clone(),
+                None => Value::String(duplicate_name(mesh, &object.name)),
+            };
+            let destination = destination_object(mesh, &json!({"name":name,"origin":origin}))?;
             let source_faces: Vec<_> = mesh
                 .faces
                 .iter()
@@ -423,7 +426,7 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
                 mesh.primary_collections.insert(destination, primary);
             }
             return Ok(
-                json!({"object":destination,"source_object":id,"vertex_remap":vertices,"face_remap":faces,"translation":translation,"independent_copy":true}),
+                json!({"object":destination,"name":name,"source_object":id,"vertex_remap":vertices,"face_remap":faces,"translation":translation,"independent_copy":true}),
             );
         }
         "object_delete_components" => {
@@ -540,6 +543,17 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         _ => return Err("unknown object command".into()),
     }
     Ok(json!({"object":id}))
+}
+
+fn duplicate_name(mesh: &Mesh, source: &str) -> String {
+    let names: BTreeSet<_> = mesh.objects.values().map(|object| object.name.as_str()).collect();
+    let mut name = format!("{source} Copy");
+    let mut suffix = 2;
+    while names.contains(name.as_str()) {
+        name = format!("{source} Copy {suffix}");
+        suffix += 1;
+    }
+    name
 }
 
 pub(super) fn destination_object(mesh: &mut Mesh, request: &Value) -> Result<u64, String> {

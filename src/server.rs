@@ -264,6 +264,9 @@ fn handle(
         return Ok(());
     }
 
+    if route.get(1) == Some(&"/api/review-feedback") && length > 2 * 1024 * 1024 {
+        return Err("review too large".into());
+    }
     if length > 64 * 1024 * 1024 || (route.get(1) == Some(&"/api/viewer-context") && length > 128 * 1024) {
         return Err("body too large".into());
     }
@@ -369,12 +372,16 @@ fn handle(
             });
             capture_response(result)
         }
-        ["POST", "/api/viewer-context", _] => {
+        ["POST", endpoint @ ("/api/viewer-context" | "/api/review-feedback"), _] => {
             let same_origin = viewer_context::same_origin(stream.peer_addr()?, stream.local_addr()?.port(), host_header, origin);
             let result = if invalid_capture_headers || !same_origin || content_type != "application/json" {
                 Err("Viewer context requests require a local viewer origin and a JSON body".into())
             } else {
                 capture_root(host).and_then(|root| {
+                    if *endpoint == "/api/review-feedback" {
+                        let request = serde_json::from_slice(&body).map_err(|error| error.to_string())?;
+                        return viewer_context::review_feedback::run(root, &request);
+                    }
                     let request = serde_json::from_slice(&body).map_err(|error| error.to_string())?;
                     viewer_context::update(root, request, |session| viewer_context::model_revision(root, session))
                 })
@@ -382,15 +389,26 @@ fn handle(
             capture_response(result)
         }
         ["GET", "/project-style", _] => {
+            let (pick, query) = match query.strip_prefix("pick=") {
+                Some(value) => {
+                    let (id, rest) = value.split_once('&').unwrap_or((value, ""));
+                    (Some(id), rest)
+                }
+                None => (None, query),
+            };
+            let resolve = |directory: &std::path::Path| match pick {
+                Some(id) => atk_render::mesh_preview(directory, &decode_query(id, "shader selection")?),
+                None => atk_render::mesh_style(directory),
+            };
             let result = match &*host {
                 WorkspaceHost::Editor { session, .. } => session.workspace()
                     .ok_or_else(|| "missing workspace".to_string())
-                    .and_then(atk_render::mesh_style),
+                    .and_then(resolve),
                 WorkspaceHost::Viewer { root, .. } => parse_workspace_query(query)
                     .and_then(|workspace| host.project_file(workspace.as_deref()))
                     .and_then(|(_, directory, _)| {
                         if directory.ancestors().nth(3).is_some_and(|p| p.starts_with(root.as_path())) {
-                            atk_render::mesh_style(&directory)
+                            resolve(&directory)
                         } else {
                             Ok(Value::Null)
                         }
@@ -493,7 +511,7 @@ fn handle(
             }
         }
         [method, path, _] if is_workspace_route(method, path) => {
-            let response = workspace_route(host, path, query, &body, updates);
+            let response = workspace_route(host, path, query, &body, updates, has_origin);
             match response {
                 Ok((status, value)) => (status, "application/json", value.to_string()),
                 Err(error) => (
@@ -552,12 +570,16 @@ fn viewer_asset(path: &str) -> (u16, &'static str, String) {
         "/renderer.js" => {
             let module = include_str!("../web/renderer.js")
                 .replace("/* atk-surfaces */", &atk_render::viewer_surfaces())
+                .replace("/* atk-dispatch */", &atk_render::viewer_dispatch())
                 .replace("/* atk-presets */[]", &json!(atk_render::PRESETS).to_string());
             return (200, "text/javascript", module);
         }
         "/geometry.js" => ("text/javascript", include_str!("../web/geometry.js")),
         "/animation.js" => ("text/javascript", include_str!("../web/animation.js")),
         "/viewer-captures.js" => ("text/javascript", include_str!("../web/viewer-captures.js")),
+        "/inspection.js" => ("text/javascript", include_str!("../web/inspection.js")),
+        "/review-feedback.js" => ("text/javascript", include_str!("../web/review-feedback.js")),
+        "/review-feedback.css" => ("text/css", include_str!("../web/review-feedback.css")),
         "/viewer-captures.css" => ("text/css", include_str!("../web/viewer-captures.css")),
         "/objects.js" => ("text/javascript", include_str!("../web/objects.js")),
         "/viewer.css" => ("text/css", include_str!("../web/viewer.css")),
@@ -638,11 +660,15 @@ fn workspace_route(
     query: &str,
     body: &[u8],
     updates: &ViewerUpdates,
+    has_origin: bool,
 ) -> Result<(u16, Value), String> {
     let workspace = parse_workspace_query(query)?;
     let workspace = workspace.as_deref();
     if matches!(path, "/command" | "/command/debug") {
         let request = serde_json::from_slice::<Value>(body).map_err(|error| error.to_string())?;
+        if has_origin && request["command"] == "review_feedback" {
+            return Err("Use the local review panel for browser feedback".into());
+        }
         if let WorkspaceHost::Viewer { root, .. } = host {
             if let Some(result) = viewer_context::run(root, &request, |session| viewer_context::model_revision(root, session)) {
                 return Ok((200, json!({"ok":true,"result":result?})));
@@ -752,7 +778,7 @@ fn execute_batch(session: &mut Session, commands: Vec<Value>, snapshots: bool, o
     let preview_summary = options["preview_summary"] == true && !summary && !snapshots && count > 1
         && commands[count] == json!({"command":"query_mesh","kind":"objects"})
         && commands[count + 1]["command"] == "capture"
-        && commands[..count].iter().all(|step| Session::supports_summary(step) && step.get("as").is_none());
+        && commands[..count].iter().all(|step| Session::supports_preview_summary(step) && step.get("as").is_none());
     if preview_summary && defer && let Some(mut output) = session.run_summary_edits(&commands[..count]) {
         output["result"] = session.batch_summary();
         if output["ok"] == true {
@@ -787,8 +813,13 @@ fn execute_batch(session: &mut Session, commands: Vec<Value>, snapshots: bool, o
     }
     let mut replies = Vec::with_capacity(commands.len());
     let mut bindings = atk_mesh::composition::Bindings::default();
+    let mut queries = Vec::new();
     for command in commands {
+        let keep_query = summary && command["command"] == "query_mesh";
         let mut reply = session.batch_step(command, &mut bindings, defer);
+        if keep_query && reply["ok"] == true {
+            queries.push(replies.len());
+        }
         if snapshots {
             reply["debug_state"] = session.state();
         }
@@ -803,6 +834,9 @@ fn execute_batch(session: &mut Session, commands: Vec<Value>, snapshots: bool, o
     let mut output = json!({"ok":success});
     if !success {
         output["failed_command"] = json!(replies.len());
+    }
+    if success && !queries.is_empty() {
+        output["queries"] = Value::Array(queries.into_iter().map(|index| json!({"step":index + 1,"result":replies[index]["result"].take()})).collect());
     }
     if preview_summary && success {
         output["completed"] = json!(count);
@@ -819,6 +853,9 @@ fn finish_batch(session: &Session, mut output: Value, revision: u64, defer: bool
         output["ok"] = json!(false);
         output["error"] = json!(error.to_string());
         output["persistence"] = json!({"project_saved":false,"revision":session.revision(),"revision_changed_in_memory":true});
+    }
+    if options["preview_spatial"] == true && revision != session.revision() && output["ok"] == true {
+        output["spatial"] = session.preview_spatial();
     }
     if options["summary"] == true {
         output["result"] = session.batch_summary();

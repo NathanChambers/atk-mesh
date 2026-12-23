@@ -13,11 +13,17 @@ Prefer direct atk-mesh MCP calls. Use `list_workspaces` if the session is unknow
 
 Search `help` with an `intent` and follow the most relevant `read` request. Continue with `next_offset` until null. Use `mesh_schema` for command parameters.
 
-Before choosing individual edits, look up the task in native help. For a local command reference, search the corresponding heading.
+Follow applicable curated workflows as procedures. Use reference entries for syntax and examples for illustration. If a step cannot apply, explain the constraint and preserve its purpose. Before choosing individual edits, look up the task in native help. Follow the recommended construction method for each major region. Prove the hardest transition in shaded and topology views before repeating it. If a native attempt fails or the brief requires another approach, record why and check the replacement against the same criteria. For a local command reference, search the corresponding heading.
 
 | Task | Help topic | Reference heading |
 |---|---|---|
+| Loft curved cloth, limbs or panels for deformation or subdivision | `loft-topology` | Loft topology |
+| Build a figure or game character | `character-construction` | Character construction |
+| Build a face or portrait | `anatomical-edge-flow` | docs/anatomical-edge-flow.md |
+| Critique the first complete pass before delivery | `critical-review` | Critical review |
+| Process project review comments, annotations and recordings | `review-feedback` | Review feedback |
 | Infer scope, style and completion criteria from a brief | `modelling-intent` | Modelling intent |
+| Design a hard-surface blockout or primary forms | `primary-form-blockout` | Primary form blockout |
 | Decide how a product is made and where detail matters | `construction-and-feature-importance` | Construction and feature importance |
 | Construct a continuous fuselage, fairing or hull and check joins before repeating parts | `vehicle-body-surfacing` | Vehicle body surfacing |
 | Adjust adjoining panels, arches or seams | `linked-panel-controls` | Linked panel controls |
@@ -26,7 +32,9 @@ Before choosing individual edits, look up the task in native help. For a local c
 
 ## Complete hard-surface assets
 
-Read `modelling-intent` and `reference-modelling-workflow` before choosing topology. Default to a complete object within scope. For manufactured objects use `construction-and-feature-importance` to plan and check the visible interfaces.
+Read `modelling-intent` and `reference-modelling-workflow` before choosing topology. Keep every explicit outcome in the expanded finished-asset brief with `intent` (also in offline recipes). Reuse it on resume and at critical review. Default to a complete object within scope. For manufactured objects use `construction-and-feature-importance` to plan and check the visible interfaces.
+
+Before delivery, once the assembled asset passes routine checks, open `critical-review` with the finished captures in view. Follow its completion test against the original request. Continue through correctable gaps, including changing approach when necessary.
 
 ## Execute
 
@@ -42,6 +50,6 @@ For hand-painted assets project each fitting separately. Use Materials painted r
 
 ## Project styles
 
-New models open in Project style with simple_lit as the fallback. Saved camera and render choices take precedence. Legacy files keep their original view and standard_pbr fallback. Use material_source with style_only true and the current mesh revision to read default_shader, preset slots and the active style. Author styles in atk-materials in the same project. Bindings resolve by texture name, with the default for unmatched faces. Use the Project style viewer mode, refocus or reselect to refresh, and compare to Simple Lit, Standard PBR or Painted at the same camera and light. No reimport is needed for shader-only changes. Texture edits still require material_import. Project style is a WebGL viewer option and is independent of offline capture and GLB export.
+New models open in Project style with simple_lit as the fallback. Saved camera and render choices take precedence. Legacy files keep their original view and standard_pbr fallback. Use material_source with style_only true and the current mesh revision to read default_shader, preset slots and the active style. Author styles in atk-materials in the same project. Bindings resolve by texture name, with the default for unmatched faces. Open the shader menu in the viewer toolbar. Project default follows the active style. A named style keeps texture bindings and screen effects. A material instance applies its parameters across the mesh, while a custom shader uses graph defaults across the mesh. These choices are saved per workspace and viewer mode without editing Materials. Reopen the menu to refresh available choices. No reimport is needed for shader-only changes. Texture edits still require material_import. Project style is a WebGL viewer option and is independent of offline capture and GLB export.
 
 Check the pass names in the style_only reply. Preview screen effects in Project style. Author and export them through Materials.

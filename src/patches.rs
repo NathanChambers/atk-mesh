@@ -152,7 +152,7 @@ pub(crate) fn write_surface(mesh: &mut Mesh, request: &Value, location: impl Fn(
     Ok(json!({"object":object,"vertices":vertices,"created_vertices":created_vertices,"created_faces":created_faces,"triangle_count":triangles}))
 }
 
-fn validate_surface_face(mesh: &Mesh, face: &[u64]) -> Result<(), String> {
+pub(super) fn validate_surface_face(mesh: &Mesh, face: &[u64]) -> Result<(), String> {
     let normal = normals::face(mesh, face);
     for i in 0..face.len() {
         let a = mesh.vertices[&face[i]];

@@ -74,6 +74,7 @@ inspect_structure
 inspect_topology
 inspect_uv
 inspect_volume
+intent
 intersection_allow
 landmark_remove
 landmark_set
@@ -150,6 +151,7 @@ replay
 resource_add
 retopologize
 review_define
+review_feedback
 review_run
 review_update
 revolve

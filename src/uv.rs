@@ -2,6 +2,7 @@ use crate::{Mesh, base64};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub(crate) const MAX_TEXTURE_SIDE: usize = 4096;
 pub(crate) const MAX_TEXTURE_PIXELS: usize = MAX_TEXTURE_SIDE * MAX_TEXTURE_SIDE;
@@ -121,7 +122,7 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
     }
     if command == "texture_settings" {
         let name = request["texture"].as_str().ok_or("texture is required")?;
-        let texture = mesh.textures.get_mut(name).ok_or("unknown texture")?;
+        let texture = Arc::make_mut(mesh.textures.get_mut(name).ok_or("unknown texture")?);
         if let Some(filter) = request.get("filter") {
             texture.filter = Some(serde_json::from_value(filter.clone()).map_err(|_| "filter must be nearest or linear")?);
         }
@@ -167,7 +168,7 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         if total + texture.width * texture.height > PROJECT_PIXELS {
             return Err("project textures must not exceed 67108864 pixels in total".into());
         }
-        mesh.textures.insert(name.into(), texture);
+        mesh.textures.insert(name.into(), Arc::new(texture));
         return Ok(json!({"texture":name,"replaced_or_created":true}));
     }
     if command == "texture_remove" {
@@ -515,7 +516,7 @@ pub(super) fn copy_face(
     }
 }
 
-pub(super) fn validate(mesh: &Mesh) -> Result<(), String> {
+pub(super) fn validate(mesh: &Mesh, previous: Option<&Mesh>) -> Result<(), String> {
     for (face, rect) in &mesh.projection_regions {
         if !mesh.faces.contains_key(face) || rect.iter().any(|n| !n.is_finite()) || rect[0]>=rect[2] || rect[1]>=rect[3] {
             return Err("invalid projection region".into());
@@ -549,9 +550,13 @@ pub(super) fn validate(mesh: &Mesh) -> Result<(), String> {
     if invalid_names {
         return Err("texture names must contain 1..128 bytes".into());
     }
-    for texture in mesh.textures.values() {
-        pixels(texture)?;
-        crate::texture_channels::validate(texture)?;
+    for (name, texture) in &mesh.textures {
+        let validated = previous.and_then(|mesh| mesh.textures.get(name));
+        let unchanged = validated.is_some_and(|validated| Arc::ptr_eq(validated, texture));
+        if !unchanged {
+            pixels(texture)?;
+            crate::texture_channels::validate(texture)?;
+        }
         total += texture.width * texture.height;
     }
     if total > PROJECT_PIXELS {
@@ -693,7 +698,7 @@ pub(super) fn capture(mesh: &Mesh, request: &Value, revision: u64) -> Result<Val
                 .ok_or("unknown texture")
         })
         .transpose()?;
-    let data = texture.map(pixels).transpose()?;
+    let data = texture.map(|texture| pixels(texture)).transpose()?;
     let mut rgb = vec![0; size * size * 3];
     for y in 0..size {
         for x in 0..size {
@@ -807,5 +812,44 @@ fn line(rgb: &mut [u8], size: usize, a: [f64; 2], b: [f64; 2]) {
             .round()
             .clamp(0.0, (size - 1) as f64) as usize;
         rgb[(y * size + x) * 3..(y * size + x) * 3 + 3].copy_from_slice(&[255, 32, 128]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Document;
+
+    #[test]
+    fn undo_steps_share_textures_until_one_is_edited() {
+        let mut document = Document::default();
+        for name in ["first", "second"] {
+            let pixel = base64::encode(&[10, 20, 30, 255]);
+            document.execute(json!({"command":"texture_define","name":name,"width":1,"height":1,"rgba_base64":pixel})).unwrap();
+        }
+        document.execute(json!({"command":"texture_settings","texture":"first","opacity":0.5})).unwrap();
+
+        let previous = &document.undo.last().unwrap().textures;
+        let current = &document.mesh.textures;
+        assert!(Arc::ptr_eq(&previous["second"], &current["second"]));
+        assert!(!Arc::ptr_eq(&previous["first"], &current["first"]));
+        assert_eq!((previous["first"].opacity, current["first"].opacity), (None, Some(0.5)));
+
+        document.execute(json!({"command":"undo"})).unwrap();
+        assert_eq!(document.mesh.textures["first"].opacity, None);
+    }
+
+    #[test]
+    fn edits_still_reject_a_changed_texture_with_bad_pixels() {
+        let mut document = Document::default();
+        let pixel = base64::encode(&[10, 20, 30, 255]);
+        document.execute(json!({"command":"texture_define","name":"paint","width":1,"height":1,"rgba_base64":pixel})).unwrap();
+        let previous = document.mesh.clone();
+        assert!(validate(&document.mesh, Some(&previous)).is_ok());
+
+        let texture = document.mesh.textures.get_mut("paint").unwrap();
+        Arc::make_mut(texture).rgba_base64 = base64::encode(&[1, 2, 3]);
+        assert!(validate(&document.mesh, Some(&previous)).is_err());
+        assert!(validate(&document.mesh, None).is_err());
     }
 }

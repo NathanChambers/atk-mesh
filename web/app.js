@@ -1,4 +1,6 @@
 import { viewerCaptures } from './viewer-captures.js';
+import { inspection } from './inspection.js';
+import { still, reviewFeedback } from './review-feedback.js';
 import { ModelViewer } from './renderer.js';
 import { ObjectInspector } from './objects.js';
 import { createAnimationSampler } from './animation.js';
@@ -135,7 +137,8 @@ function viewerSnapshot() {
         grid: viewer.grid,
         turntable: viewer.turntable,
         viewerMode,
-        renderModes,
+        renderModes: { ...renderModes },
+        studio: { lightDirection: viewer.lightDirection, exposure: viewer.exposure, environmentIntensity: viewer.environmentIntensity },
         hiddenObjects: [...viewer.hiddenObjects].sort(),
         selectedObjects: [...inspector.selectedObjects].sort(),
         objectsOpen: element('objects-panel').hidden === false,
@@ -173,6 +176,13 @@ function restoreWorkspaceView() {
 }
 
 function applyViewerView(state) {
+    for (const control of document.querySelectorAll('[data-studio]')) {
+        const value = state?.studio?.[control.dataset.studio];
+        if (Number.isFinite(value)) {
+            control.value = value;
+            control.dispatchEvent(new Event('input'));
+        }
+    }
     if (state === null || typeof state !== 'object') { return; }
 
     viewer.restoreCamera(state.camera);
@@ -186,7 +196,7 @@ function applyViewerView(state) {
     const modes = new Set([...document.querySelectorAll('[data-render-mode]')].map(button => button.dataset.renderMode));
     for (const name of Object.keys(renderModes)) {
         const mode = state.renderModes?.[name];
-        if (modes.has(mode)) { renderModes[name] = mode; }
+        if (modes.has(mode) || isShaderOverride(mode)) { renderModes[name] = mode; }
     }
     for (const name of Object.keys(rigDisplay)) {
         const enabled = state.rigDisplay?.[name];
@@ -351,29 +361,91 @@ function advanceAnimation(seconds) {
     showAnimationFrame();
 }
 
+const shaderPicker = element('shader-picker');
+const shaderOptions = element('shader-options');
 let styleRequest = 0;
+let projectLabel = 'Project default';
+
+function isShaderOverride(mode) {
+    return typeof mode === 'string' && /^(style|instance|shader):[a-zA-Z0-9_.-]{1,80}$/.test(mode);
+}
+
+function updateShaderLabel(mode) {
+    const label = element('shader-label');
+    let title = '';
+    for (const button of document.querySelectorAll('#shader-picker [data-render-mode], #shader-picker [data-pick]')) {
+        const active = (button.dataset.pick ?? button.dataset.renderMode) === mode;
+        button.setAttribute('aria-pressed', String(active));
+        if (active) { title = mode === 'style' ? projectLabel : button.textContent; }
+    }
+    if (isShaderOverride(mode)) { title = mode.split(':')[1]; }
+    label.textContent = title || 'Shader';
+    shaderPicker.toggleAttribute('data-active', Boolean(title));
+    const summary = shaderPicker.querySelector('summary');
+    summary.title = title ? 'Shader: ' + title : 'Choose shader';
+    summary.setAttribute('aria-label', summary.title);
+}
+
+function showShaderOptions(data) {
+    projectLabel = data.active || (viewer.defaultSurface === 17 ? 'Simple Lit' : 'Standard PBR');
+    shaderPicker.querySelector('[data-render-mode="style"]').textContent = 'Project default · ' + projectLabel;
+    const options = [];
+    for (const [kind, heading, names] of [
+        ['style', 'Project styles', data.styles],
+        ['instance', 'Material instances', data.instances],
+        ['shader', 'Custom shaders', data.shaders]
+    ]) {
+        if (!names?.length) { continue; }
+        const group = document.createElement('span');
+        group.className = 'shader-heading';
+        group.textContent = heading;
+        options.push(group);
+        for (const name of names) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.dataset.pick = kind + ':' + name;
+            button.textContent = name;
+            options.push(button);
+        }
+    }
+    shaderOptions.replaceChildren(...options);
+    updateShaderLabel(renderModes[viewerMode]);
+}
+
 window.addEventListener('focus', () => {
-    if (viewer?.displayMode === 'style') { refreshStyle(); }
+    if (viewer?.displayMode === 'style' || shaderPicker.open) { refreshStyle(); }
 });
 async function refreshStyle() {
     const ticket = ++styleRequest;
+    const mode = renderModes[viewerMode];
+    const pick = isShaderOverride(mode) ? mode : mode === 'style' ? 'project' : 'catalog';
+    const params = new URLSearchParams({ pick });
+    if (workspaceTarget !== null) { params.set('workspace', workspaceTarget); }
     try {
-        const { result } = await checkedJson(await fetch('/project-style' + workspaceQuery, { cache: 'no-store' }));
-        if (ticket !== styleRequest || viewer.displayMode !== 'style') { return; }
-        viewer.setStyle(result);
-        const button = document.querySelector('[data-render-mode="style"]');
-        button.textContent = result ? 'Style: ' + result.name : viewer.defaultSurface === 17 ? 'Project style (Simple Lit)' : 'Project style (PBR)';
+        const { result } = await checkedJson(await fetch('/project-style?' + params, { cache: 'no-store' }));
+        if (ticket !== styleRequest) { return; }
+        const data = result ?? { program: null };
+        if (pick !== 'catalog') { viewer.setStyle(data.program); }
+        showShaderOptions(data);
     } catch (error) {
-        if (ticket !== styleRequest || viewer.displayMode !== 'style') { return; }
-        element('notice').textContent = 'Project style: ' + error.message;
+        if (ticket !== styleRequest) { return; }
+        if (isShaderOverride(mode)) {
+            selectRenderMode('style');
+        } else if (mode === 'style') {
+            viewer.setStyle(null);
+        }
+        element('notice').textContent = 'Shader: ' + error.message;
         element('notice').hidden = false;
     }
 }
 
 function selectRenderMode(mode) {
+    ++styleRequest;
     renderModes[viewerMode] = mode;
-    viewer.displayMode = mode;
-    if (mode === 'style') { refreshStyle(); }
+    viewer.displayMode = isShaderOverride(mode) ? 'style' : mode;
+    if (document.body) element('active-mode').textContent = mode === 'shaded' ? 'Neutral clay' : mode.replaceAll('_', ' ');
+    updateShaderLabel(mode);
+    if (viewer.displayMode === 'style') { refreshStyle(); }
     viewer.dirty = true;
     const debug = element('debug-views');
     let debugActive = false;
@@ -411,12 +483,16 @@ function setConnection(connected) {
 }
 
 function showState(state, fileKey = null) {
-    const nextGeometryKey = fileKey ?? JSON.stringify([state.mesh.vertices, state.mesh.faces, state.mesh.objects, state.mesh.flat_faces, state.mesh.collections, state.mesh.primary_collections, state.mesh.uvs, state.mesh.textures, state.mesh.face_textures, state.mesh.vertex_colors, state.mesh.rig, state.mesh.form_guides]);
+    const nextGeometryKey = fileKey ?? JSON.stringify([state.mesh.vertices, state.mesh.faces, state.mesh.objects, state.mesh.flat_faces, state.mesh.panel_normals, state.mesh.collections, state.mesh.primary_collections, state.mesh.uvs, state.mesh.textures, state.mesh.face_textures, state.mesh.vertex_colors, state.mesh.rig, state.mesh.form_guides]);
     if (nextGeometryKey !== geometryKey) {
         const firstLoad = geometryKey === null;
         viewer.setMesh(state.mesh);
         if (firstLoad) {
+            ++styleRequest;
             viewer.setStyle(null);
+            shaderOptions.replaceChildren();
+            projectLabel = 'Project default';
+            renderModes.animation = 'vertex_color_shaded';
             renderModes.mesh = state.mesh.default_shader ? 'style' : 'shaded';
             if (workspace === null) { selectRenderMode(renderModes[viewerMode]); }
         }
@@ -431,7 +507,7 @@ function showState(state, fileKey = null) {
     const vertexCount = Object.keys(state.mesh.vertices).length;
     const faceCount = Object.keys(state.mesh.faces).length;
     const objectCount = Object.keys(state.mesh.objects || {}).length;
-    element('statistics').textContent = `${objectCount} objects · ${vertexCount.toLocaleString()} vertices · ${faceCount.toLocaleString()} faces`;
+    element('statistics').textContent = `${objectCount} objects · ${vertexCount.toLocaleString()} vertices · ${faceCount.toLocaleString()} faces · ${viewer.groups?.reduce((sum, group) => sum + group.count / 3, 0).toLocaleString()} tris`;
 }
 
 async function readJson(path, options) {
@@ -714,7 +790,9 @@ function initialize() {
         return;
     }
     inspector = new ObjectInspector(viewer);
-    captures = viewerCaptures({ tool: 'atk-mesh', capture: captureContext, restore: restoreCapture });
+    captures = viewerCaptures({ tool: 'atk-mesh', capture: captureContext, restore: restoreCapture, thumbnail: () => still(viewer, null, 180) });
+    const review = workspaceTarget !== null && reviewFeedback(viewer, inspector, captureContext, applyViewerView);
+    if (document.body) inspection(viewer, inspector, review || null);
     const updateCameraGizmo = setupCameraGizmo();
     viewer.onAnimationFrame = seconds => {
         updateCameraGizmo();
@@ -793,6 +871,16 @@ function initialize() {
     for (const button of document.querySelectorAll('[data-viewer-mode]')) {
         button.addEventListener('click', () => selectViewerMode(button.dataset.viewerMode));
     }
+    shaderPicker.addEventListener('toggle', () => {
+        if (shaderPicker.open) { refreshStyle(); }
+    });
+    shaderOptions.addEventListener('click', event => {
+        const choice = event.target.closest('[data-pick]');
+        if (!choice) { return; }
+        selectRenderMode(choice.dataset.pick);
+        shaderPicker.open = false;
+        shaderPicker.querySelector('summary').focus();
+    });
     const disclosures = document.querySelectorAll('.toolbar-disclosure');
     for (const button of document.querySelectorAll('[data-render-mode]')) {
         button.addEventListener('click', () => {

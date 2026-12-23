@@ -19,6 +19,21 @@ fn task_words_find_panel_and_component_workflows() {
 }
 
 #[test]
+fn primary_forms_are_discoverable_before_detailing() {
+    let mut doc = atk_mesh::Document::empty();
+    for brief in ["blockout", "primary forms", "industrial workstation blockout", "rounded primitives"] {
+        let reply = doc.execute(json!({"command":"help","intent":brief})).unwrap();
+        let read = &reply["techniques"][0]["read"];
+        assert_eq!(read["topic"], "primary-form-blockout", "{brief}");
+        let page = doc.execute(read.clone()).unwrap();
+        let text = page["text"].as_str().unwrap();
+        for cue in ["controlling section", "extrude_polygon", "plain shaded", "inspect_defects"] {
+            assert!(text.contains(cue), "{cue}");
+        }
+    }
+}
+
+#[test]
 fn natural_briefs_find_modelling_intent() {
     let mut doc = atk_mesh::Document::empty();
     for brief in ["quick prototype", "low-poly lantern", "game-ready prop", "realistic replica", "low poly game ready"] {
@@ -30,6 +45,24 @@ fn natural_briefs_find_modelling_intent() {
         assert!(text.contains("Default to a complete object"));
         assert!(text.contains("Low-poly describes a construction style"));
         assert!(text.contains("construction-and-feature-importance"));
+    }
+}
+
+#[test]
+fn critical_review_follows_the_brief_and_is_discoverable_directly() {
+    let mut doc = atk_mesh::Document::empty();
+    for topic in ["modelling-intent", "construction-and-feature-importance"] {
+        let page = doc.execute(json!({"command":"help","topic":topic})).unwrap();
+        assert!(page["text"].as_str().unwrap().contains("critical-review"), "{topic}");
+    }
+    for intent in ["critical review", "critique physical credibility"] {
+        let reply = doc.execute(json!({"command":"help","intent":intent})).unwrap();
+        let read = &reply["techniques"][0]["read"];
+        assert_eq!(read["topic"], "critical-review");
+        let page = doc.execute(read.clone()).unwrap();
+        for cue in ["after correcting assembly errors", "baseline", "exposure", "observable acceptance test", "same camera", "review-only"] {
+            assert!(page["text"].as_str().unwrap().contains(cue), "{cue}");
+        }
     }
 }
 

@@ -276,6 +276,25 @@ fn legacy_stacks_are_portable_and_replacement_is_revision_guarded() {
     let result = session.execute(request);
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(session.state()["mesh"]["textures"]["paint"], texture);
+
+    let mut referenced = texture.clone();
+    let (width, height) = (texture["width"].as_u64().unwrap(), texture["height"].as_u64().unwrap());
+    fs::create_dir(material.join("images")).unwrap();
+    let file = fs::File::create(material.join("images/color.png")).unwrap();
+    let mut encoder = png::Encoder::new(file, width as u32, height as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    let pixels = base64::decode(texture["rgba_base64"].as_str().unwrap()).unwrap();
+    encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+    referenced["rgba_base64"] = json!("file:color.png");
+    referenced["maps"] = json!({"roughness":"file:color.png"});
+    fs::write(material.join("1/snapshot.json"), referenced.to_string()).unwrap();
+    let copy = session.execute(json!({"command":"material_import","name":"copy","session":"cloth","material_revision":1}));
+    assert_eq!(copy["ok"], true, "{copy}");
+    let mut expected = texture.clone();
+    expected["maps"] = json!({"roughness":texture["rgba_base64"]});
+    assert_eq!(session.state()["mesh"]["textures"]["copy"], expected);
+    assert_eq!(session.execute(json!({"command":"undo"}))["ok"], true);
+
     assert_eq!(
         session.state()["mesh"]["face_textures"],
         project["mesh"]["face_textures"]
@@ -285,6 +304,40 @@ fn legacy_stacks_are_portable_and_replacement_is_revision_guarded() {
         session.state()["mesh"]["textures"]["paint"],
         source["image"]
     );
+    drop(session);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn repeated_saves_track_texture_edits_undo_and_missing_files() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("mesh-saves-{}", std::process::id()));
+    let mut session = Session::open_workspace(root.clone()).unwrap();
+    let pixels = |color: [u8; 4]| base64::encode(&color.repeat(4));
+    let define = |name: &str, color| json!({"command":"texture_define","name":name,"width":2,"height":2,"rgba_base64":pixels(color)});
+    let saved = || Session::workspace_value(&root, &fs::read_to_string(root.join("project.json")).unwrap()).unwrap();
+    let steps = [
+        json!({"command":"cube"}),
+        define("paint", [255, 0, 0, 255]),
+        define("other", [0, 255, 0, 255]),
+        json!({"command":"shade_smooth","object":1,"angle":40}),
+        json!({"command":"texture_settings","texture":"paint","opacity":0.5}),
+        define("paint", [0, 0, 255, 255]),
+        json!({"command":"undo"}),
+        json!({"command":"texture_remove","texture":"other"}),
+        define("other", [9, 9, 9, 255]),
+    ];
+    for step in steps {
+        let result = session.execute(step.clone());
+        assert_eq!(result["ok"], true, "{step}: {result}");
+        assert_eq!(saved()["mesh"], session.state()["mesh"], "{step}");
+    }
+
+    for file in fs::read_dir(root.join("textures")).unwrap() {
+        fs::remove_file(file.unwrap().path()).unwrap();
+    }
+    assert_eq!(session.execute(json!({"command":"shade_smooth","object":1,"angle":50}))["ok"], true);
+    assert_eq!(saved()["mesh"], session.state()["mesh"]);
     drop(session);
     fs::remove_dir_all(root).unwrap();
 }

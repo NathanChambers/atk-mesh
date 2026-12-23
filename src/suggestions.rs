@@ -166,6 +166,12 @@ pub(super) fn for_result(
 /// Session-local command evidence. No geometry scan or persistent project state.
 #[derive(Default)]
 pub struct Construction {
+    automatic_builds: usize,
+    anatomical_parts: usize,
+    facial_solids: usize,
+    automatic_face: bool,
+    automatic_body: bool,
+    inspected: bool,
     lofts: usize,
     solids: usize,
     refined: bool,
@@ -188,11 +194,40 @@ impl Construction {
                 }
                 return changed;
             }
+            Some("inspect_loop" | "inspect_edge_flow" | "inspect_patch") => {
+                self.inspected = true;
+                return false;
+            }
+            Some("build_structure") => {
+                let options = &request["options"];
+                if options["network"].is_object() || options["seed"].is_object() {
+                    return false;
+                }
+                self.automatic_builds += 1;
+            }
+            Some("surface_add") => {}
             Some("loft") => self.lofts += 1,
             Some("object_create_box" | "extrude_polygon" | "revolve") => self.solids += 1,
             Some("move_vertices" | "sculpt_stroke" | "sculpt_profile" | "shape_region" | "sculpt_grab") => self.refined = true,
             Some("material_import" | "texture_define" | "texture_import") => self.mapped = true,
             _ => return false,
+        }
+        let name = request["name"].as_str().unwrap_or_default().to_ascii_lowercase();
+        for word in name.split(|c: char| !c.is_ascii_alphabetic()) {
+            match word {
+                "head" | "face" | "nose" | "jaw" | "cheek" | "lips" | "mouth" | "brow" => {
+                    if matches!(request["command"].as_str(), Some("build_structure" | "revolve" | "object_create_box" | "extrude_polygon")) {
+                        self.facial_solids += 1;
+                        self.automatic_face |= request["command"] == "build_structure";
+                    }
+                }
+                "torso" | "pelvis" | "arm" | "leg" | "hand" | "foot" | "thigh" | "shoulder" | "character" => {
+                    self.automatic_body |= request["command"] == "build_structure";
+                }
+                _ => continue,
+            }
+            self.anatomical_parts += 1;
+            break;
         }
         true
     }
@@ -201,6 +236,26 @@ impl Construction {
         if !result.is_object() || result.get("suggestion").is_some() {
             return;
         }
+        let advice = if self.automatic_face && seen.insert("face-flow") {
+            Some(("anatomical-edge-flow", "Check the face before extending the skull. Automatic surface cells do not follow the orbital and muzzle loops. Test a shared cheek in surface_add flow."))
+        } else if self.facial_solids >= 2 && seen.insert("face-flow") {
+            Some(("anatomical-edge-flow", "Several facial solids were built. Trace the lid and lip loops through the cheek before adding separate detail."))
+        } else if self.automatic_body && seen.insert("body-flow") {
+            Some(("body-anatomical-edge-flow", "Automatic surface cells follow a grid. For a deforming character use this volume as a guide and test shared shoulder and hip bands before adding density."))
+        } else if self.automatic_builds >= 2 && seen.insert("cell-layout") {
+            Some(("edge-networks", "Repeated automatic surface builds sample each volume separately. For a continuous skin check the join and consider shared boundary paths."))
+        } else if self.anatomical_parts > 0 && !self.inspected && result["counts"]["faces"].as_u64().unwrap_or(0) >= 4096 && seen.insert("cage-density") {
+            Some(("character-construction", "The mesh already has thousands of faces. Check a sparse joint or cheek study before adding detail."))
+        } else if self.anatomical_parts >= 3 && !self.inspected && seen.insert("check-joints") {
+            Some(("joint-deformation-topology", "Several anatomical regions were built without a recorded loop or patch check. Inspect shared edges at a bend before detailing or subdividing."))
+        } else {
+            None
+        };
+        if let Some((topic, reason)) = advice {
+            result["suggestion"] = json!({"reason":reason,"request":{"command":"help","topic":topic}});
+            return;
+        }
+
         let (reason, intent) = if self.lofts >= 6 && !self.refined && seen.insert("lofts") {
             ("Several lofts share a construction method. Where the silhouette needs asymmetry or folds, try refining the saved surface locally.", "surface refinement")
         } else if self.solids >= 8 && seen.insert("contact") {

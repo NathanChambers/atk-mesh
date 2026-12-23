@@ -91,7 +91,7 @@ pub(super) fn query(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value
         .iter()
         .skip(offset)
         .take(limit)
-        .map(|(&name, counts)| counts.describe(name.map(|s| &mesh.textures[s]), name))
+        .map(|(&name, counts)| counts.describe(name.map(|s| mesh.textures[s].as_ref()), name))
         .collect();
     let bound: usize = groups
         .iter()

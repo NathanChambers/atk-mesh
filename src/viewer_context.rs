@@ -7,6 +7,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+#[path = "review_feedback.rs"]
+pub mod review_feedback;
 
 const TOOL: &str = "atk-mesh";
 const LIVE_SECONDS: u64 = 120;
@@ -152,6 +154,11 @@ pub fn update(
     if bytes.len() > 128 * 1024 {
         return Err("Viewer capture is too large".into());
     }
+    write_capture(&path, &bytes)?;
+    Ok(json!({"id":capture.id,"name":capture.name}))
+}
+
+fn write_capture(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let temporary = path.with_extension(format!(
         "{}-{}.tmp",
         std::process::id(),
@@ -163,7 +170,7 @@ pub fn update(
             .create_new(true)
             .write(true)
             .open(&temporary)?;
-        staging.write_all(&bytes)?;
+        staging.write_all(bytes)?;
         staging.sync_all()?;
         drop(staging);
         fs::rename(&temporary, &path)
@@ -172,7 +179,7 @@ pub fn update(
         let _ = fs::remove_file(&temporary);
         return Err(format!("Write viewer capture: {error}"));
     }
-    Ok(json!({"id":capture.id,"name":capture.name}))
+    Ok(())
 }
 
 fn prune_abandoned(directory: &Path) {
@@ -247,6 +254,7 @@ pub fn list(project: &Path, saved: bool) -> Result<Value, String> {
                 "id":capture.id,
                 "name":capture.name,
                 "session":capture.context["session"],
+                "thumbnail":capture.context["thumbnail"],
                 "mode":capture.context["mode"],
                 "last_interaction_unix_ms":capture.context["last_interaction_unix_ms"],
                 "updated_unix_seconds":capture.updated_unix_seconds,
@@ -309,6 +317,7 @@ pub fn run(
     let command = request["command"].as_str()?;
     let id = request.get("id");
     match command {
+        "review_feedback" => Some(review_feedback::run(project, request)),
         "list_viewer_sessions" => Some(list(project, false)),
         "list_viewer_snapshots" => Some(list(project, true)),
         "viewer_context" | "viewer_snapshot" => {

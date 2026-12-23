@@ -521,6 +521,47 @@ test('material maps bind independently and are released when appearance changes'
     }
 });
 
+test('viewer reports the browser reason when WebGL creation fails', () => {
+    const environment = browserEnvironment();
+    try {
+        const canvas = environment.document.getElementById('viewport');
+        canvas.getContext = () => {
+            const error = new Event('webglcontextcreationerror');
+            error.statusMessage = 'GPU process unavailable';
+            canvas.dispatchEvent(error);
+            return null;
+        };
+        assert.throws(() => new ModelViewer(canvas), /GPU process unavailable/);
+    } finally {
+        environment.restore();
+    }
+});
+
+test('a project style arriving during context loss is compiled on restoration', async () => {
+    const environment = browserEnvironment();
+    const canvas = environment.document.getElementById('viewport');
+    const viewer = new ModelViewer(canvas);
+    try {
+        const loss = new Event('webglcontextlost', { cancelable: true });
+        canvas.dispatchEvent(loss);
+        assert.equal(loss.defaultPrevented, true);
+        const ready = viewer.texturesReady;
+        environment.calls.length = 0;
+        viewer.setMesh(mesh);
+        viewer.setStyle({ revision: 1, source: 'first' });
+        viewer.setStyle({ revision: 2, source: 'latest' });
+        assert.equal(environment.calls.some(([name]) => name === 'compileShader' || name === 'bufferData'), false);
+        canvas.dispatchEvent(new Event('webglcontextrestored'));
+        await ready;
+        assert.equal(viewer.contextLost, false);
+        assert.ok(environment.calls.some(([name, , source]) => name === 'shaderSource' && source.includes('latest')));
+        assert.ok(environment.calls.some(([name]) => name === 'bufferData'));
+    } finally {
+        viewer.dispose();
+        environment.restore();
+    }
+});
+
 test('viewer fetches PNGs once, closes decoded images and ignores stale uploads', async () => {
     const environment = browserEnvironment();
     const requests = [];

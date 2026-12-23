@@ -276,7 +276,7 @@
           "type": "object",
           "properties": {
             "compact": {"type":"boolean","description":"Return shared result fields once in common_result."},
-            "summary": {"type":"boolean","description":"Return completed count, revision, counts and validation for mold_panel, extrude_polygon, object_profile, object_instance, object_move, object_rotate, object_scale, revolve, sweep, object_create_box, object_add_box, uv_project, texture_assign, texture_assign_many and material_import. Pair with save_once for one inspection."},
+            "summary": {"type":"boolean","description":"Return completed count, revision, counts and validation for mold_panel, extrude_polygon, object_profile, object_instance, object_move, object_rotate, object_scale, revolve, sweep, object_create_box, object_add_box, uv_project, texture_assign, texture_assign_many, material_import, object_duplicate and vertex_color_set. query_mesh results appear in queries by one-based step."},
             "save_once": {"type":"boolean","description":"Save successful edits together at batch exit, including on step failure. Debug sessions still save per step."},
             "commands": {
               "type": "array",
@@ -453,10 +453,11 @@
       },
       {
         "name": "capture",
-        "description": "Render the scene. Orthographic pixels per world unit = zoom * min(width/800, height/600). Center is a world XYZ point. Supports visibility, guides and diagnostics.",
+        "description": "Y up. Use fit:true to frame visible geometry. Orthographic pixels per world unit = zoom * min(width/800, height/600). Center is a world XYZ point. Supports visibility, guides and diagnostics.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "fit":{"type":"boolean","description":"Frame visible geometry for orthographic captures. Omit center and zoom."},
             "sheet":{"type":"object","description":"Pose sheet or animated WebP. Auto-fits all frames unless center or zoom is supplied. Width and height apply per frame.","properties":{"animated":{"type":"boolean"},"speed":{"type":"number"},"support":{"type":"boolean"},"curve":{"type":"string"},"compare":{"type":"string"},"frames":{"type":"integer"},"columns":{"type":"integer"},"start":{"type":"number"},"end":{"type":"number"},"onion":{"type":"boolean"},"trails":{"type":"array","items":{"type":"string"}}}},
             "light_direction": {"type":"number","default":128,"description":"Material key direction in degrees in the XY plane"},
             "environment_intensity": {"type":"number","minimum":0,"maximum":3,"default":0.5},
@@ -1724,7 +1725,7 @@
               "type": "boolean"
             },
             "closed": {},
-            "side_faces": {"type":"string","enum":["quads","triangles"]},
+            "side_faces": {"type":"string","enum":["quads","warped_quads","triangles"],"description":"For cloth and subdivision cages use warped_quads to keep convex projected spans in continuous rows. Default quads require planar spans."},
             "side_diagonal": {"type":"string","enum":["forward","backward"]},
             "ellipses": {
               "type":"object","required":["axis","sides","stations"],
@@ -2155,7 +2156,7 @@
       },
       {
         "name": "object_duplicate",
-        "description": "Source object, unique destination name, optional translation value:[x,y,z]. Independent copy preserving face winding, smoothing and flat-face overrides; translates the source pivot with the geometry.",
+        "description": "Independent copy of object. Omit name for a unique copy name or give a unique name. Optional value:[x,y,z] translates geometry and pivot. Preserves winding, smoothing and flat-face overrides.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2175,8 +2176,7 @@
             }
           },
           "required": [
-            "object",
-            "name"
+            "object"
           ]
         }
       },
@@ -3380,7 +3380,7 @@
       },
       {
         "name": "revolve",
-        "description": "Name or destination object, profile:[[radius,height],...], segments:8..512. Optional axis (X/Y/Z, default Y), center, origin, start and sweep in degrees (0 < sweep <= 360), closed_profile.",
+        "description": "Y up. Axis X/Y/Z (case insensitive). Name or object, segments 8..512, profile [[radius,height],...]. Either winding (counterclockwise preferred). Ring order preserved. Solid: radius 0 at both ends. Off-axis loop: closed_profile:true.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -4589,10 +4589,12 @@
       },
       {
         "name": "vertex_color_set",
-        "description": "Set per-vertex RGB values, or apply one RGB value to a list of vertex IDs.",
+        "description": "RGB color [0..1] with object ID (all), vertices, selection:true or ranges [{first_vertex,count}]. For revolve as body use ranges:[{\"ref\":\"body.rings.1\"}] (zero-based). Or values per vertex. Object limits all targets. Max 4096.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "selection": {"const":true},
+            "ranges": {"type":"array","minItems":1,"items":{"type":"object","required":["first_vertex","count"],"properties":{"first_vertex":{"type":"integer","minimum":1},"count":{"type":"integer","minimum":1,"maximum":4096}}}},
             "color": {
               "type": "array",
               "items": {

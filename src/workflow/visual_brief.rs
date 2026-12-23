@@ -110,7 +110,7 @@ impl Brief {
         let follow_up = json!({"command":"visual_brief","action":"status"});
         if self.is_empty() {
             return Some(
-                json!({"kind":"missing_brief","message":"Optional for handoff or later review. Skip saving checks when the current brief is sufficient.","follow_up":follow_up}),
+                json!({"kind":"missing_brief","message":"Infer the finished asset from the request. Save a subject-specific intent for review or handoff.","follow_up":{"command":"intent"}}),
             );
         }
         let mut review = Vec::new();

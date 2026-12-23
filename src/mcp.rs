@@ -78,6 +78,12 @@ pub fn batch_commands(arguments: &Value) -> Result<&[Value], String> {
     if !(1..=1024).contains(&commands.len()) || commands.iter().any(|command| !command["command"].as_str().is_some_and(|name| !name.is_empty())) {
         return Err("Expected 1 to 1024 native command objects".into());
     }
+    for (index, step) in commands.iter().enumerate() {
+        let name = step["command"].as_str().unwrap();
+        if name.contains('{') {
+            return Err(format!(r#"Step {}: command is the name only. Put fields beside it, e.g. {{"command":"object_move","object":1,"value":[0,1,0]}}"#, index + 1));
+        }
+    }
     Ok(commands)
 }
 
@@ -123,7 +129,9 @@ fn extract_images(value: &mut Value, content: &mut Vec<Value>) {
 fn inline_capture(name: &str, args: &mut Value) {
     if matches!(name, "capture" | "capture_uv" | "inspect_section") {
         if let Some(fields) = args.as_object_mut() {
-            fields.entry("response").or_insert(json!("full"));
+            if !fields.contains_key("response") || fields["response"] == "compact" {
+                fields.insert("response".into(), json!("full"));
+            }
         }
     } else if matches!(name, "batch" | "mesh_edit") {
         if let Some(steps) = args.get_mut("commands").and_then(Value::as_array_mut) {

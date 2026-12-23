@@ -51,6 +51,13 @@ pub(crate) fn native_tools() -> &'static [Value] {
             tool("list_viewer_sessions", "List active tabs scoped to the mesh project.", json!({"type":"object"})),
             tool("viewer_context", "Read a tab's current camera, selection and view state. Specify its ID when several tabs are open.", json!({"type":"object","properties":{"id":{"type":"string"}}})),
             tool("list_viewer_snapshots", "List saved mesh viewer snapshots.", json!({"type":"object"})),
+            tool("review_feedback", "Project review queue. List or get context, claim a queued comment, then submit a note for reviewer approval. Changes require id and current version. Use --project or the project viewer.", json!({
+                "type":"object","required":["action"],"properties":{
+                    "action":{"enum":["list","get","claim","release","submit","accept","reopen","reply"]},
+                    "session":{"type":"string"},"status":{"type":"string"},"id":{"type":"string"},
+                    "version":{"type":"integer"},"note":{"type":"string"},"media":{"type":"boolean"}
+                }
+            })),
             tool("viewer_snapshot", "Read a saved mesh viewer snapshot by its ID.", json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"]})),
         ]);
         tools.extend(crate::cage::tools());
@@ -67,6 +74,8 @@ pub(crate) fn native_tools() -> &'static [Value] {
         tools.push(crate::shaping::molded::schema());
         tools.extend(crate::feedback::tools());
         tools.extend(crate::workflow::resource_tools());
+        tools.push(tool("intent", "Read the finished asset brief. Supply a reasoned description to replace it, or empty text to clear it.",
+            json!({"type":"object","properties":{"description":{"type":"string"}}})));
         tools.push(crate::workflow::visual_brief::tool());
         tools.extend(crate::reconstruction::tools());
         tools.push(crate::help::tool());
@@ -119,11 +128,14 @@ pub fn primitive_commands(query: &str) -> Vec<&'static str> {
     if general || has(&["box", "boxes", "cuboid", "block"]) {
         commands.push("object_create_box");
     }
-    if general || has(&["cylinder", "cylinders", "cylindrical", "dial", "knob", "knobs", "cone", "lathe"]) {
+    if general || has(&["cylinder", "cylinders", "cylindrical", "dial", "knob", "knobs", "cone", "lathe", "revolve", "revolved", "rotational"]) {
         commands.push("revolve");
     }
     if general || has(&["pipe", "tube", "cable", "hose", "wire"]) {
         commands.push("sweep");
+    }
+    if !has(&["material", "texture", "shader", "clear", "query", "shade"]) && has(&["paint", "painting", "color", "colour", "colors", "colours", "colored", "coloured"]) {
+        commands.push("vertex_color_set");
     }
     commands
 }

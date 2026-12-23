@@ -33,6 +33,7 @@ pub struct Session {
     snapshot: usize,
     command_id: usize,
     workspace: Option<PathBuf>,
+    saved_textures: std::cell::RefCell<texture_files::SavedTextures>,
     workflow: crate::workflow::Workflow,
     brief_edit_nudged: bool,
     construction: suggestions::Construction,
@@ -118,6 +119,7 @@ impl Session {
             snapshot: 0,
             command_id: 0,
             workspace,
+            saved_textures: Default::default(),
             workflow,
             brief_edit_nudged: false,
             construction: Default::default(),
@@ -139,8 +141,11 @@ impl Session {
     fn write_snapshot(&self, id: usize) -> std::io::Result<()> {
         let path = format!("states/{id}.json");
         if let Some(root) = &self.workspace && self.state.pointer("/mesh/textures").is_some() {
-            let mut state = self.state.clone();
-            texture_files::externalize(root, &mut state["mesh"])?;
+            let mut state = serde_json::Map::new();
+            for (field, value) in self.state.as_object().into_iter().flatten() {
+                let value = if field == "mesh" { self.referenced_mesh(root)? } else { value.clone() };
+                state.insert(field.clone(), value);
+            }
             return self.write(&path, &state);
         }
         self.write(&path, &self.state)
@@ -991,7 +996,17 @@ impl Session {
             mesh: &self.state["mesh"],
             revision: &self.state["revision"],
         };
-        Self::store_project(path, &project)
+        if project.mesh.get("textures").is_none() {
+            return Self::write_json(path, &project);
+        }
+
+        let mesh = self.referenced_mesh(path.parent().unwrap())?;
+        Self::write_json(path, &WorkspaceProject { mesh: &mesh, ..project })
+    }
+
+    fn referenced_mesh(&self, root: &Path) -> std::io::Result<Value> {
+        let mut saved = self.saved_textures.borrow_mut();
+        saved.externalize(root, &self.state["mesh"], &self.document.mesh.textures)
     }
 
     pub fn workspace_value(root: &Path, source: &str) -> std::io::Result<Value> {
@@ -1183,6 +1198,17 @@ impl Session {
         self.document.execute(edit)
     }
 
+    fn intent(&mut self, request: &Value) -> Result<Value, String> {
+        if let Some(value) = request.get("description") {
+            let text = value.as_str().ok_or("intent description must be text")?.trim();
+            let mut workflow = self.workflow.clone();
+            workflow.intent = (!text.is_empty()).then(|| text.to_owned());
+            workflow.save(self.workflow_directory())?;
+            self.workflow = workflow;
+        }
+        Ok(json!({"description": self.workflow.intent}))
+    }
+
     fn visual_brief(&mut self, request: &Value) -> Result<Value, String> {
         use crate::workflow::visual_brief;
         let action = request.get("action").map_or(Some("status"), Value::as_str)
@@ -1230,6 +1256,10 @@ impl Session {
         self.batch_step(request, bindings, false)
     }
 
+    pub fn preview_spatial(&self) -> Value {
+        crate::diagnostics::preview_spatial(&self.document.mesh, self.revision())
+    }
+
     pub fn batch_summary(&self) -> Value {
         let mesh = &self.document.mesh;
         json!({
@@ -1243,11 +1273,18 @@ impl Session {
         if step.get("response").is_some() {
             return false;
         }
+        matches!(step["command"].as_str(), Some("object_duplicate" | "vertex_color_set" | "query_mesh")) || Self::supports_preview_summary(step)
+    }
+
+    pub fn supports_preview_summary(step: &Value) -> bool {
+        if step.get("response").is_some() {
+            return false;
+        }
         matches!(step["command"].as_str(), Some("revolve" | "sweep" | "mold_panel" | "extrude_polygon" | "object_profile" | "object_instance" | "object_move" | "object_rotate" | "object_scale" | "object_create_box" | "object_add_box" | "uv_project" | "texture_assign" | "texture_assign_many" | "material_import"))
     }
 
     pub fn run_summary_edits(&mut self, commands: &[Value]) -> Option<Value> {
-        if self.debug_session || commands.iter().any(|step| !Self::supports_summary(step) || step.get("as").is_some()) {
+        if self.debug_session || commands.iter().any(|step| !Self::supports_summary(step) || step["command"] == "query_mesh" || step.get("as").is_some()) {
             return None;
         }
         let before = self.revision();
@@ -1363,6 +1400,8 @@ impl Session {
             })()
         } else if request["command"] == "model_stage" {
             self.model_stage(&request)
+        } else if request["command"] == "intent" {
+            self.intent(&request)
         } else if request["command"] == "visual_brief" {
             self.visual_brief(&request)
         } else if request["command"] == "export_verify" {
@@ -1476,6 +1515,7 @@ impl Session {
                 || command == "inspect_defects"
                 || command == "query_reviews"
                 || command == "model_stage"
+                || command == "intent"
                 || command == "visual_brief"
                 || command == "query_instance"
                 || command == "query_record"
@@ -1491,7 +1531,17 @@ impl Session {
                 }
             }
         }
-        if full["ok"] == true && (checkpoint || initial_edit) {
+        let resume = request["command"] == "query_mesh" && request["kind"] == "objects"
+            && !self.brief_edit_nudged && request["offset"].as_u64().unwrap_or(0) == 0;
+        if full["ok"] == true && (checkpoint || resume)
+            && let Some(intent) = &self.workflow.intent
+            && let Some(fields) = output["result"].as_object_mut()
+        {
+            fields.insert("modelling_intent".into(), json!(intent));
+        }
+        if full["ok"] == true && (checkpoint || initial_edit)
+            && (self.workflow.intent.is_none() || !self.workflow.visual_brief.is_empty())
+        {
             if let Some(advice) = self.workflow.visual_brief.advice(self.document.revision()) {
                 output["result"]["brief_advice"] = advice;
             }

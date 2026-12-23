@@ -85,8 +85,15 @@ fn offline_build(workspace: &Path, output: &Path, request: Value) -> Result<(), 
 
     let mut document = atk_mesh::Document::empty();
     let count = commands.len();
+    let mut intent = None;
     let mut construction = atk_mesh::Construction::default();
     for (index, command) in commands.into_iter().enumerate() {
+        if command["command"] == "intent" {
+            if let Some(value) = command.get("description") {
+                intent = Some(value.as_str().ok_or("intent description must be text")?.trim().to_owned());
+            }
+            continue;
+        }
         construction.observe(&command);
         document.execute(command).map_err(|error| format!("command {}: {error}", index + 1))?;
     }
@@ -99,6 +106,16 @@ fn offline_build(workspace: &Path, output: &Path, request: Value) -> Result<(), 
     let mut file = std::fs::File::create_new(output)?;
     file.write_all(&bytes)?;
     let mut result = json!({"commands":count,"revision":document.revision(),"bytes":bytes.len()});
+    if let Some(description) = intent.filter(|text| !text.is_empty()) {
+        let mut session = atk_mesh::session::Session::open_workspace(workspace.to_owned())?;
+        let reply = session.execute(json!({"command":"intent","description":description}));
+        if reply["ok"] != true {
+            return Err(reply.to_string().into());
+        }
+        result["modelling_intent"] = reply["result"]["description"].clone();
+    } else {
+        result["brief_advice"] = json!({"kind":"missing_brief","message":"Infer the finished asset from the request. Save a subject-specific intent for review or handoff."});
+    }
     construction.suggest(&mut result, &mut Default::default());
     println!("{}", json!({"ok":true,"result":result}));
     Ok(())
@@ -156,7 +173,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
         println!("\nMesh sculpting: send JSON help with topic \"local-sculpting\" to an editor for move_vertices, sculpt_stroke, and local connectivity checks.");
         println!("\nLocal feedback commands: feedback_submit (kind, summary, goal, observed) and feedback_list (optional kind, limit, before). Run as single JSON requests without an editor. MESH_FEEDBACK_DIR overrides the per-user inbox.");
         println!("\nUse --mcp with --port PORT or --project DIR --session NAME for stdio MCP. Add --compact for interactive modelling with mesh_edit previews. Use --commands for machine-readable help.");
-        println!("Use --project ROOT for local viewer context and snapshot queries, including in stdio MCP.");
+        println!("Use --project ROOT for local viewer context, snapshot queries and review_feedback, including in stdio MCP.");
         return Ok(());
     }
 
@@ -384,7 +401,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
                 println!("{}", json!({"ok":true,"result":result?}));
                 return Ok(());
             }
-            return Err("--project is available for viewer context and snapshot queries".into());
+            return Err("--project is available for viewer context, snapshot queries and review_feedback".into());
         }
         let local = feedback::is_command(&request)
             || request["command"].as_str().is_some_and(atk_mesh::reconstruction::is_local);
@@ -509,7 +526,7 @@ fn execute_mcp_tool(name: &str, arguments: &Value, port: u16, timeout: Option<Du
     }
     let mut request = if name == "batch" {
         let commands = mcp::batch_commands(arguments)?;
-        if ["compact", "save_once", "summary", "preview_summary"].iter().any(|key| arguments.get(key).is_some()) {
+        if ["compact", "save_once", "summary", "preview_summary", "preview_spatial"].iter().any(|key| arguments.get(key).is_some()) {
             mcp::native_command(name, arguments)?
         } else {
             json!(commands)

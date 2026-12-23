@@ -1,4 +1,4 @@
-export function viewerCaptures({ tool, capture, restore }) {
+export function viewerCaptures({ tool, capture, restore, thumbnail }) {
     const button = document.getElementById('snapshots-open');
     if (!button || !document.body) return null;
     const dialog = document.createElement('dialog');
@@ -102,6 +102,13 @@ export function viewerCaptures({ tool, capture, restore }) {
                         await refresh();
                     }),
                 );
+                if (snapshot.thumbnail?.startsWith?.('data:image/jpeg;base64,')) {
+                    const preview = document.createElement('img');
+                    preview.src = snapshot.thumbnail;
+                    preview.width = 120;
+                    preview.alt = '';
+                    label.append(document.createElement('br'), preview);
+                }
                 item.append(label, session, actions);
                 list.append(item);
             }
@@ -143,7 +150,7 @@ export function viewerCaptures({ tool, capture, restore }) {
             const context = capture();
             if (!id || context === null) throw new Error('Open a saved model before capturing a snapshot');
             const value = name.value.trim();
-            await write({ action: 'save', id: crypto.randomUUID(), name: value, context });
+            await write({ action: 'save', id: crypto.randomUUID(), name: value, context: { ...context, thumbnail: thumbnail?.() } });
             name.value = '';
             status.textContent = 'Snapshot saved';
             await refresh();

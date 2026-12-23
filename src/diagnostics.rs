@@ -435,6 +435,54 @@ pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Val
     report(mesh, request, revision, false)
 }
 
+pub(super) fn preview_spatial(mesh: &Mesh, revision: u64) -> Value {
+    const TRIANGLE_LIMIT: usize = 2048;
+    if mesh.faces.is_empty() {
+        return json!({"revision":revision,"complete":false,"status":"unchecked","skipped":"no faces"});
+    }
+    let mut triangles = 0;
+    for face in mesh.faces.values() {
+        triangles += face.len().saturating_sub(2);
+        if triangles > TRIANGLE_LIMIT {
+            return json!({"revision":revision,"complete":false,"status":"unchecked","skipped":"over 2048 triangles","next":"inspect_defects"});
+        }
+    }
+    let request = json!({"group_by":"object_pair","max_pairs":50000,"limit":1,"response":"compact"});
+    let report = match inspect(mesh, &request, revision) {
+        Ok(report) => report,
+        Err(error) => return json!({"revision":revision,"complete":false,"status":"unchecked","error":error}),
+    };
+    // Pairs rank by unapproved findings, so the first pair determines whether any need repair.
+    let pair = &report["items"][0];
+    let needs_repair = pair.is_object() && pair["count"] != pair["intentional_count"];
+    let status = if needs_repair {
+        "needs_repair"
+    } else if report["complete"] != true {
+        "unchecked"
+    } else if pair.is_object() {
+        "intentional"
+    } else {
+        "clear"
+    };
+    let mut summary = json!({
+        "revision":revision,"complete":report["complete"],"status":status,"finding_count":report["finding_count"]
+    });
+    if report["complete"] != true {
+        summary["stopped_by"] = report["coverage"]["stopped_by"].clone();
+        summary["next"] = json!("inspect_defects");
+    }
+    if pair.is_object() {
+        summary["top_pair"] = json!({
+            "objects":pair["objects"],"kinds":pair["kinds"],"intentional_count":pair["intentional_count"]
+        });
+        if needs_repair {
+            summary["next"] = json!("inspect_defects");
+            summary["advice"] = json!("Fix unintended intersections before finishing and recheck the edited revision. For one turned solid use one profile across color changes. Verify any intended contact against the brief.");
+        }
+    }
+    summary
+}
+
 pub(super) fn full_report(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value, String> {
     report(mesh, request, revision, true)
 }

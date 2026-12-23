@@ -91,9 +91,8 @@ pub(super) fn bake_normals(mesh: &mut Mesh, request: &Value) -> Result<Value, St
         request,
         false,
     )?;
-    mesh.textures
-        .get_mut(name)
-        .unwrap()
+    let texture = mesh.textures.get_mut(name).unwrap();
+    std::sync::Arc::make_mut(texture)
         .maps
         .insert("normal".into(), base64::encode(&pixels));
     Ok(json!({"texture":name,"projection":projection}))

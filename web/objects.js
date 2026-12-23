@@ -89,8 +89,8 @@ export class ObjectInspector {
         name.type = 'button';
         name.className = 'object-name object-select';
         name.addEventListener('click', event => {
-            const selected = new Set(event.ctrlKey || event.metaKey ? this.selectedObjects : []);
-            if (this.selectedObjects.has(id) && (this.selectedObjects.size === 1 || event.ctrlKey || event.metaKey)) selected.delete(id);
+            const selected = new Set(event.shiftKey || event.ctrlKey || event.metaKey ? this.selectedObjects : []);
+            if (this.selectedObjects.has(id) && (this.selectedObjects.size === 1 || event.shiftKey || event.ctrlKey || event.metaKey)) selected.delete(id);
             else selected.add(id);
             this.selectObjects([...selected]);
         });
@@ -214,6 +214,9 @@ export class ObjectInspector {
     }
 
     updateVisibility() {
+        this.viewer.selection = this.selectedObjects;
+        this.viewer.dirty = true;
+        this.onSelection?.();
         for (const row of this.collectionRows) {
             const count = row.members.filter(id => this.viewer.isObjectVisible(id)).length;
             row.checkbox.checked = row.members.length > 0 && count === row.members.length;

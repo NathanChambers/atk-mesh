@@ -7,7 +7,7 @@ pub(super) fn catalog(compact: bool) -> Vec<Value> {
             !compact
                 || matches!(
                     tool["name"].as_str(),
-                    Some("material_source" | "material_import" | "help" | "batch" | "capture" | "pick" | "query_mesh" | "inspect_defects")
+                    Some("intent" | "material_source" | "material_import" | "help" | "batch" | "capture" | "pick" | "query_mesh" | "inspect_defects" | "review_feedback")
                 )
         })
         .cloned()
@@ -24,13 +24,13 @@ pub(super) fn catalog(compact: bool) -> Vec<Value> {
     }
     let mut edit = mcp::batch_tool("mesh_edit");
     edit["description"] = json!(
-        "Group edits up to the next visual decision. Returns edit feedback and one inline PNG. Compact groups of simple edits return one summary. Set view.response to full for individual replies. Use query_mesh kind objects for inventory. Stops at first error and retains earlier successful steps. Use batch without automatic feedback."
+        "Group native objects, e.g. {\"commands\":[{\"command\":\"object_move\",\"object\":1,\"value\":[0,1,0]}]}. Returns PNG and spatial.status. Resolve needs_repair before finishing. For unchecked run inspect_defects. Use view.response full for individual replies. Stops at first error, retaining earlier steps."
     );
     let schema = &mut edit["inputSchema"];
     schema["additionalProperties"] = json!(false);
     schema["properties"]["commands"]["maxItems"] = json!(1022);
     schema["properties"]["save_once"] = json!({"type":"boolean","description":"Save the completed prefix once at batch end, including on command failure. Intermediate states are not durable until then."});
-    schema["properties"]["view"] = json!({"type":"object","description":"Optional capture parameters such as mode, yaw, pitch and width. Defaults to a 640px shaded view. Omit command."});
+    schema["properties"]["view"] = json!({"type":"object","description":"Optional capture parameters such as mode, yaw, pitch and width. Y up. Auto-fit visible geometry unless center, zoom or fit:false supplied. Painting shows vertex_colors. Omit command."});
     tools.push(edit);
     tools.push(json!({"name":"mesh_schema","description":"Use search for shapes or keywords (rounded box, cylinder, tube), names for short signatures, name with optional action for a full schema, or omit all for the index.","inputSchema":{"type":"object","properties":{"search":{"type":"string"},"name":{"type":"string"},"command":{"type":"string"},"action":{"type":"string"},"names":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":16}},"additionalProperties":false}}));
     tools
@@ -156,18 +156,24 @@ pub(super) fn call(
     if count > 1022 {
         return Err("mesh_edit allows up to 1022 commands plus feedback".into());
     }
-    let mut view = json!({"command":"capture","mode":"shaded","width":640,"height":640});
+    let mut view = json!({"command":"capture","width":640,"height":640});
     if let Some(options) = args.get("view") {
         view = mcp::native_command("capture", options)?;
         let fields = view.as_object_mut().unwrap();
         fields.entry("width").or_insert(json!(640));
         fields.entry("height").or_insert(json!(640));
     }
+    if compact && view.get("center").is_none() && view.get("zoom").is_none() {
+        view.as_object_mut().unwrap().entry("fit").or_insert(json!(true));
+    }
+    if view.get("mode").is_none() && commands.iter().any(|step| step["command"] == "vertex_color_set") {
+        view["mode"] = json!("vertex_colors");
+    }
     view["response"] = json!("full");
     commands.push(json!({"command":"query_mesh","kind":"objects"}));
     commands.push(view);
     // A single editor batch keeps the summary and capture on the same revision.
-    let mut batch = json!({"commands":commands});
+    let mut batch = json!({"commands":commands,"preview_spatial":true});
     if let Some(save_once) = args.get("save_once") {
         batch["save_once"] = json!(save_once.as_bool().ok_or("save_once must be boolean")?);
     }
@@ -352,7 +358,7 @@ fn compact_capture(result: &mut Value) {
         thin.remove("face_sample");
         thin.remove("scope");
     }
-    let simple_view = matches!(fields.get("mode").and_then(Value::as_str), Some("shaded" | "topology" | "textured" | "material"));
+    let simple_view = matches!(fields.get("mode").and_then(Value::as_str), Some("shaded" | "topology" | "textured" | "material" | "vertex_colors"));
     if simple_view {
         for key in ["depth_range","depth_encoding","normal_encoding","normal_space","unassigned_collection_rgb","background_rgb"] {
             fields.remove(key);

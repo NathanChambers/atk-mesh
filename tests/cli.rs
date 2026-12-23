@@ -300,6 +300,37 @@ fn summary_supports_revolve_and_identifies_unsupported_steps_before_editing() {
 }
 
 #[test]
+fn summary_keeps_interleaved_mesh_queries_and_duplicate_bindings() {
+    let (_server, port) = start_server_at(false, None, false);
+    let batch = serde_json::json!({"command":"batch","summary":true,"save_once":true,"commands":[
+        {"command":"revolve","name":"Dial","axis":"z","segments":8,"profile":[[0,0],[1,0],[1,2],[0,2]]},
+        {"command":"query_mesh","kind":"objects","fields":["name","bounds"]},
+        {"command":"object_duplicate","object":1,"as":"copy"},
+        {"command":"object_move","object":{"ref":"copy.object"},"value":[3,0,0]},
+        {"command":"vertex_color_set","object":{"ref":"copy.object"},"color":[1,0.5,0]},
+        {"command":"query_mesh","kind":"objects","fields":["name","bounds"]}
+    ]});
+    let result = reply(&invoke(port, &[], &batch.to_string()));
+    assert_eq!(result["completed"], 6, "{result}");
+    assert_eq!(result["result"]["revision"], 4);
+    assert!(result.get("replies").is_none());
+    let queries = result["queries"].as_array().unwrap();
+    assert_eq!(queries.len(), 2);
+    assert_eq!(queries[0]["step"], 2);
+    assert_eq!(queries[0]["result"]["total"], 1);
+    assert_eq!(queries[0]["result"]["items"][0]["bounds"]["max"][2], 2.0);
+    assert_eq!(queries[1]["step"], 6);
+    assert_eq!(queries[1]["result"]["items"][1]["name"], "Dial Copy");
+    let edits = serde_json::json!({"command":"batch","summary":true,"save_once":true,"commands":[
+        {"command":"object_duplicate","object":1,"value":[6,0,0]},
+        {"command":"vertex_color_set","object":3,"color":[0,0,1]}
+    ]});
+    let result = reply(&invoke(port, &[], &edits.to_string()));
+    assert_eq!(result["completed"], 2, "{result}");
+    assert_eq!(result["result"]["revision"], 6);
+}
+
+#[test]
 fn summary_batch_keeps_valid_prefix_and_checks_revisions() {
     let (server, port) = start_server_at(false, None, false);
     let batch = r#"{"command":"batch","summary":true,"save_once":true,"commands":[
@@ -1453,4 +1484,79 @@ fn compact_mesh_discovery_and_automatic_preview_summary() {
     assert_eq!(failed["structuredContent"]["failed_stage"], "capture");
     assert_eq!(failed["structuredContent"]["edits_applied"], true);
     assert_eq!(failed["structuredContent"]["result"]["revision"], 8);
+}
+
+#[test]
+fn compact_revolve_paints_native_targets_and_frames_visible_geometry() {
+    use serde_json::json;
+    let (_server, port) = start_server_at(false, None, false);
+    let call = |name: &str, arguments: Value| {
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+        let out = invoke(port, &["--mcp", "--compact"], &request.to_string());
+        let response: Value = serde_json::from_slice(&out.stdout).unwrap();
+        response["result"].clone()
+    };
+    let help = call("help", json!({"intent":"revolve a profile and paint colors"}));
+    let guide = &help["structuredContent"]["result"];
+    assert!(guide["signatures"]["vertex_color_set"]["usage"].is_string());
+    assert_eq!(guide["example"]["commands"][0]["command"], "revolve");
+    let malformed = call("mesh_edit", json!({"commands":[{"command":"revolve {}"}]}));
+    assert!(malformed["structuredContent"]["error"].as_str().unwrap().contains("name only"));
+    let schema = call("mesh_schema", json!({"names":["revolve","vertex_color_set"]}));
+    let signatures = &schema["structuredContent"]["result"];
+    assert!(signatures["revolve"]["usage"].as_str().unwrap().contains("counterclockwise"));
+    assert!(signatures["vertex_color_set"]["usage"].as_str().unwrap().contains("rings.1"));
+    let edit = call("mesh_edit", json!({"commands":[
+        {"command":"revolve","as":"body","name":"OffsetBody","center":[25,0,0],"segments":8,"profile":[[0,0],[1,0],[1,2],[0,2]]},
+        {"command":"vertex_color_set","object":{"ref":"body.object"},"color":[1,0,0]},
+        {"command":"vertex_color_set","ranges":[{"ref":"body.rings.1"}],"color":[0,1,0]}
+    ],"view":{"width":160,"height":160,"yaw":0,"pitch":0,"response":"full"}}));
+    let reply = &edit["structuredContent"];
+    assert_eq!(reply["ok"], true, "{reply}");
+    let steps = &reply["replies"];
+    assert_eq!(reply["spatial"]["complete"], true, "{reply}");
+    assert_eq!(reply["spatial"]["finding_count"], 0);
+    assert_eq!(reply["spatial"]["status"], "clear");
+    assert_eq!(reply["spatial"]["revision"], steps[4]["result"]["revision"]);
+    assert_eq!(steps[1]["result"]["operation"]["painted_vertices"], 18);
+    assert_eq!(steps[2]["result"]["operation"]["painted_vertices"], 8);
+    let preview = &steps[4]["result"];
+    assert_eq!(preview["mode"], "vertex_colors");
+    assert_eq!(preview["camera"]["center"][0].as_f64(), Some(25.0));
+    assert_eq!(edit["content"][1]["mimeType"], "image/png");
+    let capture = call("capture", json!({"response":"compact","width":160,"height":160,"zoom":55,"center":[25,1,0]}));
+    assert_eq!(capture["content"][1]["mimeType"], "image/png");
+    assert_eq!(capture["structuredContent"]["result"]["camera"]["zoom"].as_f64(), Some(55.0));
+    let selected = call("mesh_edit", json!({"commands":[
+        {"command":"select","vertices":[1,2]},
+        {"command":"vertex_color_set","selection":true,"color":[0,0,1]}
+    ],"view":{"response":"full","mode":"shaded","fit":false,"width":160,"height":160}}));
+    let steps = &selected["structuredContent"]["replies"];
+    assert_eq!(steps[1]["result"]["operation"]["painted_vertices"], 2);
+    assert_eq!(steps[3]["result"]["mode"], "shaded");
+    assert_eq!(steps[3]["result"]["camera"]["center"][0].as_f64(), Some(0.0));
+    let example = call("mesh_edit", guide["example"].clone());
+    assert_eq!(example["structuredContent"]["ok"], true, "{example}");
+    assert_eq!(example["structuredContent"]["spatial"]["finding_count"], 0);
+    let overlap = call("mesh_edit", json!({"save_once":true,"commands":[
+        {"command":"object_create_box","name":"A","min":[5,0,0],"max":[7,2,2]},
+        {"command":"object_create_box","name":"B","min":[6,1,1],"max":[8,3,3]}
+    ]}));
+    let summary = &overlap["structuredContent"];
+    assert_eq!(summary["spatial"]["complete"], true, "{summary}");
+    assert!(summary["spatial"]["finding_count"].as_u64().unwrap() > 0);
+    assert_eq!(summary["spatial"]["revision"], summary["result"]["revision"]);
+    assert!(summary["spatial"]["advice"].is_string());
+    assert_eq!(summary["spatial"]["status"], "needs_repair");
+    let large = call("mesh_edit", json!({"commands":[
+        {"command":"revolve","name":"Large","segments":512,"profile":[[0,0],[1,0],[1,1],[0.9,2],[0.8,3],[0,3]]}
+    ],"view":{"width":128,"height":128}}));
+    let spatial = &large["structuredContent"]["spatial"];
+    assert_eq!(spatial["complete"], false, "{large}");
+    assert!(spatial["skipped"].is_string());
+    assert_eq!(spatial["status"], "unchecked");
+    for ranges in [json!([]), json!([{"first_vertex":1,"count":4097}]), json!([{"first_vertex":u64::MAX,"count":2}]), json!([{"first_vertex":1,"count":2},{"first_vertex":2,"count":1}])] {
+        let failed = call("batch", json!({"commands":[{"command":"vertex_color_set","ranges":ranges,"color":[0,0,1]}]}));
+        assert_eq!(failed["structuredContent"]["ok"], false);
+    }
 }

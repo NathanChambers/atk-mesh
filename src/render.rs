@@ -313,6 +313,10 @@ impl FrameBounds {
         Ok(())
     }
 
+    pub(crate) fn has_extent(&self) -> bool {
+        self.upper[0] > self.lower[0] || self.upper[1] > self.lower[1]
+    }
+
     pub(crate) fn fit(self, request: &mut Value) -> Result<(), String> {
         let Self { camera, anchor, lower, upper } = self;
         let anchor = anchor.ok_or("no visible vertices to frame")?;

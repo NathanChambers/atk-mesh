@@ -36,6 +36,30 @@ fn revolve_welds_poles_and_seam_and_partial_sweeps_have_consistent_closed_caps()
 }
 
 #[test]
+fn clockwise_revolve_keeps_ring_order_and_orients_sides_and_caps() {
+    for sweep in [360, 270] {
+        for hollow in [false, true] {
+            let mut document = Document::default();
+            let inner = if hollow { 0.5 } else { 0.0 };
+            let result = document.execute(json!({
+                "command":"revolve","name":"Reversed","segments":8,"sweep":sweep,"closed_profile":hollow,
+                "profile":[[inner,2],[1,2],[1,0],[inner,0]]
+            })).unwrap();
+            assert_closed(&result);
+            let operation = &result["operation"];
+            assert_eq!(operation["winding_corrected"], true);
+            let first = operation["rings"][1]["first_vertex"].as_u64().unwrap();
+            assert_eq!(result["mesh"]["vertices"][first.to_string()][1], 2.0);
+            let bottom = operation["rings"][2]["first_vertex"].as_u64().unwrap();
+            let face = operation["bands"][1]["first_face"].as_u64().unwrap();
+            assert_eq!(result["mesh"]["faces"][face.to_string()], json!([bottom,bottom+1,first+1,first]));
+            let inspection = document.execute(json!({"command":"inspect_defects","group_by":"object_pair"})).unwrap();
+            assert_eq!(inspection["topology"]["inconsistent_winding_edges"], 0);
+        }
+    }
+}
+
+#[test]
 fn sampled_arcs_form_a_round_sphere_and_loop_queries_are_read_only() {
     let mut document = Document::default();
     let sphere=document.execute(json!({"command":"revolve","name":"Sphere","profile":[{"arc":{"center":[0,0],"radius":1,"start":-90,"end":90,"steps":32}}],"segments":64})).unwrap();

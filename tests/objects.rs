@@ -60,6 +60,19 @@ fn legacy_stage_history_round_trips_without_controlling_edits() {
 }
 
 #[test]
+fn duplicate_generates_unique_names_only_when_omitted() {
+    let mut document = Document::default();
+    create_gate(&mut document);
+    for expected in ["Gate Copy", "Gate Copy 2", "Gate Copy 3"] {
+        let result = document.execute(json!({"command":"object_duplicate","object":2})).unwrap();
+        assert_eq!(result["operation"]["name"], expected);
+    }
+    for invalid in [json!("Gate Copy"), json!(""), Value::Null] {
+        assert!(document.execute(json!({"command":"object_duplicate","object":2,"name":invalid})).is_err());
+    }
+}
+
+#[test]
 fn duplicate_preserves_shading_and_pivot_without_sharing_edits() {
     let mut document = Document::default();
     create_gate(&mut document);

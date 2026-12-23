@@ -35,6 +35,10 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         }
         return Ok(json!({"cleared_vertices":changed}));
     }
+    let targets = ["values", "vertices", "ranges", "selection"];
+    if targets.iter().filter(|key| request.get(**key).is_some()).count() > 1 {
+        return Err("choose one of values, vertices, ranges or selection".into());
+    }
     let values = if let Some(values) = request.get("values") {
         if request.get("vertices").is_some() || request.get("color").is_some() {
             return Err("use values, or vertices with one color, not both".into());
@@ -44,8 +48,23 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
             .ok_or("values must contain {vertex,color} entries")?
             .clone()
     } else {
-        let vertices: Vec<u64> = serde_json::from_value(request["vertices"].clone())
-            .map_err(|_| "vertices must be an array of IDs")?;
+        let vertices: Vec<u64> = if let Some(ids) = request.get("vertices") {
+            serde_json::from_value(ids.clone()).map_err(|_| "vertices must be an array of IDs")?
+        } else if let Some(ranges) = request.get("ranges") {
+            expand_ranges(ranges)?
+        } else if let Some(selection) = request.get("selection") {
+            if selection != true {
+                return Err("use selection:true to paint the current selection".into());
+            }
+            mesh.selection.iter().copied().collect()
+        } else if let Some(object) = object {
+            object.vertices.iter().copied().collect()
+        } else {
+            return Err("provide object, vertices, ranges, selection:true or values".into());
+        };
+        if vertices.len() > 4096 {
+            return Err("assign 1..4096 vertices per command".into());
+        }
         vertices
             .into_iter()
             .map(|vertex| json!({"vertex":vertex,"color":request["color"]}))
@@ -78,6 +97,21 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
         mesh.vertex_colors.insert(*vertex, *color);
     }
     Ok(json!({"painted_vertices":assigned.len()}))
+}
+
+fn expand_ranges(ranges: &Value) -> Result<Vec<u64>, String> {
+    let ranges = ranges.as_array().ok_or("ranges must be an array of {first_vertex,count}")?;
+    let mut vertices = Vec::new();
+    for range in ranges {
+        let first = range["first_vertex"].as_u64().ok_or("range needs first_vertex")?;
+        let count = range["count"].as_u64().ok_or("range needs count")?;
+        if count == 0 || count > 4096 - vertices.len() as u64 {
+            return Err("assign 1..4096 vertices per command".into());
+        }
+        let last = first.checked_add(count - 1).ok_or("vertex range overflow")?;
+        vertices.extend(first..=last);
+    }
+    Ok(vertices)
 }
 
 pub(super) fn query(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value, String> {

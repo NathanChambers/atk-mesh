@@ -13,7 +13,7 @@ flate2 = "1.1"
 manifold-rust = "0.19.6"
 rstar = "0.14.0"
 uvunwrap = { version = "0.3.0", default-features = false }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 png = "0.17.16"
 sha2 = "0.10"

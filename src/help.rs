@@ -6,7 +6,7 @@ pub(super) const COMMAND: &str = "help";
 pub(super) fn tool() -> Value {
     crate::command_catalog::tool(
         COMMAND,
-        "Find modeling techniques and short primitive signatures by intent (rounded box, cylinder, tube). Supply family and optional action for focused input schemas, or read a topic.",
+        "Start with one intent including shape, color and any command names. Includes workflow and signatures. Use topic or mesh_schema only for missing details.",
         json!({
             "type":"object",
             "properties":{
@@ -23,6 +23,10 @@ pub(super) fn tool() -> Value {
 
 fn topics() -> BTreeMap<String, (&'static str, &'static str)> {
     let mut topics = BTreeMap::from([
+        (
+            "skill".into(),
+            ("Mesh quick start", crate::techniques::QUICK_START),
+        ),
         (
             "edge-networks".into(),
             ("Shared edge networks", include_str!("../docs/edge-networks.md")),
@@ -109,12 +113,12 @@ pub(super) fn execute(request: &Value, mesh: &crate::Mesh, revision: u64) -> Res
                 "select_geometry":["visual-picking","image-lasso-and-opening-rake"],
                 "get_started":["minimal-example","physical-construction","project-integration"],
                 "model_geometry":["reference-preparation","workflow","form-guides","joint-guides","semantic-form-guide-markings","editable-solids-and-subdivision","command-api","batch-commands"],
-                "finish_or_revise":["silhouette-and-finish-pass","saved-reference-reviews","reference-alignment"],
-                "model_characters":["anatomical-edge-flow","form-guides","build-and-revise-an-eyelid-strip","layered-character-geometry","boundary-preserving-patch-edits","saved-reference-reviews"],
+                "finish_or_revise":["critical-review","silhouette-and-finish-pass","saved-reference-reviews","reference-alignment"],
+                "model_characters":["character-construction","character-proportions","anatomical-edge-flow","body-anatomical-edge-flow","joint-deformation-topology","hands-and-feet","loft-topology","edge-networks","critical-review","form-guides","build-and-revise-an-eyelid-strip","layered-character-geometry","boundary-preserving-patch-edits","saved-reference-reviews"],
                 "sculpt_geometry":["local-sculpting","bounded-surface-cleanup"],
                 "inspect_and_review":["visual-picking","workspace-resources","capture-cameras","validation-render-modes","saved-reference-reviews"],
                 "plan_repeated_parts":["linked-mesh-instances"],
-            "model_hard_surfaces":["hard-surface-modeling","modelling-intent","construction-and-feature-importance","reference-modelling-workflow","vehicle-body-surfacing","linked-panel-controls","fitted-assemblies","linked-mesh-instances","silhouette-and-finish-pass"],
+            "model_hard_surfaces":["hard-surface-modeling","modelling-intent","primary-form-blockout","construction-and-feature-importance","reference-modelling-workflow","vehicle-body-surfacing","loft-topology","linked-panel-controls","fitted-assemblies","linked-mesh-instances","silhouette-and-finish-pass","critical-review"],
                 "repair_local_geometry":["boundary-preserving-patch-edits","repair-transactions"],
                 "check_moving_parts":["junction-review","independent-defect-diagnostics"],
                 "edit_materials":["uv-editing-and-vertex-painting","layered-textures-and-material-previews"],

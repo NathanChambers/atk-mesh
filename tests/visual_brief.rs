@@ -74,3 +74,28 @@ fn advisory_brief_preserves_evidence_and_never_gates_export() {
     drop(session);
     fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn intent_survives_handoff_without_geometry_changes() {
+    let path = std::env::temp_dir().join(format!("atk-intent-{}", std::process::id()));
+    let mut session = Session::open_workspace(path.clone()).unwrap();
+    let set = |text: Value| json!({"command":"intent","description":text});
+    let description = "Moulded cover with rolled returns visible at arm's length";
+    let before = session.revision();
+    assert_eq!(session.execute(set(json!(description)))["ok"], true);
+    assert_eq!(session.execute(set(json!(42)))["ok"], false);
+    assert_eq!(session.revision(), before);
+    drop(session);
+
+    let mut session = Session::open_workspace(path.clone()).unwrap();
+    let inventory = session.execute(json!({"command":"query_mesh","kind":"objects"}));
+    assert_eq!(inventory["result"]["modelling_intent"], description);
+    let first = session.execute(json!({"command":"cube"}));
+    assert!(first["result"].get("brief_advice").is_none());
+    assert_eq!(session.execute(json!({"command":"inspect"}))["result"]["modelling_intent"], description);
+    assert_eq!(session.execute(set(json!("new brief")))["result"]["description"], "new brief");
+    assert_eq!(session.execute(set(json!("")))["ok"], true);
+    assert_eq!(session.execute(json!({"command":"intent"}))["result"]["description"], Value::Null);
+    drop(session);
+    fs::remove_dir_all(path).unwrap();
+}

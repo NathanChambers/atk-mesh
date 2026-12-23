@@ -124,6 +124,15 @@ uniform vec2 depthRange;
 /* atk-surfaces */
 void main() {
     vec3 background = vec3(0.090, 0.102, 0.125);
+    if (mode >= 100) {
+        if (singleSided && !gl_FrontFacing) discard;
+        if (hasTexture && texture(textureImage, vec2(surfaceUv.x, 1.0 - surfaceUv.y)).a < alphaCutoff) discard;
+        highp int id = mode - 99;
+        color = vec4(float(id & 255), float((id >> 8) & 255), float((id >> 16) & 255), 255.0) / 255.0;
+        return;
+    }
+    if (mode == 7) { color = vec4(1.0, 0.72, 0.24, 1.0); return; }
+    if (mode == 8) { color = vec4(1.0, 0.19, 0.32, 1.0); return; }
     if (mode == 3) {
         color = vec4(0.35, 0.82, 1.0, 1.0);
         return;
@@ -162,6 +171,18 @@ void main() {
         return;
     }
     vec3 n = normalize(surfaceNormal);
+    if (surfaceMode == 18) {
+        vec3 ray = parallelView ? towardCamera : normalize(eye - worldPosition);
+        float stripe = sin(36.0 * reflect(-ray, n).y);
+        float width = max(fwidth(stripe), 0.02);
+        color = vec4(vec3(0.08 + 0.85 * smoothstep(-width, width, stripe)), 1.0);
+        return;
+    }
+    if (surfaceMode == 19) {
+        float bend = length(fwidth(n)) / max(length(fwidth(worldPosition)), 0.000001);
+        color = vec4(mix(vec3(0.09,0.2,0.35), vec3(1.0,0.73,0.2), bend / (bend + 4.0)), 1.0);
+        return;
+    }
     ${style ? `if (surfaceMode == 16) {
         if (singleSided && !gl_FrontFacing) { discard; }
         vec2 coords = vec2(surfaceUv.x, 1.0 - surfaceUv.y);
@@ -172,7 +193,7 @@ void main() {
         color = vec4(atkShade(styleSlot, ink.rgb, surfacePaint, facing, viewDir, keyDirectionPbr, coords), 1.0);
         return;
     }` : ''}
-    if (atkSurface(surfaceMode, n)) { return; }
+    /* atk-dispatch */
     if (surfaceMode == 10) { color = vec4(surfacePaint, 1.0); return; }
     if (surfaceMode == 8 || surfaceMode == 13) {
         if (surfaceUv.z < 0.5) { color = vec4(1.0, 0.0, 1.0, 1.0); return; }
@@ -222,8 +243,14 @@ function styleMode(slot) {
 export class ModelViewer {
     constructor(canvas) {
         this.canvas = canvas;
+        let reason = '';
+        const creationError = event => { reason = event.statusMessage || ''; };
+        canvas.addEventListener('webglcontextcreationerror', creationError);
         this.gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
-        if (this.gl === null) { throw new Error('WebGL 2 is unavailable. Enable hardware acceleration or use a browser with WebGL 2 support.'); }
+        canvas.removeEventListener('webglcontextcreationerror', creationError);
+        if (this.gl === null) {
+            throw new Error('Could not start WebGL 2. Restart the browser and try again. ' + reason);
+        }
 
         this.program = this.createProgram();
         this.locations = {};
@@ -280,7 +307,14 @@ export class ModelViewer {
     }
 
     dispose() {
+        if (this.pickBuffer) {
+            this.gl.deleteFramebuffer(this.pickBuffer.target);
+            this.gl.deleteRenderbuffer(this.pickBuffer.color);
+            this.gl.deleteRenderbuffer(this.pickBuffer.depth);
+            this.pickBuffer = null;
+        }
         this.disposed = true;
+        clearTimeout(this.restoreTimer);
         this.pipeline?.dispose();
         cancelAnimationFrame(this.animation);
         this.events.abort();
@@ -316,13 +350,24 @@ export class ModelViewer {
     }
 
     setStyle(style) {
-        if (this.style?.source !== style?.source || this.style?.revision !== style?.revision) {
-            const next = this.createProgram(style);
+        // The project response can arrive between context loss and restoration.
+        // Retain the latest selection for the restore handler without compiling it.
+        if (this.contextLost || this.gl.isContextLost()) {
+            this.style = style;
+            return;
+        }
+        if (this.style?.name !== style?.name || this.style?.source !== style?.source || this.style?.revision !== style?.revision) {
+            let next;
             let pipeline;
             try {
+                next = this.createProgram(style);
                 pipeline = this.createPipeline(style);
             } catch (error) {
-                this.gl.deleteProgram(next);
+                if (this.gl.isContextLost()) {
+                    this.style = style;
+                    return;
+                }
+                if (next) { this.gl.deleteProgram(next); }
                 throw error;
             }
             this.pipeline?.dispose();
@@ -346,6 +391,7 @@ export class ModelViewer {
     }
 
     createGeometry(positions, normals = null, faceColors = null, objectColors = null, collectionColors = null, uvCoordinates = null, vertexColors = null) {
+        if (this.contextLost) { return null; }
         const gl = this.gl;
         const vertexArray = gl.createVertexArray();
         gl.bindVertexArray(vertexArray);
@@ -461,6 +507,8 @@ export class ModelViewer {
         this.edges = edges;
         this.setFormGuides(mesh.form_guides || {});
         this.groups = data.groups;
+        this.hovered = null;
+        this.edgeIssues = null;
         this.depthPoints = Object.entries(mesh.vertices).map(([id, point]) => ({ id, object: data.owners.get(id), point: point.map((value, axis) => (value - this.origin[axis]) / this.scale) }));
         this.dirty = true;
         this.poseBuffers = data.poseSources === null ? null : {
@@ -627,7 +675,11 @@ export class ModelViewer {
 
         const aspect = Math.max(this.canvas.clientWidth / Math.max(this.canvas.clientHeight, 1), 0.1);
         const halfAngle = Math.min(Math.PI / 8, Math.atan(Math.tan(Math.PI / 8) * aspect));
-        const vertices = Object.fromEntries(Object.entries(this.mesh.vertices).filter(([id]) => object === null ? this.isObjectVisible(this.vertexOwners.get(id)) : this.vertexOwners.get(id) === String(object)));
+        const targets = object instanceof Set ? object : new Set([String(object)]);
+        const vertices = Object.fromEntries(Object.entries(this.posedVertices ?? this.mesh.vertices).filter(([id]) => {
+            const owner = this.vertexOwners.get(id);
+            return object === null ? this.isObjectVisible(owner) : targets.has(owner);
+        }));
         if (Object.keys(vertices).length === 0) { return; }
 
         const bounds = measureMesh({ vertices });
@@ -717,20 +769,35 @@ export class ModelViewer {
             });
             for (const texture of this.textures.values()) { texture.controller.abort(); }
             canvas.dispatchEvent(new CustomEvent('viewer-error', { detail: 'Graphics context lost. Waiting for the browser to restore it…' }));
+            this.restoreTimer = setTimeout(() => {
+                canvas.dispatchEvent(new CustomEvent('viewer-error', {
+                    detail: 'WebGL is still unavailable. Reload this tab to retry. If this continues, close other graphics-heavy tabs and restart the browser.'
+                }));
+            }, 8000);
         }, options);
         canvas.addEventListener('webglcontextrestored', () => {
-            this.program = this.createProgram();
-            this.pipeline = this.createPipeline(this.style);
-            for (const name of Object.keys(this.locations)) { this.locations[name] = this.gl.getUniformLocation(this.program, name); }
-            this.surfaces = null;
-            this.edges = null;
-            this.ground = null;
-            this.rigGeometry = null;
-            this.formGuideGeometry = null;
-            this.contextLost = false;
-            this.textures.clear();
-            this.createDefaults();
-            if (this.mesh !== null) { this.setMesh(this.mesh); }
+            this.pickBuffer = null;
+            clearTimeout(this.restoreTimer);
+            try {
+                this.program = this.createProgram();
+                this.pipeline = this.createPipeline(this.style);
+                for (const name of Object.keys(this.locations)) { this.locations[name] = this.gl.getUniformLocation(this.program, name); }
+                this.surfaces = null;
+                this.edges = null;
+                this.ground = null;
+                this.rigGeometry = null;
+                this.formGuideGeometry = null;
+                this.contextLost = false;
+                this.textures.clear();
+                this.createDefaults();
+                if (this.mesh !== null) { this.setMesh(this.mesh); }
+            } catch (error) {
+                this.contextLost = true;
+                canvas.dispatchEvent(new CustomEvent('viewer-error', {
+                    detail: 'Could not restore WebGL. Reload this tab to retry. ' + error.message
+                }));
+                return;
+            }
             canvas.dispatchEvent(new CustomEvent('viewer-restored'));
         }, options);
     }
@@ -776,13 +843,51 @@ export class ModelViewer {
         this.animation = requestAnimationFrame(this.animate);
     }
 
-    render() {
+    pickObject(clientX, clientY) {
+        if (!this.bounds || !this.showMesh || this.contextLost) return null;
         const gl = this.gl;
-        const modes = { simple_lit: 17, style: this.style ? 16 : this.defaultSurface, shaded: 0, topology: 0, normals: 1, depth: 2, silhouette: 3, orientation: 4, face_ids: 5, object_ids: 6, collection_ids: 7, uv_checker: 8, uv_fine: 13, painted: 14, painted_soft: 15, textured: 9, vertex_colors: 10, material: 11, vertex_color_shaded: 12 };
+        const bounds = this.canvas.getBoundingClientRect();
+        const x = Math.floor((clientX - bounds.left) * this.canvas.width / bounds.width);
+        const y = this.canvas.height - 1 - Math.floor((clientY - bounds.top) * this.canvas.height / bounds.height);
+        if (x < 0 || y < 0 || x >= this.canvas.width || y >= this.canvas.height) return null;
+
+        const previous = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+        try {
+            if (!this.pickBuffer) {
+                const target = gl.createFramebuffer();
+                gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+                const attach = (format, attachment) => {
+                    const buffer = gl.createRenderbuffer();
+                    gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+                    gl.renderbufferStorage(gl.RENDERBUFFER, format, 1, 1);
+                    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, buffer);
+                    return buffer;
+                };
+                const color = attach(gl.RGBA8, gl.COLOR_ATTACHMENT0);
+                const depth = attach(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT);
+                gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+                this.pickBuffer = { target, color, depth };
+            }
+            gl.bindFramebuffer(gl.FRAMEBUFFER, this.pickBuffer.target);
+            this.render({ x, y });
+            const pixel = new Uint8Array(4);
+            gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+            const id = pixel[0] + pixel[1] * 256 + pixel[2] * 65536;
+            return this.groups[id - 1]?.object ?? null;
+        } finally {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, previous);
+            gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+        }
+    }
+
+    render(pick = null) {
+        const gl = this.gl;
+        const modes = { reflection_stripes: 18, curvature: 19, simple_lit: 17, style: this.style ? 16 : this.defaultSurface, shaded: 0, topology: 0, normals: 1, depth: 2, silhouette: 3, orientation: 4, face_ids: 5, object_ids: 6, collection_ids: 7, uv_checker: 8, uv_fine: 13, painted: 14, painted_soft: 15, textured: 9, vertex_colors: 10, material: 11, vertex_color_shaded: 12 };
         const surfaceMode = modes[this.displayMode] ?? 0;
         const background = this.displayMode === 'depth' ? [0, 0, 0] : this.displayMode === 'silhouette' ? [1, 1, 1] : [0.090, 0.102, 0.125];
-        gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-        gl.clearColor(...background, 1);
+        gl.viewport(pick ? -pick.x : 0, pick ? -pick.y : 0, this.canvas.width, this.canvas.height);
+        if (pick) gl.clearColor(0, 0, 0, 0);
+        else gl.clearColor(...background, 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         if (this.bounds === null) { return; }
 
@@ -800,7 +905,7 @@ export class ModelViewer {
         gl.activeTexture(gl.TEXTURE6);
         gl.bindTexture(gl.TEXTURE_2D, this.studioTexture);
         gl.uniform1i(this.locations.studioImage, 6);
-        if (surfaceMode === 11 || surfaceMode === 15 || surfaceMode === 16 || surfaceMode === 17) {
+        if (surfaceMode === 18 || surfaceMode === 11 || surfaceMode === 15 || surfaceMode === 16 || surfaceMode === 17) {
             const angle = this.lightDirection * Math.PI / 180;
             gl.uniform3fv(this.locations.keyDirectionPbr, [0.8 * Math.cos(angle), 0.8 * Math.sin(angle), 0.6]);
             gl.uniform1f(this.locations.environmentIntensity, this.environmentIntensity);
@@ -842,6 +947,17 @@ export class ModelViewer {
         }
         gl.enable(gl.DEPTH_TEST);
         gl.disable(gl.CULL_FACE);
+        if (pick) {
+            gl.bindVertexArray(this.surfaces.vertexArray);
+            for (const [index, group] of this.groups.entries()) {
+                if (!this.isObjectVisible(group.object)) continue;
+                if (this.textures.get(group.texture)?.opacity === 0) continue;
+                gl.uniform1i(this.locations.mode, 100 + index);
+                this.drawGroup(gl.TRIANGLES, false, group);
+            }
+            gl.bindVertexArray(null);
+            return;
+        }
         const baseMode = surfaceMode === 16 ? styleMode(this.style.default) : surfaceMode;
         const litSurface = [0, 11, 12, 15, 16, 17].includes(baseMode);
         if (litSurface === true && eye[1] > this.bounds.groundY) {
@@ -875,6 +991,31 @@ export class ModelViewer {
                 gl.uniform1i(this.locations.mode, 2);
                 gl.bindVertexArray(this.edges.vertexArray);
                 this.drawVisible(gl.LINES, true);
+            }
+            if (this.displayMode === 'defects') {
+                this.updatePoseEdges();
+                gl.bindVertexArray(this.edges.vertexArray);
+                this.edgeIssues ??= edgeIssues(this.mesh.faces, this.vertexOwners);
+                let open = 0;
+                let multiple = 0;
+                for (const edge of this.edgeIssues) {
+                    if (!this.isObjectVisible(edge.object)) continue;
+                    if (edge.count === 1) open++;
+                    else multiple++;
+                    gl.uniform1i(this.locations.mode, edge.count === 1 ? 7 : 8);
+                    gl.drawArrays(gl.LINES, edge.first, 2);
+                }
+                document.getElementById('active-mode').textContent = 'Orange: ' + open + ' open · Pink: ' + multiple + ' non-manifold';
+            }
+            if (this.displayMode !== 'defects' && !this.cleanView && (this.hovered || this.selection?.size)) {
+                this.updatePoseEdges();
+                gl.bindVertexArray(this.edges.vertexArray);
+                for (const group of this.groups) {
+                    if (!this.isObjectVisible(group.object)) continue;
+                    if (group.object !== this.hovered && !this.selection?.has(group.object)) continue;
+                    gl.uniform1i(this.locations.mode, group.object === this.hovered ? 7 : 3);
+                    gl.drawArrays(gl.LINES, group.edgeFirst, group.edgeCount);
+                }
             }
         }
         if (this.rigGeometry !== null && this.rigLineCount + this.rigHierarchyCount + this.rigJointCount > 0) {
@@ -1021,4 +1162,19 @@ export class ModelViewer {
         }
         this.gl.drawArrays(mode, edges === true ? group.edgeFirst : group.first, edges === true ? group.edgeCount : group.count);
     }
+}
+
+// Match the unique edge order emitted by buildMeshData.
+export function edgeIssues(faces, owners) {
+    const edges = new Map();
+    for (const face of Object.values(faces)) {
+        for (const [i, a] of face.entries()) {
+            const b = face[(i + 1) % face.length];
+            const key = a < b ? a + ':' + b : b + ':' + a;
+            const edge = edges.get(key);
+            if (edge) edge.count++;
+            else edges.set(key, { first: edges.size * 2, object: owners.get(String(a)), count: 1 });
+        }
+    }
+    return [...edges.values()].filter(edge => edge.count !== 2);
 }

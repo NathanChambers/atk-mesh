@@ -11,6 +11,8 @@ use std::path::Path;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Workflow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stages: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

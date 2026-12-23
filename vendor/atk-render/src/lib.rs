@@ -236,17 +236,21 @@ const PAINTED: &str = include_str!("presets/painted.glsl");
 const UNLIT: &str = include_str!("presets/unlit.glsl");
 
 pub fn viewer_surfaces() -> String {
-    let mut source = format!(
+    format!(
         "{BASE_INPUTS}{MAP_INPUTS}{PBR_INPUTS}{NORMAL}{BRDF}{PBR}{SIMPLE_LIT}{SIMPLE}{PAINTED}{UNLIT}"
-    );
-    source.push_str("bool atkSurface(int modeId, vec3 n) {\n");
+    )
+}
+
+// Keep calls in main. ANGLE's D3D11 backend can lose the context when a
+// bool-returning dispatcher both writes the fragment output and discards.
+pub fn viewer_dispatch() -> String {
+    let mut source = String::new();
     for preset in PRESETS {
         source.push_str(&format!(
-            "    if (modeId == {}) {{ {}; return true; }}\n",
+            "    if (surfaceMode == {}) {{ {}; return; }}\n",
             preset.mode, preset.call
         ));
     }
-    source.push_str("    return false;\n}\n");
     source
 }
 
@@ -394,6 +398,10 @@ impl Library {
             return Ok(Value::Null);
         };
         let style = self.styles.get(key).ok_or("missing style")?;
+        self.style_program(key, style)
+    }
+
+    fn style_program(&self, key: &str, style: &Style) -> Result<Value> {
         let mut slots = Table::new();
         let mut code = String::from(HEADER);
         for instance in std::iter::once(&style.default).chain(style.bindings.values()) {
@@ -427,13 +435,66 @@ impl Library {
     }
 }
 
-pub fn mesh_style(workspace: &Path) -> Result<Value> {
+fn mesh_library(workspace: &Path) -> Result<Library> {
     let Some(base) = workspace
         .parent()
         .filter(|p| p.ends_with(".mesh/workspaces"))
     else {
-        return Ok(Value::Null);
+        return Ok(Library::default());
     };
-    let library = Library::load(&base.join("../../.materials"))?;
+    Library::load(&base.join("../../.materials"))
+}
+
+pub fn mesh_style(workspace: &Path) -> Result<Value> {
+    let library = mesh_library(workspace)?;
     library.runtime(library.active.as_deref())
+}
+
+/// Resolve one viewer override without modifying the project or compiling the entire library.
+pub fn mesh_preview(workspace: &Path, selection: &str) -> Result<Value> {
+    let mut library = mesh_library(workspace)?;
+    let mut result = json!({
+        "active": library.active,
+        "styles": library.styles.keys().collect::<Vec<_>>(),
+        "instances": library.instances.keys().collect::<Vec<_>>(),
+        "shaders": library.shaders.keys().collect::<Vec<_>>(),
+    });
+    let (kind, name) = selection.split_once(':').unwrap_or((selection, ""));
+    let program = match kind {
+        "catalog" => return Ok(result),
+        "project" => library.runtime(library.active.as_deref())?,
+        "style" if library.styles.contains_key(name) => library.runtime(Some(name))?,
+        "shader" | "instance" if valid(name) => {
+            let default = if kind == "shader" {
+                if !library.shaders.contains_key(name) {
+                    return Err("unknown project shader".into());
+                }
+                // A colon cannot occur in a saved instance ID.
+                library.instances.insert(
+                    selection.into(),
+                    Instance {
+                        shader: name.into(),
+                        parameters: Table::new(),
+                    },
+                );
+                selection
+            } else {
+                if !library.instances.contains_key(name) {
+                    return Err("unknown project instance".into());
+                }
+                name
+            };
+            library.style_program(
+                selection,
+                &Style {
+                    default: default.into(),
+                    bindings: Table::new(),
+                    passes: vec![],
+                },
+            )?
+        }
+        _ => return Err("unknown project style or shader".into()),
+    };
+    result["program"] = program;
+    Ok(result)
 }

@@ -23,6 +23,21 @@ fn channel(folder: &Path, name: &str) -> Result<uv::Texture, String> {
     uv::import_png(&fs::read(path).map_err(|e| e.to_string())?)
 }
 
+fn restore_images(folder: &Path, texture: &mut uv::Texture) -> Result<(), String> {
+    let size = [texture.width, texture.height];
+    for data in std::iter::once(&mut texture.rgba_base64).chain(texture.maps.values_mut()) {
+        let Some(name) = data.strip_prefix("file:") else {
+            continue;
+        };
+        let image = channel(folder, &format!("images/{name}"))?;
+        if [image.width, image.height] != size {
+            return Err("material channel size mismatch".into());
+        }
+        *data = image.rgba_base64;
+    }
+    Ok(())
+}
+
 impl Session {
     pub(super) fn material_source(&self, request: &Value) -> Result<Value, String> {
         let workspace = self
@@ -151,7 +166,8 @@ impl Session {
         let mut edit = if saved.get("layers").is_some() {
             let path = child(&output, Path::new("snapshot.json"))?;
             let bytes = fs::read(path).map_err(|e| e.to_string())?;
-            let texture: uv::Texture = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let mut texture: uv::Texture = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            restore_images(&folder, &mut texture)?;
             if texture.paint.is_some() {
                 return Err("expected a flattened material snapshot".into());
             }

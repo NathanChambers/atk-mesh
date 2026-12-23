@@ -61,6 +61,21 @@ footer { position: absolute; inset: auto 0 0; z-index: 2; display: grid; grid-te
 .toolbar-disclosure > summary::-webkit-details-marker { display: none; }
 .toolbar-popover { position: absolute; right: 0; top: calc(100% + 8px); display: grid; gap: 2px; width: max-content; min-width: 134px; max-height: 55dvh; overflow: auto; padding: 5px; background: #202832; border: 1px solid #526075; border-radius: 9px; box-shadow: 0 8px 24px #0007; }
 .toolbar-popover button { text-align: left; }
+#shader-picker > summary { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+#shader-picker svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+#shader-picker svg:last-child { width: 12px; }
+#shader-label { max-width: 120px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+#shader-picker .toolbar-popover { min-width: 210px; max-width: min(300px, 78vw); max-height: 72dvh; }
+#shader-picker button { overflow-wrap: anywhere; white-space: normal; }
+#shader-options { display: contents; }
+.shader-heading { margin: 4px 5px 0; padding: 8px 4px 3px; border-top: 1px solid #ffffff1a; font-size: 10px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: #9fbbd4; }
+@media (min-width: 721px) and (max-width: 1340px) {
+    header { grid-template-columns: minmax(0, 1fr) auto auto; }
+}
+@media (max-width: 940px) {
+    #shader-label { display: none; }
+    #shader-picker > summary { padding-inline: 4px; gap: 1px; }
+}
 #camera-gizmo { position: absolute; left: 22px; z-index: 0; display: grid; justify-items: center; padding: 0 4px 4px; background: #20242bf2; border: 1px solid #ffffff24; border-radius: 10px; pointer-events: none; }
 .camera-axes { position: relative; width: 138px; height: 138px; }
 .camera-axis, .camera-axis-line { position: absolute; left: 50%; top: 50%; }
@@ -113,12 +128,17 @@ select:focus-visible { outline: 2px solid #8ca9c4; outline-offset: 2px; }
     #objects-panel { top: 114px; right: 12px; bottom: 78px; width: calc(100% - 24px); padding: 12px; }
 }
 @media (max-width: 540px) {
+    .workspace { grid-column: 1; }
+    header { grid-template-columns: minmax(0, 1fr) auto; }
+    .header-actions { grid-column: 1 / -1; }
+    #shader-label { display: inline-block; max-width: 78px; }
     #animation-controls { grid-template-columns: clamp(75px, 24vw, 130px) auto minmax(0, 1fr); gap: 4px; }
     #animation-controls .icon-control { width: 25px; }
     .rig-display { gap: 0; }
     #animation-play { width: 40px; padding-inline: 1px; font-size: 11px; }
 }
 @media (max-width: 360px) {
+    #shader-label { display: none; }
     .viewer-modes { width: 124px; }
     .viewer-modes button { padding-inline: 3px; }
     .header-actions .icon-control { width: 25px; }

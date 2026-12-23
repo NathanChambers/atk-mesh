@@ -2,9 +2,13 @@
 
 ## Choosing a construction strategy
 
+For a new asset, send one help intent with the shape, finish and any known command names. Reuse its signatures directly. For a continuous turned form use a single revolve profile through all sections and paint ring ranges. Inspect the preview and resolve unintended intersections before finishing.
+
 For existing work, start with `{"command":"query_mesh","kind":"objects"}` for object IDs. Use `query_resources` for linked sources and work-in-progress images and `query_reviews` for saved inspection setups. Link a new source with `resource_add`.
 
 For manufactured objects read {"command":"help","topic":"hard-surface-modeling"}. Test one assembly at the intended viewing distance to choose between geometry, edge treatment and mapped detail.
+
+For figures read {"command":"help","topic":"character-construction"} before choosing topology. Check the shoulder, hip and face studies before extending them.
 
 For organic character heads read {"command":"help","topic":"anatomical-edge-flow"} and {"command":"help","topic":"edge-networks"}. Establish front and profile volumes. Use surface_add flow to build the orbital and muzzle loops and shared cheek rows first. Check a shaded study at three angles before filling the skull. Judge the final shaded forms separately from the topology.
 
@@ -46,6 +50,8 @@ For a new mesh, sketch the few guides that decide where the first faces belong. 
 
 For fingers, thumbs and hinged parts, block out the straight segments and bend axes with [joint guides](command-reference.md#joint-guides). Check the thumb pad direction from a second view before fitting the surface around the joints.
 
+After the first complete pass, run the [Critical review](command-reference.md#critical-review) at the intended viewing distance. Keep the original views for comparison and repeat any checks affected by corrections.
+
 ## Choosing an inspection
 
 Use `capture` for a single view. Use `review_define` and `review_run` to repeat the same framing and measurements as the mesh changes. A preset with named `views` renders a labeled contact sheet and individual images. For examples see [Saved reference reviews](command-reference.md#saved-reference-reviews). Keep a run or capture with `resource_add` when it will be useful to compare an earlier revision.
@@ -62,7 +68,7 @@ For a head, establish the silhouette and place fixed landmarks for the brow, lid
 - Distinguish object joining, face deletion, bridging and welding. `object_join` combines ownership only. `delete_faces` requires an explicit orphan-vertex choice. Preview a multi-step repair with protections, read the final report, then commit the accepted `preview_id` with its revision. A changed revision requires a fresh preview.
 - Scope `inspect_defects` to the changed surfaces and their neighbors for local overlap checks. Use `measure_clearance` for unsigned surface separation and `inspect_volume` for protected-box intrusion. Check moving interfaces in representative poses. Read completeness and limitations. Record intentional contact only for explicit face or region pairs with reasons.
 - Save fixed camera presets for player height and comparison angles. A written brief can use camera-only `review_run` presets with scoped dimensions, clearances, and protected volumes. Include wireframe, tessellation, or defect reports where the planned edit needs them. Reference presets can also render overlays. Change framing through `review_update` and read the evidence before assessing. Use named regions and recorded construction parameters where practical.
-- Plan edge flow around curves, recesses, seams, and parts expected to move or change. A flat static cap can use a planar n-gon. Compare clean `topology` and `tessellation` captures before accepting a complex panel or preparing export. Use `retriangulate_region` for a planar patch that needs a better fill. Rebuild warped or edit-sensitive surfaces with deliberate loops and validate one likely future edit.
+- Plan edge flow around curves, recesses, seams, and parts expected to move or change. For curved sections that will bend or subdivide, read `loft-topology` before choosing diagonals. A flat static cap can use a planar n-gon. Compare clean `topology` and `tessellation` captures before accepting a complex panel or preparing export. Use `retriangulate_region` for a planar patch that needs a better fill. Rebuild warped or edit-sensitive surfaces with deliberate loops and validate one likely future edit.
 - Verify camera framing with a capture before running a new preset with clearance or defect checks. Reuse a successful transaction preview receipt while its revision is current.
 - For a connected patch edit, use `inspect_patch` to get the directed perimeter and `replace_patch` to keep it fixed while changing the interior. Use transaction boundary guards and fixed-camera preview images to check that the edit preserves surrounding features.
 

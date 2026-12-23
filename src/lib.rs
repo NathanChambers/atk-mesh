@@ -122,7 +122,7 @@ pub struct Mesh {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) projection_regions: BTreeMap<u64, [f64; 4]>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub textures: BTreeMap<String, uv::Texture>,
+    pub textures: BTreeMap<String, std::sync::Arc<uv::Texture>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub face_textures: BTreeMap<u64, String>,
     pub vertices: BTreeMap<u64, [f64; 3]>,
@@ -561,7 +561,7 @@ impl Document {
                     .and_then(|()| panel_cut::validate_normals(&self.mesh))
                     .and_then(|()| self.mesh.surfaces.validate())
                     .and_then(|()| structure::validate(&self.mesh))
-                    .and_then(|()| validate(&self.mesh));
+                    .and_then(|()| validate_edit(&self.mesh, &previous));
                 if let Err(error) = validation {
                     self.mesh = previous;
                     return Err(error);
@@ -893,13 +893,14 @@ impl Document {
                 self.mesh.modern_material_defaults = request["project"]["version"] == 9;
                 if self.mesh.modern_material_defaults {
                     for texture in self.mesh.textures.values_mut() {
+                        let texture = std::sync::Arc::make_mut(texture);
                         texture.filter.get_or_insert(uv::Filter::Linear);
                     }
                 }
                 if request["project"]["version"] == 1 {
                     objects::initialize(&mut self.mesh);
                 }
-                uv::validate(&self.mesh)?;
+                uv::validate(&self.mesh, None)?;
                 vertex_colors::validate(&self.mesh)?;
             }
             "select" => {
@@ -1171,6 +1172,15 @@ impl Document {
             return Ok(result);
         }
 
+        if request.get("fit").is_some() {
+            let mesh = preview.as_ref().map_or(&self.mesh, |(mesh, _)| mesh);
+            if let Some(mut bounds) = render::FrameBounds::animation(&render_request)? {
+                bounds.include_pose(mesh, &mesh.vertices, &render_request)?;
+                if bounds.has_extent() {
+                    bounds.fit(&mut render_request)?;
+                }
+            }
+        }
         if let Some((mesh, subdivision)) = preview {
             let (mut result, view) = self.render_mesh_view(&mesh, &render_request)?;
             self.overlay_preview_cage(&mesh, &view, request, &subdivision, &mut result)?;
@@ -1180,7 +1190,7 @@ impl Document {
             return Ok(result);
         }
 
-        let (result, view) = self.render_static(request)?;
+        let (result, view) = self.render_static(&render_request)?;
         Ok(self.remember_view(result, view))
     }
 
@@ -1393,9 +1403,22 @@ fn face_is_degenerate(mesh: &Mesh, face: &[u64]) -> bool {
 }
 
 fn validate(mesh: &Mesh) -> Result<(), String> {
+    validate_changes(mesh, None)
+}
+
+fn validate_edit(mesh: &Mesh, previous: &Mesh) -> Result<(), String> {
+    // Steps inside a transaction can start from textures that were never validated.
+    if mesh.defer_validation {
+        return validate(mesh);
+    }
+
+    validate_changes(mesh, Some(previous))
+}
+
+fn validate_changes(mesh: &Mesh, previous: Option<&Mesh>) -> Result<(), String> {
     rig::validate(mesh)?;
     vertex_colors::validate(mesh)?;
-    uv::validate(mesh)?;
+    uv::validate(mesh, previous)?;
     if mesh
         .flat_faces
         .iter()
