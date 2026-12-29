@@ -6,15 +6,17 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) fn schema() -> Value {
     let ids = json!({"type":"array","items":{"type":"integer"}});
     let stroke = json!({"type":"object","properties":{
+        "points":{"type":"array","minItems":2,"maxItems":256,"description":"World-space fold path. Nearest vertex to first sample seeds the connected band. Supply seed to target a specific layer."},
+        "end_width":{"type":"number","exclusiveMinimum":0,"description":"Interpolate half-width along the path to this value."},
         "guide":{"type":"string","description":"Named form guide. Supply seed for its target surface."},
         "vertices":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":256,"description":"Ordered surface anchors instead of a guide."},
         "seed":{"type":"integer"},"width":{"type":"number","exclusiveMinimum":0,"description":"Half-width in metres."},
         "profile":{"type":"array","minItems":3,"maxItems":64,"items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"description":"Increasing [signed fraction, normal displacement in metres] from [-1,0] to [1,0]. Positive side follows tangent cross normal."},
         "fade_start":{"type":"number","minimum":0},"fade_end":{"type":"number","minimum":0}
-    },"required":["width","profile"],"oneOf":[{"required":["guide","seed"]},{"required":["vertices"]}]});
+    },"required":["width","profile"],"oneOf":[{"required":["points"]},{"required":["guide","seed"]},{"required":["vertices"]}]});
     tool(
         "sculpt_profile",
-        "Shape a ridge and valley on a connected surface along ordered vertices or a form guide. Add strokes from the same starting pose. Pins block traversal. Reports local sample spacing.",
+        "Shape a ridge and valley on a connected surface along world points, ordered vertices or a form guide. Add strokes from the same starting pose. Pins block traversal. Reports local sample spacing.",
         json!({"type":"object","properties":{"object":{"type":"integer"},"revision":{"type":"integer"},"pinned":ids,
         "smooth_passes":{"type":"integer","minimum":0,"maximum":8,"description":"Soften the combined displacement across adjacent affected vertices without relaxing the source surface."},
         "strokes":{"type":"array","minItems":1,"maxItems":64,"items":stroke}},"required":["object","strokes"]}),
@@ -76,7 +78,28 @@ pub(crate) fn apply(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
         {
             return Err("use 3..64 increasing profile pairs from [-1,0] to [1,0]".into());
         }
-        let anchors: Vec<u64> = if s.get("vertices").is_some() {
+        let end_width = if s.get("end_width").is_some() { positive(s, "end_width")? } else { width };
+        let samples = s.get("points").map(|value| {
+            let points: Vec<Point> = serde_json::from_value(value.clone()).map_err(|_| "expected XYZ points")?;
+            if !(2..=256).contains(&points.len()) || s.get("guide").is_some() || s.get("vertices").is_some() {
+                return Err("supply 2..256 points alone or with a seed");
+            }
+            Ok(points)
+        }).transpose()?;
+
+        let anchors: Vec<u64> = if let Some(points) = &samples {
+            let seed = if let Some(value) = s.get("seed") {
+                value.as_u64().ok_or("invalid seed")?
+            } else {
+                let distance = |id: &u64| length(sub(mesh.vertices[id], points[0]));
+                let nearest = ids.iter().min_by(|a,b| distance(a).total_cmp(&distance(b))).ok_or("empty object")?;
+                if distance(nearest) >= width {
+                    return Err("first fold sample is outside the brush width".into());
+                }
+                *nearest
+            };
+            vec![seed]
+        } else if s.get("vertices").is_some() {
             if s.get("guide").is_some() || s.get("seed").is_some() {
                 return Err("choose vertices or guide with seed".into());
             }
@@ -95,7 +118,9 @@ pub(crate) fn apply(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
         {
             return Err("anchors must be unpinned vertices on this object".into());
         }
-        let path = if anchors.len() == 1 {
+        let path = if let Some(points) = samples {
+            Path::from_samples(points, false)?
+        } else if anchors.len() == 1 {
             Path::read(mesh, s)?
         } else {
             Path::from_samples(anchors.iter().map(|id| mesh.vertices[id]).collect(), false)?
@@ -117,6 +142,7 @@ pub(crate) fn apply(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
             }
             let p = mesh.vertices[&id];
             let (distance, tangent, offset, arc) = path.project(p);
+            let width = width + (end_width - width) * (arc / total);
             if distance >= width {
                 continue;
             }
@@ -150,7 +176,7 @@ pub(crate) fn apply(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
         let typical = spacing[spacing.len() / 2];
         let interval = profile
             .windows(2)
-            .map(|p| width * (p[1][0] - p[0][0]))
+            .map(|p| width.min(end_width) * (p[1][0] - p[0][0]))
             .fold(width, f64::min);
         reports.push(json!({"vertices":band.len(),"median_cross_step":typical,"min_profile_interval":interval,
             "coarse":typical>interval || typical==0.}));

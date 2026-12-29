@@ -431,6 +431,26 @@ fn unexpected_contact(
     None
 }
 
+mod quality;
+
+pub(super) fn check_source(mesh: &Mesh, object: u64, mode: &Value) -> Result<(), String> {
+    let neighbors = match mode.as_str() {
+        Some("self") => false,
+        Some("neighbors") => true,
+        _ => return Err("check_source requires self or neighbors".into()),
+    };
+    let query = json!({"object":object,"group_by":"object_pair","include_neighbors":neighbors,"limit":1,"response":"compact"});
+    let report = inspect(mesh, &query, 0)?;
+    let pair = &report["items"][0];
+    if report["acceptance"]["unresolved"] != 0 {
+        return Err(format!("source {object} has unresolved contacts on objects {} at faces {}. Run inspect_defects before copying", pair["objects"], pair["sample"]["faces"]));
+    }
+    if report["complete"] != true {
+        return Err(format!("source {object} inspection incomplete. Run inspect_defects before copying"));
+    }
+    Ok(())
+}
+
 pub(super) fn inspect(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value, String> {
     report(mesh, request, revision, false)
 }
@@ -547,6 +567,12 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
             .filter(|v| v.is_finite() && *v > 0.0)
             .ok_or("tolerance must be finite and positive")
     })?;
+    if !neighbours && selected.len() != mesh.faces.len() && request["quality"]["openings"].as_array().is_some_and(|v| !v.is_empty()) {
+        return Err("opening probes require all faces or include_neighbors:true".into());
+    }
+    let review = request.get("quality").filter(|_| !all)
+        .map(|options| quality::review(mesh, options, &triangles, &selected, epsilon))
+        .transpose()?;
     let ceiling = if indexed { 20_000_000 } else { 2_000_000 };
     let default_budget = if indexed { ceiling } else { 250000 };
     let budget = request.get("max_pairs").map_or(Ok(default_budget), |v| {
@@ -660,6 +686,18 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
             }),
         );
     }
+    let acceptance = grouped.then(|| {
+        let intentional = findings.values().filter(|f| f.reason.is_some()).count();
+        let unresolved = finding_count - intentional;
+        let warnings = review.as_ref().and_then(|r| r["total"].as_u64());
+        let status = match (complete, unresolved, warnings) {
+            (false, _, _) => "incomplete",
+            (_, 1.., _) => "needs_repair",
+            (_, _, Some(1..)) => "review_warnings",
+            _ => "spatial_clear",
+        };
+        json!({"status":status,"intentional":intentional,"unresolved":unresolved,"quality_warnings":warnings})
+    });
     let values = if grouped {
         object_pairs(mesh, findings)
     } else {
@@ -679,7 +717,8 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
     } else {
         crate::responses::slice(&Value::Array(values), request)?
     };
-    if grouped {
+    if let Some(summary) = acceptance {
+        result["acceptance"] = summary;
         result["group_by"] = json!("object_pair");
         result["finding_count"] = json!(finding_count);
     }
@@ -690,6 +729,9 @@ fn report(mesh: &Mesh, request: &Value, revision: u64, all: bool) -> Result<Valu
             let bounded = crate::responses::compact(json!({"details":result["topology"][key]}));
             result["topology"][key] = bounded["details"].clone();
         }
+    }
+    if let Some(review) = review {
+        result["quality"] = review;
     }
     result["geometry"] = json!(geometry);
     if let Some(paths) = mating {

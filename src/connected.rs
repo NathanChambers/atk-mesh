@@ -314,6 +314,8 @@ pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Valu
         }
     }
     let command = if strip { "quad_strip" } else { "loft" };
+    let allow_warp = !strip && request.get("side_faces").is_none();
+    let mut used_warp = false;
     let mut faces = vec![];
     for (section, pair) in rings.windows(2).enumerate() {
         let next_section = section + 1;
@@ -335,8 +337,13 @@ pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Valu
                 let quad = vec![a, b, c, d];
                 if side_faces == "warped_quads" {
                     patches::validate_surface_face(mesh, &quad).map_err(side_error)?;
-                } else {
-                    topology::convex_face(mesh, &quad).map_err(side_error)?;
+                } else if let Err(error) = topology::convex_face(mesh, &quad) {
+                    if !allow_warp {
+                        return Err(side_error(error));
+                    }
+                    // Preserve row correspondence without accepting a folded or collapsed span.
+                    patches::validate_surface_face(mesh, &quad).map_err(side_error)?;
+                    used_warp = true;
                 }
                 faces.push(mesh.add_face(quad).map_err(side_error)?);
             }
@@ -388,7 +395,9 @@ pub(super) fn loft(mesh: &mut Mesh, request: &Value, strip: bool) -> Result<Valu
         .extend(rings.iter().flatten());
     mesh.selection = rings.last().unwrap().iter().copied().collect();
     let mut result = json!({"object":object,"rings":rings,"created_faces":faces,"closed":closed,"cap_start":cap_start,"cap_end":cap_end,"correspondence":"contour index order; no inferred rotation or reversal"});
-    if side_faces != "quads" {
+    if used_warp {
+        result["side_faces"] = json!("warped_quads");
+    } else if side_faces != "quads" {
         result["side_faces"] = json!(side_faces);
     }
     if side_faces == "triangles" {

@@ -763,3 +763,31 @@ fn scale_uses_explicit_world_pivot() {
     let [x,y,z] = point(&before["mesh"],1);
     assert_close(point(&saved["mesh"],1),[x,2.*y-2.,2.*z-3.]);
 }
+
+#[test]
+fn checked_repetition_rejects_bad_sources_before_creating_copies() {
+    let mut doc = Document::default();
+    doc.execute(json!({"command":"object_add_box","mode":"append","object":1,
+        "min":[0,0,0],"max":[3,3,3]})).unwrap();
+    let before = state(&mut doc);
+    for command in ["object_instance", "object_duplicate"] {
+        let mut request = json!({"command":command,"object":1,"name":"Checked","check_source":"self"});
+        if command == "object_instance" {
+            request["array"] = json!({"count":3,"step":[5,0,0]});
+        }
+        let error = doc.execute(request).unwrap_err();
+        assert!(error.contains("unresolved contacts"), "{error}");
+        assert_eq!(state(&mut doc), before);
+    }
+}
+
+#[test]
+fn neighbor_guard_is_stricter_than_self_check() {
+    let mut doc = Document::default();
+    doc.execute(json!({"command":"object_duplicate","object":1})).unwrap();
+    let mut request = json!({"command":"object_instance","object":1,"check_source":"neighbors",
+        "name":"Offset","value":[4,0,0]});
+    assert!(doc.execute(request.clone()).unwrap_err().contains("unresolved contacts"));
+    request["check_source"] = json!("self");
+    doc.execute(request).unwrap();
+}

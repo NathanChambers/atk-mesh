@@ -312,3 +312,56 @@ fn rounded_cap_rim_meets_cleanly_and_rejects_excessive_width_atomically() {
     assert_eq!(result["validation"]["boundary_edges"], 0);
     assert_eq!(result["validation"]["non_manifold_edges"], 0);
 }
+
+#[test]
+fn disposable_cutters_are_atomic_and_keep_cut_wall_uvs() {
+    let mut doc = Document::empty();
+    doc.execute(json!({"command":"object_create_box","name":"Base","min":[-2,-2,-1],"max":[2,2,1]})).unwrap();
+    doc.execute(json!({"command":"object_create_box","name":"Die","min":[-1,-1,-2],"max":[-0.5,1,2]})).unwrap();
+    doc.execute(json!({"command":"uv_project","object":2,"mode":"box"})).unwrap();
+    doc.execute(json!({"command":"object_instance","object":2,"name":"Linked","value":[1.5,0,0]})).unwrap();
+    let before = doc.execute(json!({"command":"save"})).unwrap();
+    let mut cut = json!({"command":"solid_boolean","base":1,"tools":[2],"operation":"difference",
+                         "consume_tools":true,"region":"pierced"});
+    let rev = doc.revision();
+    let error = doc.execute(cut.clone()).unwrap_err();
+    assert!(error.contains("master"), "{error}");
+    assert_eq!(doc.revision(), rev);
+    assert_eq!(doc.execute(json!({"command":"save"})).unwrap(), before);
+    cut["tools"] = json!([2,3]);
+    cut["consume_tools"] = json!("true");
+    assert!(doc.execute(cut.clone()).is_err());
+    cut["consume_tools"] = json!(true);
+    let out = doc.execute(cut).unwrap();
+    assert_eq!(out["operation"]["consumed_tools"], json!([2,3]));
+    assert_eq!(out["operation"]["source_objects_preserved"], false);
+    assert_eq!(out["mesh"]["objects"].as_object().unwrap().len(), 2);
+    assert_eq!(out["mesh"]["objects"]["1"], before["mesh"]["objects"]["1"]);
+    assert_eq!(out["validation"]["boundary_edges"], 0);
+    assert_eq!(out["validation"]["non_manifold_edges"], 0);
+    assert!((out["operation"]["volume"].as_f64().unwrap() - 28.).abs() < 1e-8);
+    assert!(out["operation"]["created_face_ids"].as_array().unwrap().iter()
+        .any(|id| out["mesh"]["uvs"].get(id.to_string()).is_some()));
+    let regen = json!({"command":"regenerate_component","object":4,"region":"pierced"});
+    assert!(doc.execute(regen).unwrap_err().contains("no saved generator recipe"));
+    doc.execute(json!({"command":"undo"})).unwrap();
+    assert_eq!(doc.execute(json!({"command":"save"})).unwrap()["mesh"], before["mesh"]);
+    doc.execute(json!({"command":"redo"})).unwrap();
+    assert_eq!(doc.execute(json!({"command":"save"})).unwrap()["mesh"]["objects"], out["mesh"]["objects"]);
+}
+
+#[test]
+fn cleanup_can_append_to_a_distinct_destination() {
+    let mut doc = Document::empty();
+    for (name, x) in [("Base", 0), ("Die", 1), ("Target", 6)] {
+        doc.execute(json!({"command":"object_create_box","name":name,"min":[x,0,0],"max":[x+2,2,2]})).unwrap();
+    }
+    let result = doc.execute(json!({"command":"solid_boolean","operation":"difference",
+        "object":3,"mode":"append","base":1,"tools":[2],"consume_tools":true})).unwrap();
+    assert_eq!(result["operation"]["object"], 3);
+    assert!(result["mesh"]["objects"]["2"].is_null());
+    let added = result["operation"]["geometry_counts"]["vertices"].as_u64().unwrap();
+    assert!(added > 0);
+    assert_eq!(result["mesh"]["objects"]["3"]["vertices"].as_array().unwrap().len(), 8 + added as usize);
+    assert!((result["operation"]["volume"].as_f64().unwrap() - 4.).abs() < 1e-8);
+}

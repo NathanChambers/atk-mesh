@@ -10,6 +10,7 @@ pub(super) fn add_fields(props: &mut Value) {
     props["anchor"] = json!({"type":"object","description":"position and direction XYZ arrays. Start outside the object, aim inward."});
     props["up"] = json!({"type":"array","description":"World up for local Y"});
     props["outline"] = json!({"type":"object","description":"rounded_rectangle with size [width,height], radius or radii [BL,BR,TR,TL], or convex polygon with CCW points"});
+    props["triangulate_caps"] = json!({"type":"boolean","description":"Split cap quads on tightly curved supports. Perimeter bands stay quads."});
     props["spacing"] = json!({"type":"number","exclusiveMinimum":0});
     props["profile"] =
         json!({"type":"array","description":"Ordered [inset, height] rows from underside to top"});
@@ -19,6 +20,7 @@ pub(super) fn tools() -> Vec<Value> {
     add_fields(&mut props);
     let mut query = props.clone();
     query.as_object_mut().unwrap().remove("profile");
+    query.as_object_mut().unwrap().remove("triangulate_caps");
     query.as_object_mut().unwrap().remove("region");
     query["bands"] = json!({"type":"array","description":"Face grid from extend_boundary"});
     for field in ["rows", "columns"] {
@@ -292,6 +294,89 @@ impl Outline {
     }
 }
 
+// A radial fan on a long welt creates slivers and concentrates vertices at its centre.
+// Sample the interior in the same plane as the convex footprint, then project onto the host.
+fn fitted_cap(
+    frame: &Frame,
+    ring: &[Pair],
+    spacing: f64,
+    height: f64,
+    start: usize,
+    reverse: bool,
+    points: &mut Vec<Point>,
+    polygons: &mut Vec<Vec<usize>>,
+) -> Result<(), String> {
+    use spade::{DelaunayTriangulation, Point2, Triangulation};
+
+    let mut net = DelaunayTriangulation::<Point2<f64>>::new();
+    let mut ids = Vec::new();
+    let mut low = [f64::INFINITY; 2];
+    let mut high = [f64::NEG_INFINITY; 2];
+    for (i, &p) in ring.iter().enumerate() {
+        let vertex = net
+            .insert(Point2::new(p[0], p[1]))
+            .map_err(|_| "invalid cap boundary")?;
+        if vertex.index() != ids.len() {
+            return Err("duplicate cap corner".into());
+        }
+        ids.push(start + i);
+        for axis in 0..2 {
+            low[axis] = low[axis].min(p[axis]);
+            high[axis] = high[axis].max(p[axis]);
+        }
+    }
+
+    let steps: [usize; 2] = std::array::from_fn(|i| ((high[i] - low[i]) / spacing).ceil() as usize);
+    if steps[0].saturating_mul(steps[1]).saturating_mul(ring.len()) > 20_000_000 {
+        return Err("increase spacing for a smaller cap".into());
+    }
+
+    for x in 1..steps[0] {
+        for y in 1..steps[1] {
+            let p: Pair = std::array::from_fn(|i| {
+                low[i] + (high[i] - low[i]) * [x, y][i] as f64 / steps[i] as f64
+            });
+            let near_edge = ring.iter().enumerate().any(|(j, a)| {
+                let b = ring[(j + 1) % ring.len()];
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                dx * (p[1] - a[1]) - dy * (p[0] - a[0]) < 0.38 * spacing * dx.hypot(dy)
+            });
+            if near_edge {
+                continue;
+            }
+            if points.len() >= 16384 {
+                return Err("increase spacing to reduce cap density".into());
+            }
+            let vertex = net
+                .insert(Point2::new(p[0], p[1]))
+                .map_err(|_| "invalid interior cap sample")?;
+            if vertex.index() != ids.len() {
+                return Err("duplicate cap sample".into());
+            }
+            ids.push(points.len());
+            points.push(frame.project(p, height)?);
+        }
+    }
+
+    let first = polygons.len();
+    for cell in net.inner_faces() {
+        let [a, b, c] = cell.vertices().map(|v| v.position());
+        let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if area.abs() <= 1e-12 * spacing * spacing {
+            continue;
+        }
+        let mut face = cell.vertices().map(|v| ids[v.index()]);
+        if reverse {
+            face.reverse();
+        }
+        polygons.push(face.to_vec());
+    }
+    if polygons.len() - first != 2 * ids.len() - ring.len() - 2 || polygons.len() > 16384 {
+        return Err("cap coverage or density invalid; adjust spacing".into());
+    }
+    Ok(())
+}
+
 pub(super) fn build(mesh: &mut Mesh, r: &Value) -> Result<Value, String> {
     let spec = r.get("region").unwrap_or(r);
     if r.get("region").is_some()
@@ -358,9 +443,25 @@ pub(super) fn build(mesh: &mut Mesh, r: &Value) -> Result<Value, String> {
     // Project the cap interior too, so it follows curvature between opposite edges.
     let last = profile.len() - 1;
     let side_count = polygons.len();
+    let triangles = r.get("triangulate_caps").map_or(Ok(false), |v| {
+        v.as_bool().ok_or("triangulate_caps must be boolean")
+    })?;
     for i in if last == 0 { vec![0] } else { vec![0, last] } {
         let [inset, height] = profile[i];
         let ring = outline.ring(inset)?;
+        if triangles {
+            fitted_cap(
+                &frame,
+                &ring,
+                outline.spacing,
+                height,
+                i * n,
+                i == 0,
+                &mut points,
+                &mut polygons,
+            )?;
+            continue;
+        }
         let center: Pair =
             std::array::from_fn(|k| ring.iter().map(|p| p[k]).sum::<f64>() / n as f64);
         let radius = ring

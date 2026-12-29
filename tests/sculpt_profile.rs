@@ -93,3 +93,22 @@ fn softening_keeps_pins_and_endpoints_fixed() {
     let z = after["vertices"]["13"][2].as_f64().unwrap();
     assert!(z > 0. && z < 0.2);
 }
+
+#[test]
+fn world_space_fold_tapers_and_stays_on_the_nearest_sheet() {
+    let mut doc = sheets();
+    let mut request = json!({"command":"deform","action":"profile","object":1,"strokes":[{
+        "points":[[0,2,0],[4,2,0]],"width":2,"end_width":0.8,"profile":[[-1,0],[0,0.2],[1,0]]
+    }]});
+    doc.execute(request.clone()).unwrap();
+    let after = state(&mut doc);
+    assert!(after["vertices"]["6"][2].as_f64().unwrap() > 0.08);
+    assert_eq!(after["vertices"]["10"][2], 0.0);
+    assert_eq!(after["vertices"]["38"][2], 0.01);
+
+    request["strokes"][0]["end_width"] = json!(0);
+    assert!(doc.execute(request.clone()).is_err());
+    request["strokes"][0]["end_width"] = json!(1);
+    request["strokes"][0]["points"][0] = json!([0,2,8]);
+    assert!(doc.execute(request).is_err());
+}

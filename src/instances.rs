@@ -166,8 +166,8 @@ fn create_array(
         return Err("array exceeds the 150000 new vertex budget".into());
     }
 
-    for id in members.iter().skip(count) {
-        objects::edit(mesh, "object_delete", &json!({"object":id}))?;
+    if members.len() > count {
+        objects::delete_objects(mesh, &members[count..])?;
     }
     let mut copies = Vec::with_capacity(count);
     let mut copy = request.clone();

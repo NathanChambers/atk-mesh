@@ -569,7 +569,7 @@ fn explicit_surface_keeps_warped_quads_and_reuses_the_authored_edge() {
 fn loft_can_follow_warped_contours_with_an_explicit_diagonal() {
     let contours = json!([[[0,0,0],[1,0,0]],[[0,1,0],[1,1,0.4]]]);
     let mut document = Document::empty();
-    let request = json!({"command":"loft","name":"Warped contour fixture","closed":false,"contours":contours});
+    let request = json!({"command":"loft","name":"Warped contour fixture","side_faces":"quads","closed":false,"contours":contours});
     let error = document.execute(request.clone()).unwrap_err();
     assert!(error.contains("planar"), "{error}");
 

@@ -55,3 +55,44 @@ fn discover_assembly() {
     d.execute(json!({"command":"help","topic":"fitted-assemblies"}))
         .unwrap();
 }
+
+#[test]
+fn opposite_side_assembly_reloads_and_places_at_a_measured_offset() {
+    let mut d = Document::empty();
+    d.execute(build()).unwrap();
+    let before = save(&mut d);
+    let mut other = json!({"command":"assembly","action":"build","name":"Opposite",
+                            "from":1,"mirror_axis":"Z"});
+    other["mirror_x"] = json!(true);
+    assert!(d.execute(other.clone()).is_err());
+    assert_eq!(before, save(&mut d));
+    other.as_object_mut().unwrap().remove("mirror_x");
+    let result = d.execute(other).unwrap();
+    for id in ["3", "4"] {
+        assert_eq!(result["mesh"]["objects"][id]["origin"][2], -0.1);
+    }
+    let saved = save(&mut d);
+    let mut d = Document::empty();
+    d.execute(json!({"command":"load","project":saved})).unwrap();
+    let reverted = d.execute(json!({"command":"assembly","action":"build",
+        "name":"Reversed","from":2,"mirror_axis":"Z"})).unwrap();
+    assert_eq!(reverted["mesh"]["objects"]["5"]["origin"][2], 0.1);
+    d.execute(json!({"command":"undo"})).unwrap();
+    d.execute(json!({"command":"object_move","object":3,
+        "align":{"target":1,"axis":"Z","from":"max","to":"min","offset":-0.004}})).unwrap();
+    let gap = d.execute(json!({"command":"measure_clearance","a":{"object":1},"b":{"object":3}})).unwrap();
+    assert!((gap["distance"].as_f64().unwrap() - 0.004).abs() < 1e-9);
+}
+
+#[test]
+fn a_second_reflection_preserves_winding_and_handed_overrides() {
+    let mut d = Document::empty();
+    d.execute(build()).unwrap();
+    d.execute(json!({"command":"assembly","action":"build","name":"First","from":1,"mirror_x":true})).unwrap();
+    let result = d.execute(json!({"command":"assembly","action":"build","name":"Second",
+        "from":2,"mirror_axis":"Y","overrides":{"arm":{"command":"object_create_box",
+        "min":[2,3,4],"max":[4,5,6]}}})).unwrap();
+    assert_eq!(result["mesh"]["objects"]["5"]["origin"], json!([3.,4.,5.]));
+    assert_eq!(result["mesh"]["objects"]["6"]["origin"][0], -1.);
+    assert_eq!(result["validation"]["non_manifold_edges"], 0);
+}

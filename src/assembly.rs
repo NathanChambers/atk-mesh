@@ -15,7 +15,12 @@ pub struct Assembly {
 struct Part {
     role: String,
     #[serde(default)]
+    // Existing recipes use reflected for X.
     reflected: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    reflected_y: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    reflected_z: bool,
     #[serde(default)]
     slot: Option<String>,
     create: Value,
@@ -53,7 +58,7 @@ fn resolve(mesh: &Mesh, id: u64) -> Result<Assembly, String> {
     Ok(record.clone())
 }
 
-fn create(mesh: &mut Mesh, part: &Part, mirror: bool, name: &str) -> Result<(u64, Value), String> {
+fn create(mesh: &mut Mesh, part: &Part, name: &str) -> Result<(u64, Value), String> {
     let mut step = part.create.clone();
     let command = step["command"]
         .as_str()
@@ -68,7 +73,7 @@ fn create(mesh: &mut Mesh, part: &Part, mirror: bool, name: &str) -> Result<(u64
         && step.get("sweep").is_none()
         && step.get("start").is_none()
         && step["segments"].as_u64().is_some_and(|n| n % 2 == 0);
-    if mirror && radial {
+    if part.reflected && radial {
         for key in ["center", "origin"] {
             if let Some(value) = step.get_mut(key) {
                 let mut p = vector(value)?;
@@ -87,16 +92,26 @@ fn create(mesh: &mut Mesh, part: &Part, mirror: bool, name: &str) -> Result<(u64
     if id <= previous || obj.vertices.is_empty() {
         return Err("part did not create an object".into());
     }
-    if mirror && !radial {
-        for v in &obj.vertices {
-            mesh.vertices.get_mut(v).ok_or("missing vertex")?[0] *= -1.;
+    let axes = [part.reflected && !radial, part.reflected_y, part.reflected_z];
+    for (axis, reflect) in axes.into_iter().enumerate() {
+        if reflect {
+            for v in &obj.vertices {
+                mesh.vertices.get_mut(v).ok_or("missing vertex")?[axis] *= -1.;
+            }
         }
+    }
+    if axes.into_iter().fold(false, |odd, reflect| odd ^ reflect) {
         for face in mesh.faces.values_mut() {
             if obj.vertices.contains(&face[0]) {
                 face.reverse();
             }
         }
-        mesh.objects.get_mut(&id).unwrap().origin[0] *= -1.;
+    }
+    let origin = &mut mesh.objects.get_mut(&id).unwrap().origin;
+    for (axis, reflect) in axes.into_iter().enumerate() {
+        if reflect {
+            origin[axis] *= -1.;
+        }
     }
     Ok((id, step))
 }
@@ -117,11 +132,17 @@ fn build(mesh: &mut Mesh, r: &Value) -> Result<(u64, Value), String> {
     if parts.is_empty() || parts.len() > 64 {
         return Err("use 1..64 parts".into());
     }
-    let mirror = r
+    let mirror_x = r
         .get("mirror_x")
         .map(|x| x.as_bool().ok_or("mirror_x must be boolean"))
         .transpose()?
         .unwrap_or(false);
+    let mirror = match r.get("mirror_axis") {
+        Some(_) if r.get("mirror_x").is_some() => return Err("use mirror_axis or mirror_x".into()),
+        Some(axis) if axis == "X" || axis == "Y" || axis == "Z" => axis.as_str(),
+        Some(_) => return Err("mirror_axis must be X, Y or Z".into()),
+        None => mirror_x.then_some("X"),
+    };
     let mut overrides: BTreeMap<String, Value> =
         serde_json::from_value(r.get("overrides").cloned().unwrap_or(json!({})))
             .map_err(|_| "overrides must map roles to replacement commands")?;
@@ -135,10 +156,14 @@ fn build(mesh: &mut Mesh, r: &Value) -> Result<(u64, Value), String> {
         if let Some(command) = replacement {
             part.create = command;
             part.reflected = false;
-        } else if mirror {
-            part.reflected = !part.reflected;
+            part.reflected_y = false;
+            part.reflected_z = false;
+        } else {
+            part.reflected ^= mirror == Some("X");
+            part.reflected_y ^= mirror == Some("Y");
+            part.reflected_z ^= mirror == Some("Z");
         }
-        let (id, step) = create(mesh, part, part.reflected, name)?;
+        let (id, step) = create(mesh, part, name)?;
         members.insert(part.role.clone(), id);
         steps.push(step);
     }

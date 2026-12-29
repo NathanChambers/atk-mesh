@@ -93,3 +93,38 @@ fn shared_projected_edge_has_no_area_but_overlaid_faces_do() {
         "detected"
     );
 }
+
+#[test]
+fn triangular_caps_preserve_perimeter_bands() {
+    let mut doc = sheet();
+    let mut request = region();
+    request["command"] = json!("profile_perimeter");
+    request["profile"] = json!([[0,0.05],[0,0.1],[0.1,0.2]]);
+    request["triangulate_caps"] = json!(true);
+    let result = doc.execute(request).unwrap();
+    let operation = &result["operation"];
+    let bands = operation["bands"].as_array().unwrap();
+    assert_eq!(bands.len(), 2);
+    let sides = bands.iter().map(|b| b.as_array().unwrap().len()).sum::<usize>();
+    let faces = operation["created_faces"].as_array().unwrap();
+    assert!(faces.len() > sides);
+    for (i, id) in faces.iter().enumerate() {
+        let face = &result["mesh"]["faces"][id.to_string()];
+        assert_eq!(face.as_array().unwrap().len(), if i < sides { 4 } else { 3 });
+    }
+}
+
+#[test]
+fn long_welt_uses_area_samples_instead_of_concentric_rings() {
+    let mut doc = sheet();
+    let mut request = region();
+    request["command"] = json!("profile_perimeter");
+    request["profile"] = json!([[0,0.02],[0,0.05],[0.01,0.06]]);
+    request["outline"] = json!({"type":"rounded_rectangle","size":[0.18,1.55],"radius":0.046});
+    request["spacing"] = json!(0.046);
+    request["triangulate_caps"] = json!(true);
+    let result = doc.execute(request).unwrap();
+    assert_eq!(result["validation"]["boundary_edges"], 4);
+    assert_eq!(result["validation"]["non_manifold_edges"], 0);
+    assert!(result["operation"]["vertices"].as_array().unwrap().len() < 650);
+}

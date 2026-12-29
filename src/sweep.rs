@@ -13,6 +13,51 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
+fn fit_path(mesh: &Mesh, path: &[[f64; 3]], fit: &Value, sides: usize) -> Result<Vec<[f64; 3]>, String> {
+    use crate::geometry::{closest_triangle, length, sub};
+
+    let target = fit["object"].as_u64().and_then(|id| mesh.objects.get(&id)).ok_or("surface requires an existing target object")?;
+    let travel = fit["max_move"].as_f64().filter(|v| *v > 0.0).ok_or("surface requires positive max_move")?;
+    let steps = fit.get("steps").map_or(Some(1), Value::as_u64).filter(|n| (1..=32).contains(n)).ok_or("surface steps must be 1..32")? as usize;
+    let count = (path.len() - 1) * steps + 1;
+    if count > 4097 || count * sides > 150000 {
+        return Err("fitted sweep exceeds path or vertex budget".into());
+    }
+
+    let faces = mesh.faces.iter().filter(|(_, face)| target.vertices.contains(&face[0])).map(|(&id, _)| id).collect();
+    let triangles = crate::diagnostics::triangles(mesh, &faces)?;
+    if count.saturating_mul(triangles.len()) > 50_000_000 {
+        return Err("reduce surface steps or target density".into());
+    }
+
+    let mut fitted = Vec::with_capacity(count);
+    for i in 0..count {
+        let segment = (i / steps).min(path.len() - 2);
+        let fraction = (i - segment * steps) as f64 / steps as f64;
+        let point = lerp(path[segment], path[segment + 1], fraction);
+        let mut nearest = None;
+        let mut distance = travel;
+        for triangle in &triangles {
+            if (0..3).any(|a| point[a] < triangle.min[a] - distance || point[a] > triangle.max[a] + distance) {
+                continue;
+            }
+            let candidate = closest_triangle(point, triangle.points);
+            let gap = length(sub(point, candidate));
+            if gap <= distance {
+                nearest = Some(candidate);
+                distance = gap;
+            }
+        }
+
+        let projected = nearest.ok_or_else(|| format!("surface sample {i} exceeds max_move"))?;
+        if fitted.last().is_some_and(|&p| length(sub(projected, p)) < 1e-9) {
+            return Err("surface projection collapsed a path segment".into());
+        }
+        fitted.push(projected);
+    }
+    Ok(fitted)
+}
+
 pub(super) fn create(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
     let quads = match request["side_faces"].as_str().unwrap_or("triangles") {
         "triangles" => false,
@@ -120,6 +165,14 @@ pub(super) fn create(mesh: &mut Mesh, request: &Value) -> Result<Value, String> 
             "sweep requires 2..4097 finite path points within the 150000 vertex budget".into(),
         );
     }
+    let path = if let Some(fit) = request.get("surface") {
+        if !radial.is_empty() {
+            return Err("surface fitting does not support helical frames".into());
+        }
+        fit_path(mesh, &path, fit, profile.len())?
+    } else {
+        path
+    };
     let scales: Vec<[f64; 2]> = match (request.get("scales"), request.get("scale_keys")) {
         (Some(_), Some(_)) => return Err("use either scales or scale_keys".into()),
         (Some(scales), None) => serde_json::from_value(scales.clone())

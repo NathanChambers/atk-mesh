@@ -198,6 +198,16 @@ pub(super) fn check_scope(before: &Mesh, after: &Mesh, request: &Value) -> Resul
             }
         }
     }
+    if request["command"] == "solid_boolean" && request["consume_tools"] == true {
+        for tool in request["tools"].as_array().ok_or("expected tool IDs")? {
+            let tool = tool.as_u64().ok_or("expected tool ID")?;
+            if after.objects.contains_key(&tool) {
+                return Err("consumed tool still exists".into());
+            }
+            members.insert(tool);
+            member_vertices.extend(&before.objects.get(&tool).ok_or("unknown tool")?.vertices);
+        }
+    }
     let in_scope = |vertex: &u64| object.vertices.contains(vertex) || member_vertices.contains(vertex);
     for (other_id, other) in &before.objects {
         if *other_id != id && !members.contains(other_id) && after.objects.get(other_id) != Some(other) {
@@ -300,6 +310,22 @@ fn alignment_offset(mesh: &Mesh, id: u64, align: &Value) -> Result<[f64; 3], Str
     Ok(delta)
 }
 
+pub(super) fn delete_objects(mesh: &mut Mesh, ids: &[u64]) -> Result<(), String> {
+    let mut removed = BTreeSet::new();
+    for id in ids {
+        let object = mesh.objects.remove(id).ok_or("unknown object")?;
+        removed.extend(object.vertices);
+        for collection in mesh.collections.values_mut() {
+            collection.objects.remove(id);
+        }
+        mesh.primary_collections.remove(id);
+    }
+    mesh.faces.retain(|_, face| !face.iter().any(|v| removed.contains(v)));
+    mesh.vertices.retain(|v, _| !removed.contains(v));
+    mesh.selection.retain(|v| !removed.contains(v));
+    Ok(())
+}
+
 pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Value, String> {
     if command == "object_create_box" || command == "object_add_box" {
         let min = vector(&request["min"])?;
@@ -362,6 +388,9 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
     } else {
         request
     };
+    if matches!(command, "object_instance" | "object_duplicate") && let Some(mode) = request.get("check_source") {
+        crate::diagnostics::check_source(mesh, id, mode)?;
+    }
     crate::instances::placement(mesh, id, command, request)?;
     match command {
         "object_scale" => {
@@ -480,19 +509,7 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
                 json!({"object":id,"removed_vertices":removed.len(),"removed_faces":before_faces - mesh.faces.len()}),
             );
         }
-        "object_delete" => {
-            mesh.faces
-                .retain(|_, face| !face.iter().any(|vertex| object.vertices.contains(vertex)));
-            mesh.vertices
-                .retain(|vertex, _| !object.vertices.contains(vertex));
-            mesh.selection
-                .retain(|vertex| !object.vertices.contains(vertex));
-            mesh.objects.remove(&id);
-            for collection in mesh.collections.values_mut() {
-                collection.objects.remove(&id);
-            }
-            mesh.primary_collections.remove(&id);
-        }
+        "object_delete" => delete_objects(mesh, &[id])?,
         "object_rename" => {
             mesh.objects.get_mut(&id).unwrap().name = request["name"]
                 .as_str()

@@ -211,6 +211,10 @@ impl Default for Document {
 }
 
 impl Document {
+    fn position_only(command: &str) -> bool {
+        matches!(command, "move_vertices" | "object_move")
+    }
+
     pub fn empty() -> Self {
         Self {
             mesh: Mesh {
@@ -522,15 +526,18 @@ impl Document {
                         return Err(error);
                     }
                 };
-                if !matches!(command, "load" | "cube" | "object_separate_faces") {
-                    objects::inherit(&previous, &mut self.mesh);
+                if !Self::position_only(command) && !matches!(command, "load" | "cube" | "object_separate_faces") {
+                    // Deletion cannot introduce vertices or faces to inherit.
+                    if command != "object_delete" {
+                        objects::inherit(&previous, &mut self.mesh);
+                    }
                     self.mesh
                         .flat_faces
                         .retain(|id| self.mesh.faces.contains_key(id));
                 }
                 if command != "load" {
                     uv::reconcile(&mut self.mesh);
-                    if !matches!(command, "replace_patch" | "regenerate_feature" | "reroute_edge_flow") {
+                    if !Self::position_only(command) && !matches!(command, "object_delete" | "replace_patch" | "regenerate_feature" | "reroute_edge_flow") {
                         construction::inherit(&previous, &mut self.mesh);
                     }
                     construction::reconcile(&mut self.mesh);

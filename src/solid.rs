@@ -90,6 +90,10 @@ pub(super) fn generate(mesh: &mut Mesh, request: &Value) -> Result<Value, String
         return Err("base, tools and destination must be distinct objects".into());
     }
 
+    let consume = match request.get("consume_tools") {
+        Some(value) => value.as_bool().ok_or("consume_tools must be boolean")?,
+        None => false,
+    };
     let mut sources = Vec::new();
     let mut solid = operand(mesh, base, &mut sources)?;
     for &id in &tools {
@@ -163,7 +167,15 @@ pub(super) fn generate(mesh: &mut Mesh, request: &Value) -> Result<Value, String
             mesh.flat_faces.insert(face);
         }
     }
-    Ok(
-        json!({"object":object,"base":base,"tools":tools,"volume":solid.volume(),"source_objects_preserved":true}),
-    )
+    // Transfer cut-wall UVs and materials before removing their source faces.
+    let mut result = json!({"object":object,"base":base,"tools":tools,"volume":solid.volume(),"source_objects_preserved":!consume});
+    if consume {
+        objects::delete_objects(mesh, &tools)?;
+        // Construction validates topology before the document's normal cleanup pass.
+        mesh.flat_faces.retain(|face| mesh.faces.contains_key(face));
+        uv::reconcile(mesh);
+        crate::rig::reconcile(mesh);
+        result["consumed_tools"] = json!(tools);
+    }
+    Ok(result)
 }

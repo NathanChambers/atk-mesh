@@ -16,6 +16,9 @@ fn ranked_pairs_count_all_faces_and_preserve_incomplete_checks() {
     let result = doc.execute(query.clone()).unwrap();
     assert_eq!(result["total"], 2);
     assert_eq!(result["finding_count"], 4);
+    assert_eq!(result["acceptance"]["unresolved"], 4);
+    assert_eq!(result["acceptance"]["status"], "needs_repair");
+    assert!(result["acceptance"]["quality_warnings"].is_null());
     assert_eq!(result["items"][0]["objects"], json!([1,3]));
     assert_eq!(result["items"][0]["kinds"]["surface_intersection"], 2);
     query["offset"] = result["next_offset"].clone();
@@ -95,4 +98,52 @@ fn batch_matches_single_captures_and_keeps_view_ids_in_input_order() {
         result["views"]["view_2"]["view_id"].as_u64().unwrap(),
         result["views"]["view_1"]["view_id"].as_u64().unwrap() + 1
     );
+}
+
+#[test]
+fn quality_warnings_are_scoped_and_separate_from_defects() {
+    let mut doc = Document::empty();
+    for z in [0, 1] {
+        doc.execute(json!({"command":"surface_add","name":format!("skin {z}"),
+            "points":[[0,-1,z],[10,-1,z],[0,-0.99,z]],"polygons":[[0,1,2]]})).unwrap();
+    }
+    let mut query = json!({"command":"inspect_defects","objects":[1],"include_neighbors":true,
+        "response":"compact","quality":{"ground_y":0,"max_aspect":40,
+        "gaps":[{"a":{"object":1},"b":{"object":2},"max":0}]}});
+    let report = doc.execute(query.clone()).unwrap();
+    assert_eq!(report["complete"], true);
+    assert_eq!(report["total"], 0);
+    assert_eq!(report["quality"]["total"], 3);
+    let warnings = &report["quality"]["warnings"];
+    assert_eq!(warnings[0]["kind"], "too_far");
+    assert_eq!(warnings[1]["depth"], 1.0);
+    assert_eq!(warnings[2]["object"], 1);
+    assert_eq!(warnings[2]["kind"], "sliver");
+    query["quality"]["gaps"][0]["max"] = json!(2);
+    query["quality"]["gaps"][0]["min"] = json!(1.1);
+    let close = doc.execute(query.clone()).unwrap();
+    assert_eq!(close["quality"]["warnings"][0]["kind"], "too_close");
+    query["quality"]["gaps"][0]["min"] = json!(3);
+    assert!(doc.execute(query).is_err());
+}
+
+#[test]
+fn opening_checks_use_the_whole_assembly_and_report_the_first_blocker() {
+    let mut doc = Document::empty();
+    for z in [1, 0] {
+        doc.execute(json!({"command":"surface_add","name":format!("layer {z}"),
+            "points":[[-1,-1,z],[1,-1,z],[1,1,z],[-1,1,z]],"polygons":[[0,1,2,3]]})).unwrap();
+    }
+    let mut request = json!({"command":"inspect_defects","group_by":"object_pair","object":1,
+        "quality":{"openings":[[[0,0,-1],[0,0,2]],[[2,0,-1],[2,0,2]]]}});
+    assert!(doc.execute(request.clone()).unwrap_err().contains("include_neighbors"));
+    request["include_neighbors"] = json!(true);
+    let report = doc.execute(request.clone()).unwrap();
+    assert_eq!(report["acceptance"]["status"], "review_warnings");
+    assert_eq!(report["acceptance"]["unresolved"], 0);
+    assert_eq!(report["quality"]["counts"]["blocked_opening"], 1);
+    assert_eq!(report["quality"]["openings_checked"], 2);
+    assert_eq!(report["quality"]["warnings"][0]["object"], 2);
+    request["quality"]["openings"][0] = json!([[0,0,0],[0,0,0]]);
+    assert!(doc.execute(request).is_err());
 }

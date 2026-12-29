@@ -11,6 +11,43 @@ fn rounded_slot_and_blind_counterbore_are_closed_and_undoable() {
     let mesh = &project["mesh"];
     assert_eq!(mesh["objects"]["1"]["area_weighted"], true);
     assert!(!mesh["flat_faces"].as_array().unwrap().is_empty());
+    assert_closed(mesh);
+    let rev = doc.revision();
+    cmd["features"][0]["center"] = json!([0, -7]);
+    assert!(doc.execute(cmd).is_err());
+    assert_eq!(doc.revision(), rev);
+    doc.execute(json!({"command":"undo"})).unwrap();
+    assert_eq!(
+        doc.execute(json!({"command":"query_mesh","kind":"objects"}))
+            .unwrap()["total"],
+        0
+    );
+}
+
+#[test]
+fn aligned_countersunk_slots_form_closed_caps() {
+    let mut doc = Document::empty();
+    let features: Vec<_> = [-0.456, -0.304, -0.152, 0.0, 0.152, 0.304, 0.456]
+        .into_iter()
+        .map(|offset| json!({
+            "center":[0, offset], "size":[0.23, 0.082],
+            "radius":0.031, "sink":[0.014, 0.023]
+        }))
+        .collect();
+    doc.execute(json!({
+        "command":"mold_panel", "name":"Grille", "axis":"X", "center":[-2.219, 0.92, 0],
+        "size":[0.354, 1.113], "radius":0.048, "depth":0.07, "features":features
+    })).unwrap();
+    let project = doc.execute(json!({"command":"save"})).unwrap();
+    let mesh = &project["mesh"];
+    assert_closed(mesh);
+    // A closed shell with seven through slots has Euler characteristic 2 - 2 * 7.
+    let faces = mesh["faces"].as_object().unwrap();
+    let sides: usize = faces.values().map(|f| f.as_array().unwrap().len()).sum();
+    assert_eq!(mesh["vertices"].as_object().unwrap().len() + faces.len() + 12, sides / 2);
+}
+
+fn assert_closed(mesh: &serde_json::Value) {
     let mut edges = BTreeMap::new();
     for f in mesh["faces"].as_object().unwrap().values() {
         let ids = f.as_array().unwrap();
@@ -25,16 +62,6 @@ fn rounded_slot_and_blind_counterbore_are_closed_and_undoable() {
         assert_eq!(count, 1);
         assert_eq!(edges.get(&(b, a)), Some(&1));
     }
-    let rev = doc.revision();
-    cmd["features"][0]["center"] = json!([0, -7]);
-    assert!(doc.execute(cmd).is_err());
-    assert_eq!(doc.revision(), rev);
-    doc.execute(json!({"command":"undo"})).unwrap();
-    assert_eq!(
-        doc.execute(json!({"command":"query_mesh","kind":"objects"}))
-            .unwrap()["total"],
-        0
-    );
 }
 
 #[test]

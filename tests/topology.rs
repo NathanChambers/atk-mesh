@@ -470,3 +470,55 @@ fn boundary_bevel_and_exhausted_allocations_are_atomic() {
         json!({"command":"extrude", "face":1, "value":[0,0,-1]}),
     );
 }
+
+#[test]
+fn curved_sheet_thickness_follows_local_normals() {
+    let mut document = Document::default();
+    let sheet = document.execute(json!({
+        "command":"loft","name":"Bend","closed":false,
+        "contours":[[[3,0,0],[4,0.4,0],[5,0,0]],[[3,0,2],[4,0.4,2],[5,0,2]]]
+    })).unwrap();
+    let object = sheet["operation"]["object"].as_u64().unwrap();
+    let mut request = json!({"command":"thicken","object":object,"thickness":0,"direction":"normals"});
+    assert_rejected(&mut document, request.clone());
+    request["thickness"] = json!(0.08);
+    let result = document.execute(request.clone()).unwrap();
+    assert_eq!(result["validation"]["boundary_edges"], 0);
+    assert_eq!(result["validation"]["non_manifold_edges"], 0);
+
+    let vertices = &result["mesh"]["vertices"];
+    let remap = result["operation"]["vertex_remap"].as_object().unwrap();
+    let mut lateral = Vec::new();
+    for (id, mapped) in remap {
+        let a: [f64; 3] = serde_json::from_value(vertices[id].clone()).unwrap();
+        let b: [f64; 3] = serde_json::from_value(vertices[mapped.to_string()].clone()).unwrap();
+        let distance = (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2]);
+        assert!((distance - 0.08).abs() < 1e-10);
+        lateral.push(b[0] - a[0]);
+    }
+    assert!(lateral.iter().any(|&x| x > 0.01));
+    assert!(lateral.iter().any(|&x| x < -0.01));
+}
+
+#[test]
+fn thin_warped_quads_keep_the_same_diagonal_on_both_layers() {
+    let mut document = Document::default();
+    let sheet = document.execute(json!({
+        "command":"loft","name":"Twist","closed":false,
+        "contours":[[[3,0,0],[4,0,0]],[[3,0,1],[4,0.4,1]]]
+    })).unwrap();
+    let object = &sheet["operation"]["object"];
+    let result = document.execute(json!({
+        "command":"thicken","object":object,"direction":"normals","thickness":0.004
+    })).unwrap();
+
+    let operation = &result["operation"];
+    let faces = &result["mesh"]["faces"];
+    let cap = &faces[operation["cap_faces"][0].to_string()];
+    let base = faces.as_object().unwrap().iter().find(|(_, face)| {
+        face.as_array().unwrap().iter().all(|v| operation["vertex_remap"].get(v.to_string()).is_some())
+    }).unwrap().1;
+    for i in 0..4 {
+        assert_eq!(operation["vertex_remap"][base[i].to_string()], cap[(4 - i) % 4]);
+    }
+}

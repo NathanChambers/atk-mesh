@@ -404,22 +404,28 @@ fn interior(
     Ok(seen)
 }
 
-fn spacing(mesh: &Mesh, rims: &[Rim; 2], paths: [&[u64]; 2]) -> Result<Value, String> {
-    if rims[0].next.len().saturating_mul(rims[1].next.len()) > 4_000_000 {
+fn spacing(mesh: &Mesh, paths: [&[u64]; 2], open: bool) -> Result<Value, String> {
+    // Use ordered IDs so this works both before and after thickening remaps the insert.
+    let counts = paths.map(|path| path.len() - usize::from(open));
+    let edges = paths.map(|path| {
+        let count = path.len() - usize::from(open);
+        path.iter().copied().zip(path.iter().copied().cycle().skip(1)).take(count)
+    });
+    if counts[0].saturating_mul(counts[1]) > 4_000_000 {
         return Err("panel clearance exceeds four million edge pairs".into());
     }
     let mut minimum = f64::INFINITY;
     let mut maximum = 0_f64;
-    for (i, rim) in rims.iter().enumerate() {
-        for &a in paths[i] {
+    for (i, path) in paths.iter().enumerate() {
+        for (index, &a) in path.iter().enumerate() {
             let p = mesh.vertices[&a];
-
             let mut nearest = f64::INFINITY;
-            for (&c, &d) in &rims[1 - i].next {
+            for (c, d) in edges[1 - i].clone() {
                 let start = mesh.vertices[&c];
                 let end = mesh.vertices[&d];
-                if let (0, Some(b)) = (i, rim.next.get(&a)) {
-                    let (u, v) = closest_segments(p, mesh.vertices[b], start, end);
+                if i == 0 && index < counts[0] {
+                    let b = path[(index + 1) % path.len()];
+                    let (u, v) = closest_segments(p, mesh.vertices[&b], start, end);
                     minimum = minimum.min(length(sub(u, v)));
                 }
                 let line = sub(end, start);
@@ -577,7 +583,7 @@ pub(super) fn cut(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
         mesh.panel_normals.remove(id);
         mesh.flat_faces.remove(id);
     }
-    let measured = spacing(mesh, &rims, [&inner, &outer])?;
+    let measured = spacing(mesh, [&inner, &outer], open)?;
     cleanup::delete_faces(
         mesh,
         &json!({"object":source,"faces":removed,"remove_orphan_vertices":true}),
@@ -600,6 +606,11 @@ pub(super) fn cut(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
                 *vertex = remap.get(&vertex.to_string()).and_then(Value::as_u64).ok_or("missing front rim vertex")?;
             }
         }
+        result["fit"]["measured"] = if spec["inset"].as_f64().unwrap_or(0.) > 0. {
+            spacing(mesh, [&inner, &outer], open)?
+        } else {
+            measured.clone()
+        };
     }
     result["panel"] = json!({"closed":!open,"inner":inner,"outer":outer,"gap":gap,"measured":measured,"guide":name,"split_faces":replaced.len()});
     result["faces_removed"] = json!(removed.len() + replaced.len());

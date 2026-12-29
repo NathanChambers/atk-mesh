@@ -758,6 +758,46 @@ fn inset_outline(points: &[[f64; 2]], offset: f64) -> Result<Vec<[f64; 2]>, Stri
     Ok(outline)
 }
 
+struct Pressing {
+    sides: [bool; 2],
+    bands: Vec<(Vec<[f64; 2]>, f64)>,
+    floor: Vec<[usize; 3]>,
+}
+
+impl Pressing {
+    fn read(spec: &Value, depth: f64) -> Result<Self, String> {
+        let sides = match spec.get("side") {
+            None => [true, true],
+            Some(side) if side == "both" => [true, true],
+            Some(side) if side == "start" => [true, false],
+            Some(side) if side == "end" => [false, true],
+            _ => return Err("pressing side must be start, end or both".into()),
+        };
+        let mut lip: Vec<[f64; 2]> = serde_json::from_value(spec["points"].clone())
+            .map_err(|_| "pressing points must be a closed outline")?;
+        let profile: Vec<[f64; 2]> = serde_json::from_value(spec["profile"].clone())
+            .map_err(|_| "pressing profile needs [inset,depth] pairs")?;
+        if profile.is_empty() || profile.len() > 16 {
+            return Err("pressing needs 1..16 profile stages".into());
+        }
+        polygon_triangles(&lip)?;
+        if outline_area(&lip) < 0.0 {
+            lip.reverse();
+        }
+        let mut bands = vec![(lip.clone(), 0.0)];
+        let mut previous = 0.0;
+        for [inset, drop] in profile {
+            if inset <= previous || drop.abs() >= depth * 0.5 {
+                return Err("pressing insets must increase from zero and depth stay below half thickness".into());
+            }
+            bands.push((inset_outline(&lip, inset)?, drop));
+            previous = inset;
+        }
+        let floor = polygon_triangles(&bands.last().unwrap().0)?;
+        Ok(Self { sides, bands, floor })
+    }
+}
+
 pub(super) fn extrude_polygon(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
     let mut points: Vec<[f64; 2]> = serde_json::from_value(request["points"].clone())
         .map_err(|_| "points must be a simple polygon of [u,v] coordinates")?;
@@ -818,19 +858,18 @@ pub(super) fn extrude_polygon(mesh: &mut Mesh, request: &Value) -> Result<Value,
     if pressing.is_some() && (!cap_start || !cap_end || request.get("uv").is_some()) {
         return Err("pressing needs both caps and a separate uv_project".into());
     }
-    if let Some(holes) = request.get("holes") {
-        let holes: Vec<Vec<[f64; 2]>> = serde_json::from_value(holes.clone())
-            .map_err(|_| "holes must be a list of [u,v] outlines")?;
-        if !holes.is_empty() {
-            if pressing.is_some() {
-                return Err("pressing and through holes cannot share a cap".into());
-            }
-            if !closed || bevel != 0.0 {
-                return Err("polygon holes require a closed profile and bevel 0".into());
-            }
-            return extrude_with_holes(mesh, request, points, holes, depth, [cap_start, cap_end]);
+    let holes: Vec<Vec<[f64; 2]>> = match request.get("holes") {
+        Some(value) => serde_json::from_value(value.clone())
+            .map_err(|_| "holes must be a list of [u,v] outlines")?,
+        None => Vec::new(),
+    };
+    if !holes.is_empty() && pressing.is_none() {
+        if !closed || bevel != 0.0 {
+            return Err("polygon holes require a closed profile and bevel 0".into());
         }
+        return extrude_with_holes(mesh, request, points, holes, depth, [cap_start, cap_end]);
     }
+    let hole_count = holes.len();
     let mut stages = vec![];
     if bevel == 0.0 {
         stages.extend([(0.0, 0.0), (depth, 0.0)]);
@@ -876,63 +915,73 @@ pub(super) fn extrude_polygon(mesh: &mut Mesh, request: &Value) -> Result<Value,
     }
     let last = rings.len() - 1;
     if let Some(press) = pressing {
-        let mut lip: Vec<[f64; 2]> = serde_json::from_value(press["points"].clone())
-            .map_err(|_| "pressing points must be a closed outline")?;
-        let profile: Vec<[f64; 2]> = serde_json::from_value(press["profile"].clone())
-            .map_err(|_| "pressing profile needs [inset,depth] pairs")?;
-        if profile.is_empty() || profile.len() > 16 {
-            return Err("pressing needs 1..16 profile stages".into());
+        let specs = match press.as_array() {
+            Some(items) => items.as_slice(),
+            None => std::slice::from_ref(press),
+        };
+        if specs.is_empty() || specs.len() > 64 {
+            return Err("provide 1..64 pressings, at most 32 cutouts per cap".into());
         }
-        polygon_triangles(&lip)?;
-        if outline_area(&lip) < 0.0 {
-            lip.reverse();
-        }
-        let (_, surround) = cap_geometry(outlines[0].clone(), vec![lip.clone()], true)?;
-        let mut bands = vec![(lip.clone(), 0.0)];
-        let mut previous = 0.0;
-        for [inset, drop] in profile {
-            if inset <= previous || drop.abs() >= depth * 0.5 {
-                return Err("pressing insets must increase from zero and depth stay below half thickness".into());
-            }
-            bands.push((inset_outline(&lip, inset)?, drop));
-            previous = inset;
-        }
-        let floor = polygon_triangles(&bands.last().unwrap().0)?;
-        for (end, sign) in [(0, -1.0), (last, 1.0)] {
-            let mut rows = Vec::new();
-            for (outline, drop) in &bands {
-                let mut row = Vec::new();
-                for p in outline {
-                    let mut position = center;
-                    position[axis] += stages[end].0 - sign * drop;
-                    position[(axis+1)%3] += p[0];
-                    position[(axis+2)%3] += p[1];
-                    row.push(mesh.add_vertex(position)?);
+        let stamps = specs.iter()
+            .map(|spec| Pressing::read(spec, depth))
+            .collect::<Result<Vec<_>, _>>()?;
+        // Both caps must share the same clockwise window rims, even when their stamps differ.
+        let (contours, _) = cap_geometry(outlines[0].clone(), holes, false)?;
+        let openings = &contours[1..];
+        let points: Vec<_> = openings.iter().flatten().copied().collect();
+        let lengths: Vec<_> = openings.iter().map(Vec::len).collect();
+        let rims = extrusion_rings(mesh, &points, axis, center, depth)?;
+        extrusion_walls(mesh, &rims, &lengths)?;
+        mesh.objects.get_mut(&object).unwrap().vertices.extend(rims.iter().flatten());
+        for (side, end) in [0, last].into_iter().enumerate() {
+            let active: Vec<_> = stamps.iter()
+                .filter(|stamp| stamp.sides[side])
+                .collect();
+            let mut cutouts: Vec<_> = active.iter().map(|stamp| stamp.bands[0].0.clone()).collect();
+            cutouts.extend_from_slice(openings);
+            let (_, surround) = cap_geometry(outlines[end].clone(), cutouts, true)?;
+            let mut ids = rings[end].clone();
+            let mut details = Vec::new();
+            for stamp in active {
+                let mut rows = Vec::new();
+                for (outline, drop) in &stamp.bands {
+                    let mut row = Vec::new();
+                    for p in outline {
+                        let mut position = center;
+                        position[axis] += if side == 0 { *drop } else { depth - drop };
+                        position[(axis + 1) % 3] += p[0];
+                        position[(axis + 2) % 3] += p[1];
+                        row.push(mesh.add_vertex(position)?);
+                    }
+                    mesh.objects.get_mut(&object).unwrap().vertices.extend(&row);
+                    rows.push(row);
                 }
-                mesh.objects.get_mut(&object).unwrap().vertices.extend(&row);
-                rows.push(row);
+                // Cutout winding is opposite the positive winding of a stamp.
+                ids.extend(rows[0].iter().rev());
+                details.push((stamp, rows));
             }
-            let mut face = |mut ids: Vec<u64>| -> Result<(), String> {
-                if end == 0 {
-                    ids.reverse();
+            ids.extend(&rims[side]);
+            let mut face = |mut vertices: Vec<u64>| -> Result<(), String> {
+                if side == 0 {
+                    vertices.reverse();
                 }
-                mesh.add_face(ids)?;
+                mesh.add_face(vertices)?;
                 Ok(())
             };
-            let mut ids = rings[end].clone();
-            ids.extend(rows[0].iter().rev());
-            for triangle in &surround {
-                face(triangle.iter().map(|i| ids[*i]).collect())?;
+            for triangle in surround {
+                face(triangle.iter().map(|&i| ids[i]).collect())?;
             }
-            for pair in rows.windows(2) {
-                for i in 0..lip.len() {
-                    let j = (i+1)%lip.len();
-                    face(vec![pair[0][i],pair[0][j],pair[1][j],pair[1][i]])?;
+            for (stamp, rows) in details {
+                for pair in rows.windows(2) {
+                    for i in 0..pair[0].len() {
+                        let j = (i + 1) % pair[0].len();
+                        face(vec![pair[0][i], pair[0][j], pair[1][j], pair[1][i]])?;
+                    }
                 }
-            }
-            let bottom = rows.last().unwrap();
-            for triangle in &floor {
-                face(triangle.iter().map(|i| bottom[*i]).collect())?;
+                let bottom = rows.last().unwrap();
+                for triangle in &stamp.floor {
+                    face(triangle.iter().map(|&i| bottom[i]).collect())?;
+                }
             }
         }
     } else {
@@ -962,6 +1011,9 @@ pub(super) fn extrude_polygon(mesh: &mut Mesh, request: &Value) -> Result<Value,
         .extend(rings.iter().flatten());
     mesh.selection = rings[last].iter().copied().collect();
     let mut operation = json!({"object":object,"front_vertices":rings[last],"back_vertices":rings[0],"bevel":bevel,"bevel_segments":segments});
+    if hole_count > 0 {
+        operation["hole_count"] = json!(hole_count);
+    }
     if request.get("uv").is_some() {
         operation["rings"] = json!(rings);
     }
@@ -1011,6 +1063,41 @@ fn outlines_touch(first: &[[f64; 2]], second: &[[f64; 2]]) -> bool {
     })
 }
 
+fn extrusion_rings(
+    mesh: &mut Mesh,
+    points: &[[f64; 2]],
+    axis: usize,
+    center: [f64; 3],
+    depth: f64,
+) -> Result<Vec<Vec<u64>>, String> {
+    let mut rings = Vec::new();
+    for height in [0.0, depth] {
+        let mut ring = Vec::with_capacity(points.len());
+        for &[u, v] in points {
+            let mut point = center;
+            point[axis] += height;
+            point[(axis + 1) % 3] += u;
+            point[(axis + 2) % 3] += v;
+            ring.push(mesh.add_vertex(point)?);
+        }
+        rings.push(ring);
+    }
+    Ok(rings)
+}
+
+fn extrusion_walls(mesh: &mut Mesh, rings: &[Vec<u64>], lengths: &[usize]) -> Result<(), String> {
+    let mut start = 0;
+    for &count in lengths {
+        for index in 0..count {
+            let a = start + index;
+            let b = start + (index + 1) % count;
+            mesh.add_face(vec![rings[0][a], rings[0][b], rings[1][b], rings[1][a]])?;
+        }
+        start += count;
+    }
+    Ok(())
+}
+
 fn extrude_with_holes(
     mesh: &mut Mesh,
     request: &Value,
@@ -1021,22 +1108,10 @@ fn extrude_with_holes(
 ) -> Result<Value, String> {
     let (contours, triangles) = cap_geometry(outer, holes, caps.into_iter().any(|cap| cap))?;
     let points: Vec<_> = contours.iter().flatten().copied().collect();
-    let total = points.len();
     let axis = axis(request)?;
     let center = center(request)?;
     let object = objects::destination_object(mesh, request)?;
-    let mut rings = Vec::new();
-    for height in [0.0, depth] {
-        let mut ring = Vec::with_capacity(total);
-        for &[u, v] in &points {
-            let mut point = center;
-            point[axis] += height;
-            point[(axis + 1) % 3] += u;
-            point[(axis + 2) % 3] += v;
-            ring.push(mesh.add_vertex(point)?);
-        }
-        rings.push(ring);
-    }
+    let rings = extrusion_rings(mesh, &points, axis, center, depth)?;
     for [a, b, c] in triangles {
         if caps[0] {
             mesh.add_face(vec![rings[0][c], rings[0][b], rings[0][a]])?;
@@ -1045,16 +1120,8 @@ fn extrude_with_holes(
             mesh.add_face(vec![rings[1][a], rings[1][b], rings[1][c]])?;
         }
     }
-    let mut start = 0;
     let lengths: Vec<_> = contours.iter().map(Vec::len).collect();
-    for &count in &lengths {
-        for index in 0..count {
-            let a = start + index;
-            let b = start + (index + 1) % count;
-            mesh.add_face(vec![rings[0][a], rings[0][b], rings[1][b], rings[1][a]])?;
-        }
-        start += count;
-    }
+    extrusion_walls(mesh, &rings, &lengths)?;
     mesh.objects
         .get_mut(&object)
         .unwrap()
@@ -1211,6 +1278,72 @@ fn bisect(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
 
 pub(super) mod molded;
 
+fn validate_cap(
+    points: &[[f64; 2]],
+    candidates: impl IntoIterator<Item = [usize; 3]>,
+    expected_area: f64,
+    expected_count: usize,
+) -> Result<Vec<[usize; 3]>, String> {
+    let mut triangles = Vec::with_capacity(expected_count);
+    let mut area = 0.0;
+    for indices in candidates {
+        if indices.iter().any(|&index| index >= points.len()) {
+            return Err("polygon cap tessellation produced an invalid vertex".into());
+        }
+        let [a, b, c] = indices.map(|index| points[index]);
+        let triangle_area = orient(a, b, c) * 0.5;
+        if !triangle_area.is_finite() || triangle_area <= 0.0 {
+            return Err(format!("polygon cap tessellation produced a degenerate or reversed triangle at vertices {indices:?}"));
+        }
+        area += triangle_area;
+        triangles.push(indices);
+    }
+    if !expected_area.is_finite()
+        || (area - expected_area).abs() > expected_area * 1e-8
+        || triangles.len() != expected_count
+    {
+        return Err("polygon caps could not be tessellated with the requested holes".into());
+    }
+    Ok(triangles)
+}
+
+fn constrained_cap(contours: &[Vec<[f64; 2]>]) -> Result<Vec<[usize; 3]>, String> {
+    use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
+
+    let mut net = ConstrainedDelaunayTriangulation::<Point2<f64>>::new();
+    for (ring, contour) in contours.iter().enumerate() {
+        let mut handles = Vec::with_capacity(contour.len());
+        for &[x, y] in contour {
+            let index = net.num_vertices();
+            let handle = net.insert(Point2::new(x, y))
+                .map_err(|e| format!("cap contour {ring} vertex {index} is invalid: {e:?}"))?;
+            if handle.index() != index {
+                return Err(format!("duplicate vertex in cap contour {ring}"));
+            }
+            handles.push(handle);
+        }
+        for (i, &a) in handles.iter().enumerate() {
+            let b = handles[(i + 1) % handles.len()];
+            if !net.can_add_constraint(a, b) || !net.add_constraint(a, b)
+                || !net.exists_constraint(a, b)
+            {
+                return Err(format!("cannot preserve cap contour {ring} edge {i}"));
+            }
+        }
+    }
+    let mut triangles = Vec::new();
+    for face in net.inner_faces() {
+        let center = face.center();
+        let point = [center.x, center.y];
+        if outline_contains(&contours[0], point)
+            && !contours[1..].iter().any(|hole| outline_contains(hole, point))
+        {
+            triangles.push(face.vertices().map(|v| v.index()));
+        }
+    }
+    Ok(triangles)
+}
+
 type CapGeometry = (Vec<Vec<[f64; 2]>>, Vec<[usize; 3]>);
 
 fn cap_geometry(outer: Vec<[f64;2]>, holes: Vec<Vec<[f64;2]>>, triangulate:bool) -> Result<CapGeometry,String> {
@@ -1254,32 +1387,18 @@ fn cap_geometry(outer: Vec<[f64;2]>, holes: Vec<Vec<[f64;2]>>, triangulate:bool)
             .iter()
             .map(|contour| outline_area(contour))
             .sum::<f64>();
-        let mut area = 0.0;
-        for triangle in raw {
-            let indices = [
-                triangle.x as usize,
-                triangle.y as usize,
-                triangle.z as usize,
-            ];
-            if indices.iter().any(|&index| index >= points.len()) {
-                return Err("polygon cap tessellation produced an invalid vertex".into());
+        let primary = raw.into_iter().map(|t| [t.x as usize, t.y as usize, t.z as usize]);
+        let expected_count = total + 2 * (contours.len() - 1) - 2;
+        triangles = match validate_cap(&points, primary, expected_area, expected_count) {
+            Ok(valid) => valid,
+            Err(_) if contours.len() > 1 => {
+                // Aligned openings can produce collinear bridge triangles. Keep the
+                // original contour indices so the cap still shares every wall edge.
+                let retry = constrained_cap(&contours)?;
+                validate_cap(&points, retry, expected_area, expected_count)?
             }
-            let [a, b, c] = indices.map(|index| points[index]);
-            let triangle_area = orient(a, b, c) * 0.5;
-            if !triangle_area.is_finite() || triangle_area <= 0.0 {
-                return Err(
-                    "polygon cap tessellation produced a degenerate or reversed triangle".into(),
-                );
-            }
-            area += triangle_area;
-            triangles.push(indices);
-        }
-        if !expected_area.is_finite()
-            || (area - expected_area).abs() > expected_area * 1e-8
-            || triangles.len() != total + 2 * (contours.len() - 1) - 2
-        {
-            return Err("polygon caps could not be tessellated with the requested holes".into());
-        }
+            Err(error) => return Err(error),
+        };
     }
     Ok((contours,triangles))
 }

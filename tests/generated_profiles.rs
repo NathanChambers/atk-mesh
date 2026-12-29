@@ -76,7 +76,29 @@ fn interpolated_loft_matches_explicit_sections() {
 }
 
 #[test]
-fn loft_and_quad_strip_report_warped_spans_and_roll_back() {
+fn default_loft_preserves_twisted_rows_and_rejects_invalid_spans() {
+    let mut doc = Document::empty();
+    let result = doc.execute(json!({
+        "command":"loft","name":"Taper","closed":true,
+        "contours":[[[0,1.9,1.9],[0.51,1.47,1.9],[0,0.7,1.9],[-0.51,1.47,1.9]],
+                    [[0,2.24,1.1],[0.73,1.49,1.1],[0,0.49,1.1],[-0.73,1.49,1.1]]]
+    })).unwrap();
+    assert_eq!(result["operation"]["side_faces"], "warped_quads");
+    assert_eq!(result["operation"]["created_faces"].as_array().unwrap().len(), 4);
+    assert_eq!(result["mesh"]["faces"]["1"], json!([1,2,6,5]));
+    let before = doc.execute(json!({"command":"save"})).unwrap();
+    for row in [json!([[1,1,0],[0,1,0]]), json!([[0,1,0],[0,1,0]])] {
+        let failed = doc.execute(json!({
+            "command":"loft","name":"Invalid","closed":false,
+            "contours":[[[0,0,0],[1,0,0]],row]
+        }));
+        assert!(failed.unwrap_err().contains("span 0"));
+        assert_eq!(doc.execute(json!({"command":"save"})).unwrap(), before);
+    }
+}
+
+#[test]
+fn strict_loft_and_quad_strip_report_warped_spans_and_roll_back() {
     let start = [[4, 0, 0], [5, 0, 0], [6, 0, 0]];
     let middle = [[4, 1, 0], [5, 1, 0], [6, 1, 0]];
     let warped = [[4, 2, 0], [5, 2, 0], [6, 2, 1]];
@@ -87,7 +109,10 @@ fn loft_and_quad_strip_report_warped_spans_and_roll_back() {
         ("loft", 1, vec![start, middle, warped]),
         ("quad_strip", 0, vec![middle, warped]),
     ] {
-        let request = json!({"command":command,"name":"Warped","closed":false,"contours":contours});
+        let mut request = json!({"command":command,"name":"Warped","closed":false,"contours":contours});
+        if command == "loft" {
+            request["side_faces"] = json!("quads");
+        }
         let error = document.execute(request.clone()).unwrap_err();
         let next_section = section + 1;
         let location = format!(

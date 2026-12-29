@@ -273,7 +273,7 @@ fn inset(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
         let offset = normal.map(|component| component * depth);
         let boundary = ordered_edges(&cap).collect::<Vec<_>>();
         let patch = BTreeMap::from([(id, cap)]);
-        let top = offset_patch(mesh, &patch, &boundary, offset, false)?;
+        let top = offset_patch(mesh, &patch, &boundary, |_| offset, false)?;
         let created_vertices: Vec<_> = top.vertices.keys().chain(top.vertices.values()).collect();
         created_faces.extend_from_slice(&top.walls);
         return Ok(json!({
@@ -295,6 +295,29 @@ fn ordered_edges(face: &[u64]) -> impl Iterator<Item = (u64, u64)> + '_ {
     face.iter()
         .copied()
         .zip(face.iter().copied().cycle().skip(1))
+}
+
+fn normal_offsets(mesh: &Mesh, patch: &BTreeMap<u64, Vec<u64>>, thickness: f64) -> Result<BTreeMap<u64, [f64; 3]>, String> {
+    let mut offsets = BTreeMap::new();
+    for face in patch.values() {
+        let normal = crate::normals::face(mesh, face);
+        for &vertex in face {
+            let sum = offsets.entry(vertex).or_insert([0.0; 3]);
+            *sum = crate::geometry::add(*sum, normal);
+        }
+    }
+
+    for offset in offsets.values_mut() {
+        *offset = normalize(*offset)?.map(|component| component * thickness);
+    }
+
+    for face in patch.values() {
+        let normal = crate::normals::face(mesh, face);
+        if face.iter().any(|id| dot(normal, offsets[id]) <= thickness * 1e-8) {
+            return Err("surface normal would push a vertex behind an incident face".into());
+        }
+    }
+    Ok(offsets)
 }
 
 fn extend_patch(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Value, String> {
@@ -362,24 +385,22 @@ fn extend_patch(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Value
             return Err("surface patch must be planar unless thicken supplies a direction".into());
         }
     }
+    let mut offsets = BTreeMap::new();
     let offset = if thickening {
         let thickness = signed_depth(&request["thickness"], "thickness")?;
         if thickness < 0.0 {
             return Err("thickness must be positive".into());
         }
-        let direction = if explicit_direction {
-            normalize(vector(&request["direction"])?)?
+        let direction = if request["direction"] == "normals" {
+            offsets = normal_offsets(mesh, &patch, thickness)?;
+            [0.0; 3]
         } else {
-            normal
+            let axis = if explicit_direction { normalize(vector(&request["direction"])?)? } else { normal };
+            if patch.values().any(|face| dot(crate::normals::face(mesh, face), axis) <= 1e-8) {
+                return Err("thicken direction must point through the front of every selected face".into());
+            }
+            axis
         };
-        if patch
-            .values()
-            .any(|face| dot(crate::normals::face(mesh, face), direction) <= 1e-8)
-        {
-            return Err(
-                "thicken direction must point through the front of every selected face".into(),
-            );
-        }
         let exterior: BTreeSet<_> = mesh
             .faces
             .iter()
@@ -407,7 +428,25 @@ fn extend_patch(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Value
         }
         offset
     };
-    let result = offset_patch(mesh, &patch, &boundary, offset, thickening)?;
+    let displacement = |id| offsets.get(&id).copied().unwrap_or(offset);
+    let result = offset_patch(mesh, &patch, &boundary, displacement, thickening)?;
+    if !offsets.is_empty() {
+        // Keep the original first corner on both layers so warped quads share a diagonal.
+        for id in patch.keys() {
+            mesh.faces.get_mut(id).unwrap().rotate_right(1);
+        }
+
+        for (face, id) in patch.values().zip(&result.caps) {
+            let cap = &mesh.faces[id];
+            crate::patches::validate_surface_face(mesh, cap)?;
+            if dot(crate::normals::face(mesh, face), crate::normals::face(mesh, cap)) <= 0.0 {
+                return Err("normal offset inverted a face, reduce thickness".into());
+            }
+        }
+        for id in &result.walls {
+            crate::patches::validate_surface_face(mesh, &mesh.faces[id])?;
+        }
+    }
     mesh.objects
         .get_mut(&object_id)
         .unwrap()
@@ -464,13 +503,13 @@ fn offset_patch(
     mesh: &mut Mesh,
     patch: &BTreeMap<u64, Vec<u64>>,
     boundary: &[(u64, u64)],
-    offset: [f64; 3],
+    offset: impl Fn(u64) -> [f64; 3],
     keep_base: bool,
 ) -> Result<OffsetPatch, String> {
     let vertices: BTreeSet<_> = patch.values().flatten().copied().collect();
     let mut remap = BTreeMap::new();
     for vertex in vertices {
-        let point = crate::geometry::add(mesh.vertices[&vertex], offset);
+        let point = crate::geometry::add(mesh.vertices[&vertex], offset(vertex));
         let next = mesh.add_vertex(point)?;
         if let Some(color) = mesh.vertex_colors.get(&vertex).copied() {
             mesh.vertex_colors.insert(next, color);

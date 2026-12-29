@@ -119,3 +119,26 @@ fn invalid_scale_keys_leave_the_mesh_unchanged() {
         assert_eq!(document.execute(json!({"command":"save"})).unwrap(), before);
     }
 }
+
+#[test]
+fn fitted_sweep_samples_the_host_and_respects_travel_limit() {
+    let mut doc = Document::default();
+    let mut request = json!({
+        "command":"sweep","name":"Piping","path":[[-0.5,0,1.12],[0.5,0,1.08]],
+        "up":[0,1,0],"profile":{"ellipse":{"radii":[0.02,0.02],"sides":8}},
+        "surface":{"object":1,"max_move":0.05,"steps":4}
+    });
+    let revision = doc.revision();
+    assert!(doc.execute(request.clone()).is_err());
+    assert_eq!(doc.revision(), revision);
+
+    request["surface"]["max_move"] = json!(0.15);
+    let result = doc.execute(request).unwrap();
+    let vertices = result["mesh"]["vertices"].as_object().unwrap();
+    assert_eq!(vertices.len(), 8 + 5 * 8);
+    for (id, point) in vertices {
+        if id.parse::<u64>().unwrap() > 8 {
+            assert!((point[2].as_f64().unwrap() - 1.0).abs() <= 0.020001);
+        }
+    }
+}

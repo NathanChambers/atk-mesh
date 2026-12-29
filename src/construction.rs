@@ -315,7 +315,8 @@ pub(super) fn generate(mesh: &mut Mesh, command: &str, request: &Value) -> Resul
         Component {
             name: name.clone(),
             faces: created_faces.clone(),
-            recipe: Some(request.clone()),
+            // A consumed cutter cannot be replayed by ID.
+            recipe: operation.get("consumed_tools").is_none().then(|| request.clone()),
             uv_cap_faces,
         },
     );
@@ -323,7 +324,7 @@ pub(super) fn generate(mesh: &mut Mesh, command: &str, request: &Value) -> Resul
     let new_bounds = bounds(mesh, &region_vertices);
     let mut candidates = vec![];
     for (id, old_object) in &before_objects {
-        if old_object.vertices.is_empty() {
+        if !mesh.objects.contains_key(id) || old_object.vertices.is_empty() {
             continue;
         }
         let old_bounds = bounds(mesh, &old_object.vertices);
