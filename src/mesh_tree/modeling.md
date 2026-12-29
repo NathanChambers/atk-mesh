@@ -269,8 +269,12 @@ sample including endpoints. It is not continuous collision detection.
 Export rigid node tracks with tree export-glb.
 
 
+For untextured masters, tree generate-lods SOURCE OUTPUT --reunwrap 13000 10000
+regenerates UVs per level after reduction, allowing old seams to collapse.
+The source is read once. Apply atlas-bake after this step.
 Use tree export-glb WORKSPACE NEW.glb --compact to share compatible
 corners per primitive, retaining normals, UV splits and mirrored seams.
 Optionally pin fitted assemblies across levels. For example, use
-tree generate-lods SOURCE OUTPUT --protect '[4,16,80]' 13000 10000
+tree generate-lods SOURCE OUTPUT --reunwrap --protect '[4,16,80]' 13000 10000
 to keep the topology and positions of objects 4, 16 and 80 at both levels.
+Re-unwrapping still changes their UV coordinates.

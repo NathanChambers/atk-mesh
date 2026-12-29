@@ -55,9 +55,10 @@ fn production_round_trip() {
     assert!(b["operations"][0]["triangles"].as_u64().unwrap() <= 112);
     let master = storage::open(&simple).unwrap();
     let level = dir.join("level");
-    storage::lod(&master, &level, 80, &[1]).unwrap();
+    storage::lod(&master, &level, 80, true, &[1]).unwrap();
     let budget = storage::update(&level, &args("inspect-budget objects")).unwrap();
     assert_eq!(budget["operations"][0]["triangles"], 80);
+    assert!(storage::lod(&doc, &dir.join("invalid"), 12, true, &[]).is_err());
     let capture=update("clip-sample objects --clip Turn --time 0.5 --render {\"width\":128,\"height\":128,\"mode\":\"material\"}").unwrap();
     assert!(
         capture["operations"][0]["png_base64"]

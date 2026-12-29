@@ -642,15 +642,25 @@ pub fn create_sparse(root: &Path, dest: &Path) -> Result<Value> {
     Ok(json!({"revision":doc.revision(),"objects":doc.mesh.objects.len(),"schema":5}))
 }
 
-pub fn lod(master: &Document, dest: &Path, target: usize, protect: &[u64]) -> Result<Value> {
+pub fn lod(master: &Document, dest: &Path, target: usize, reunwrap: bool, protect: &[u64]) -> Result<Value> {
     let mut doc = Document {
         mesh: master.mesh.clone(),
         revision: master.revision(),
         ..Document::empty()
     };
+    if reunwrap {
+        if !doc.mesh.face_textures.is_empty() {
+            return Err("reunwrap before binding textures".into());
+        }
+        doc.mesh.uvs.clear();
+        doc.mesh.projection_regions.clear();
+    }
     let mut args = vec!["decimate".into(),"objects".into(),"--target".into(),target.to_string()];
     if !protect.is_empty() {
         args.extend(["--protect".into(), serde_json::to_string(protect)?]);
+    }
+    if reunwrap {
+        args.extend(["--","uv-unwrap","objects","--resolution","2048","--padding","4"].map(String::from));
     }
     let receipts = apply(&mut doc, &args)?;
     Session::create_tree(dest, &doc)?;

@@ -154,7 +154,8 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
                 json!({"revision":0,"objects":0})
             }
             [action,source,output,targets @ ..] if action=="generate-lods" && !targets.is_empty()=>{
-                let mut args = targets;
+                let unwrap = targets[0] == "--reunwrap";
+                let mut args = &targets[usize::from(unwrap)..];
                 let mut protect = Vec::new();
                 if let [flag, ids, rest @ ..] = args && flag == "--protect" {
                     protect = serde_json::from_str::<Vec<u64>>(ids)?;
@@ -169,7 +170,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
                 let mut levels=vec![];
                 for (i,n) in counts.into_iter().enumerate(){
                     let path=dest.join(format!("lod{i}"));
-                    let result=atk_mesh::mesh_tree::storage::lod(&master,&path,n,&protect)?;
+                    let result=atk_mesh::mesh_tree::storage::lod(&master,&path,n,unwrap,&protect)?;
                     levels.push(json!({"path":path,"result":result}));
                 }
                 json!({"levels":levels})
