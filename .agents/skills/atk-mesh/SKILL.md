@@ -9,47 +9,38 @@ description: Use atk-mesh to construct, edit, inspect, render or export 3D meshe
 
 Prefer direct atk-mesh MCP calls. Call `list_workspaces` with the absolute project directory. Pass the same `project` and the exact returned `session` to `select_workspace`. Standalone models use `.` for the directory itself or `./name` for a child directory. Set `create:true` only for a new blank mesh. Check `current_workspace` when resuming and reselect when switching projects. After writable open, `mesh.toml` identifies the current saved tree. Any original `project.json` is a recovery copy.
 
-## Discover
+## Discover once
 
-General `help` and `mesh_schema` work before selection. Search `help` with an `intent` and follow the most relevant `read` request. Continue with `next_offset` until null. Use `mesh_schema` for command parameters.
+For an open design, start before command discovery with a specific situation. Who uses this, where, and what unusual problem has shaped it over time? Imagine three different situations within the brief. In fantasy, let an invented property of the world change what people physically do. Set aside the first obvious visual shorthand and choose the idea with the most distinctive consequences for shape, space and materials. If removing one oversized prop erases the idea, develop the structure further. Respect fixed designs and local edits.
 
-Follow applicable curated workflows as procedures. Use reference entries for syntax and examples for illustration. If a step cannot apply, explain the constraint and preserve its purpose. Before choosing individual edits, look up the task in native help. Follow the recommended construction method for each major region. Prove the hardest transition in shaded and topology views before repeating it. If a native attempt fails or the brief requires another approach, record why and check the replacement against the same criteria. For a local command reference, search the corresponding heading.
+Before modelling, send one help intent with the subject, major shapes, finish and known commands. For an original manufactured object use `{"intent":"...","brief":true}` and follow its procedure. Reuse the signatures. Get missing ones together with mesh_schema names (1..16). Use name and optional action only for unresolved constraints. Help and schema work before selection.
 
-| Task | Help topic | Reference heading |
-|---|---|---|
-| Loft curved cloth, limbs or panels for deformation or subdivision | `loft-topology` | Loft topology |
-| Build a figure or game character | `character-construction` | Character construction |
-| Build a face or portrait | `anatomical-edge-flow` | docs/anatomical-edge-flow.md |
-| Critique the first complete pass before delivery | `critical-review` | Critical review |
-| Process project review comments, annotations and recordings | `review-feedback` | Review feedback |
-| Infer scope, style and completion criteria from a brief | `modelling-intent` | Modelling intent |
-| Design a hard-surface blockout or primary forms | `primary-form-blockout` | Primary form blockout |
-| Decide how a product is made and where detail matters | `construction-and-feature-importance` | Construction and feature importance |
-| Construct a continuous fuselage, fairing or hull and check joins before repeating parts | `vehicle-body-surfacing` | Vehicle body surfacing |
-| Adjust adjoining panels, arches or seams | `linked-panel-controls` | Linked panel controls |
-| Build and finish sets of buttons, dials, lamps or engine parts | `fitted-assemblies` | Fitted assemblies |
-| Start from photos or a brief, resume or verify a revision | `reference-modelling-workflow` | Reference modelling workflow |
+Follow applicable curated procedures. Read each needed topic once through next_offset:null. For matched references or resuming read modelling-intent and reference-modelling-workflow. For characters use character-construction, for faces anatomical-edge-flow, for curved deforming surfaces loft-topology, for material transfers or project styles material-workflow. Follow the relevant technique topic for complex regions. If blocked, explain why and verify the alternative against the same criteria.
 
-## Complete hard-surface assets
+## Build and verify
 
-Read `modelling-intent` and `reference-modelling-workflow` before choosing topology. Keep every explicit outcome in the expanded finished-asset brief with `intent` (also in offline recipes). Reuse it on resume and at critical review. Default to a complete object within scope. For manufactured objects start with `construction-and-feature-importance` before laying out parts.
+For open designs, let a moment of use drive the main forms. Judge the plain blockout from the audience's position before detailing or repeating parts. If the intended impression depends on the description, revise the forms and compare the same views. Respect fixed designs and intentional simplicity.
 
-Before delivery, once the assembled asset passes routine checks, open `critical-review` with the finished captures in view. Follow its completion test against the original request. Continue through correctable gaps, including changing approach when necessary.
+### Playable interiors
 
-## Execute
+Compose at three scales. Reuse the same intent and player views throughout.
 
-Use `mesh_edit` for native commands with inline previews and `batch` without automatic feedback. Scripts may submit commands and handle results. Do not generate vertex coordinates, polygon connectivity or modelling algorithms in scripts unless a native attempt demonstrates a gap. Limit the fallback to that gap and report it.
+1. **Environment.** Compare two ways the activity could shape the room. Block out the enclosure, working space and clear route together. Walk the sequence in plain shading at eye height. What draws you in, what unfolds as you move, and what leads you back? If every view shows the same bay, change sightlines, levels or cross section. Keep one dominant impression.
+2. **Regions.** Follow the activity beyond the focal point. Where does it begin, change hands or leave a trace? Give each important place a local composition through mass, spacing and negative space. Let a shared construction detail or material carry across boundaries and adapt to local use. Turn away from the main attraction. Can you tell where you are and why this area has this shape? Revise the weakest occupied area before adding detail. Preserve deliberate quiet and clear paths.
+3. **Objects.** At a main interaction and a supporting one, trace what a person touches, what moves and what carries the load. Let reach, attachment and repeated handling shape the profiles, materials and signs of use visible at playing distance. Check the joins up close, then step back. Remove detail that competes with the room's hierarchy.
 
-If MCP is unavailable, run `atk-mesh-cli discover "intent"` and `atk-mesh-cli discover --topic TOPIC`. Send edits through `atk-mesh-cli --port EDITOR_PORT`.
+Revisit the approach, working position and reverse view after detailing. Check the weakest transition as well as the strongest shot. Compare from the same positions after correcting lost landmarks, blocked routes or competing accents.
 
-## Materials
+### Construction and review
 
-Author PBR channels, patterns, paint and masks in atk-materials. Mesh owns UVs, assignments, geometry normal baking and rendering. Use material_source with current revision and texture to transfer an existing stack. Include geometry:true for mapped surfaces. Import the published result with material_import using session, material_revision and name. Replacing a binding requires replace:true and current Mesh revision. Check material mode under matched lighting.
+Save the complete intent. Before repeating or decorating, refine the most visible form at its final viewing size. Compare how it meets a support with how it spans or hangs free. For shaped materials and repeated joins use help topic `form-and-fit`. Prove the hardest join in shaded and topology views and inspect the master for duplicate skins, buried caps and overlapping trim. Correct it before copying.
 
-For hand-painted assets project each fitting separately. Use Materials painted recipes and optional vertex_color_shade edge_light and cavity values from 0 to 1. Compare Painted unlit and Painted soft in the viewer.
+Use mesh_edit at visual milestones and batch between them. Prefer summary:true on compatible edits. Keep revision guards, warnings and failed steps. Inspect details when a result is ambiguous. Use save_once:true only when intermediate saves are unnecessary.
 
-## Project styles
+Scripts may submit commands and handle results. Do not generate vertices, connectivity or modelling algorithms in scripts unless a native attempt demonstrates a gap. Limit and report that fallback.
 
-New models open in Project style with simple_lit as the fallback. Saved camera and render choices take precedence. Legacy files keep their original view and standard_pbr fallback. Use material_source with style_only true and the current mesh revision to read default_shader, preset slots and the active style. Author styles in atk-materials in the same project. Bindings resolve by texture name, with the default for unmatched faces. Open the shader menu in the viewer toolbar. Project default follows the active style. A named style keeps texture bindings and screen effects. A material instance applies its parameters across the mesh, while a custom shader uses graph defaults across the mesh. These choices are saved per workspace and viewer mode without editing Materials. Reopen the menu to refresh available choices. No reimport is needed for shader-only changes. Texture edits still require material_import. Project style is a WebGL viewer option and is independent of offline capture and GLB export.
+With final captures in view follow assembly-review for original manufactured objects, critical-review in full for other finished assets, complex cases or uncertain findings. Correct and recheck visible failures before delivery.
 
-Check the pass names in the style_only reply. Preview screen effects in Project style. Author and export them through Materials.
+## Offline
+
+Use `atk-mesh-cli discover --brief "intent"` for original manufactured assets or `discover "intent"` otherwise. Use `discover --commands NAME...` for missing signatures and `discover --topic TOPIC [OFFSET]` for procedures. Build new recipes with `--new-workspace DIR --file recipe.json --output model.glb` using fresh destinations. For live commands use `--port EDITOR_PORT`.

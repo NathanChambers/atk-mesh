@@ -6,12 +6,13 @@ pub(super) const COMMAND: &str = "help";
 pub(super) fn tool() -> Value {
     crate::command_catalog::tool(
         COMMAND,
-        "Start with one intent including shape, color and any command names. Includes workflow and signatures. Use topic or mesh_schema only for missing details.",
+        "Start with one intent including shape, finish and command names. For original manufactured assets add brief:true. Reuse signatures and request only missing details.",
         json!({
             "type":"object",
             "properties":{
                 "family":{"type":"string","description":"A command family (deform, connect, fit, retopologize, refine) or a standalone editor command without an action."},
                 "action":{"type":"string"},
+                "brief":{"type":"boolean","description":"With intent, include the compact construction and review procedure for an original hard-surface asset."},
                 "object":{"type":"integer","description":"Scope intent to a saved mesh object."},
                 "region":{"enum":["selection"],"description":"Use the current vertex selection."},
                 "faces":{"type":"array","items":{"type":"integer"},"minItems":1},
@@ -23,6 +24,9 @@ pub(super) fn tool() -> Value {
 
 fn topics() -> BTreeMap<String, (&'static str, &'static str)> {
     let mut topics = BTreeMap::from([
+        ("assembly-brief".into(), ("Original manufactured assets", include_str!("../docs/assembly-brief.md"))),
+        ("assembly-review".into(), ("Manufactured asset review", include_str!("../docs/assembly-review.md"))),
+        ("material-workflow".into(), ("Materials and project styles", include_str!("../docs/material-workflow.md"))),
         (
             "skill".into(),
             ("Mesh quick start", crate::techniques::QUICK_START),
@@ -83,6 +87,9 @@ fn topics() -> BTreeMap<String, (&'static str, &'static str)> {
 }
 
 pub(super) fn execute(request: &Value, mesh: &crate::Mesh, revision: u64) -> Result<Value, String> {
+    if request.get("brief").is_some() && request.get("intent").is_none() {
+        return Err("brief requires intent".into());
+    }
     if request.get("family").is_some() {
         return crate::families::contextual_help(mesh, request, revision);
     }

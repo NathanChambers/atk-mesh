@@ -502,7 +502,7 @@
               "maxItems": 3
             },
             "clean": {
-              "description": "Defaults to true. Use false on topology or shaded for full vertex and face ID labels.",
+              "description": "Defaults to true. Use false on topology or shaded for edges and vertex markers. Use face_ids mode for color-coded face IDs.",
               "type": "boolean"
             },
             "clip": {

@@ -87,15 +87,26 @@ fn offline_build(workspace: &Path, output: &Path, request: Value) -> Result<(), 
     let count = commands.len();
     let mut intent = None;
     let mut construction = atk_mesh::Construction::default();
-    for (index, command) in commands.into_iter().enumerate() {
+    let mut bindings = atk_mesh::composition::Bindings::default();
+    for (index, mut command) in commands.into_iter().enumerate() {
+        let step_error = |error: String| format!("command {}: {error}", index + 1);
         if command["command"] == "intent" {
+            if command.get("as").is_some() {
+                return Err(step_error("offline intent metadata cannot bind a result".into()).into());
+            }
             if let Some(value) = command.get("description") {
                 intent = Some(value.as_str().ok_or("intent description must be text")?.trim().to_owned());
             }
             continue;
         }
+        let name = bindings.prepare(&mut command).map_err(step_error)?;
         construction.observe(&command);
-        document.execute(command).map_err(|error| format!("command {}: {error}", index + 1))?;
+        if let Some(name) = name {
+            let result = document.execute(command).map_err(step_error)?;
+            bindings.record(name, &result);
+        } else {
+            document.execute_recipe_step(command).map_err(step_error)?;
+        }
     }
     let export = document.execute(json!({"command":"export","format":"glb"}))?;
     let encoded = export["glb_base64"].as_str().ok_or("missing GLB payload")?;
@@ -214,7 +225,14 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     }
     if arguments.first().is_some_and(|arg| arg == "discover") {
         let intent = arguments[1..].join(" ");
-        let result = if arguments.get(1).is_some_and(|arg| arg == "--topic") {
+        if arguments.get(1).is_some_and(|arg| arg == "--commands") {
+            let reply = mesh_mcp::schema(&json!({"names":&arguments[2..]}))?;
+            println!("{reply}");
+            return Ok(());
+        }
+        let result = if arguments.get(1).is_some_and(|arg| arg == "--brief") {
+            atk_mesh::discover_techniques(&json!({"intent":arguments[2..].join(" "),"brief":true}))?
+        } else if arguments.get(1).is_some_and(|arg| arg == "--topic") {
             if !(3..=4).contains(&arguments.len()) {
                 return Err("use discover --topic TOPIC [OFFSET]".into());
             }
@@ -246,7 +264,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     }
     if arguments.len() == 1 && matches!(arguments[0].as_str(), "--help" | "-h") {
         println!(
-            "atk-mesh-cli tree help  (native operations and examples)\natk-mesh-cli tree branch SOURCE DESTINATION\natk-mesh-cli tree compare SOURCE CANDIDATE [CANDIDATE ...]\natk-mesh-cli tree promote CANDIDATE SOURCE\natk-mesh-cli tree update WORKSPACE --stream  (one JSON argument array per line)\natk-mesh-cli tree update WORKSPACE OP PATH ARGS [-- OP PATH ARGS ...]\natk-mesh-cli tree new WORKSPACE\natk-mesh-cli tree export-glb WORKSPACE NEW.glb\natk-mesh-cli tree sparse SOURCE DESTINATION  (managed edits, schema 5)\natk-mesh-cli tree migrate SOURCE DESTINATION  (editable files, schema 4)\natk-mesh-cli tree revise SOURCE DESTINATION OP PATH ARGS [-- OP PATH ARGS ...]\natk-mesh-cli tree help compatibility  (checked file exchange and older formats)\n\natk-mesh-cli discover  (choose a construction strategy)\natk-mesh-cli discover INTENT  (find modeling techniques before choosing commands, no editor needed)\natk-mesh-cli discover --topic TOPIC [OFFSET]  (read a help topic offline)\natk-mesh-cli discover FAMILY ACTION  (read parameters and usage without an editor)\natk-mesh-cli [--port PORT] [--batch] [--input FILE | JSON | -] [--output FILE]\natk-mesh-cli [--port PORT] --list-workspaces\n\nSend JSON commands to a running mesh editor. The editor's port selects the mesh.\nWith no input, read stdin. The legacy form atk-mesh-cli JSON OUTPUT is supported.\n\n      --list-workspaces  List meshes discovered by the project viewer\n  -i, --input FILE       Read command JSON from a UTF-8 file\n  -o, --output FILE      Save an artifact or result JSON\n      --batch            Send a JSON array in one request\n      --port PORT        Server port printed by atk-mesh (overrides MESH_PORT; legacy default 7878)\n      --timeout SECONDS  Optional socket read timeout for commands\n  -h, --help             Show this help\n  -V, --version          Show version\n\nExit status: 0 for success, 1 for command, input, connection or output errors.\nServer replies are JSON on stdout; diagnostics go to stderr."
+            "atk-mesh-cli tree help  (native operations and examples)\natk-mesh-cli tree branch SOURCE DESTINATION\natk-mesh-cli tree compare SOURCE CANDIDATE [CANDIDATE ...]\natk-mesh-cli tree promote CANDIDATE SOURCE\natk-mesh-cli tree update WORKSPACE --stream  (one JSON argument array per line)\natk-mesh-cli tree update WORKSPACE OP PATH ARGS [-- OP PATH ARGS ...]\natk-mesh-cli tree new WORKSPACE\natk-mesh-cli tree export-glb WORKSPACE NEW.glb\natk-mesh-cli tree sparse SOURCE DESTINATION  (managed edits, schema 5)\natk-mesh-cli tree migrate SOURCE DESTINATION  (editable files, schema 4)\natk-mesh-cli tree revise SOURCE DESTINATION OP PATH ARGS [-- OP PATH ARGS ...]\natk-mesh-cli tree help compatibility  (checked file exchange and older formats)\n\natk-mesh-cli discover  (choose a construction strategy)\natk-mesh-cli discover --brief INTENT  (original manufactured asset procedure and signatures)\natk-mesh-cli discover --commands NAME...  (1..16 short signatures)\natk-mesh-cli discover INTENT  (find modeling techniques before choosing commands, no editor needed)\natk-mesh-cli discover --topic TOPIC [OFFSET]  (read a help topic offline)\natk-mesh-cli discover FAMILY ACTION  (read parameters and usage without an editor)\natk-mesh-cli [--port PORT] [--batch] [--input FILE | JSON | -] [--output FILE]\natk-mesh-cli [--port PORT] --list-workspaces\n\nSend JSON commands to a running mesh editor. The editor's port selects the mesh.\nWith no input, read stdin. The legacy form atk-mesh-cli JSON OUTPUT is supported.\n\n      --list-workspaces  List meshes discovered by the project viewer\n  -i, --input FILE       Read command JSON from a UTF-8 file\n  -o, --output FILE      Save an artifact or result JSON\n      --batch            Send a JSON array in one request\n      --port PORT        Server port printed by atk-mesh (overrides MESH_PORT; legacy default 7878)\n      --timeout SECONDS  Optional socket read timeout for commands\n  -h, --help             Show this help\n  -V, --version          Show version\n\nExit status: 0 for success, 1 for command, input, connection or output errors.\nServer replies are JSON on stdout; diagnostics go to stderr."
         );
         println!(
             "\nDiscover commands: echo '{{\"command\":\"help\"}}' | atk-mesh-cli --port 7879\nRead workflow: echo '{{\"command\":\"help\",\"topic\":\"workflow\"}}' | atk-mesh-cli --port 7879"

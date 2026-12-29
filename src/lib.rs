@@ -299,6 +299,12 @@ impl Document {
         self.execute_with_inspection(request, true)
     }
 
+    /// Apply a recipe step with normal validation and history, skipping the unused inspection.
+    pub fn execute_recipe_step(&mut self, request: Value) -> Result<(), String> {
+        self.execute_with_inspection(request, false)?;
+        Ok(())
+    }
+
     fn execute_with_inspection(&mut self, request: Value, inspect: bool) -> Result<Value, String> {
         self.execute_step(request, inspect, false)
     }
@@ -1483,6 +1489,23 @@ fn point_visible(p: [f64; 3], view: &View, mesh: &Mesh) -> bool {
     front_hit(p, view, mesh).is_none_or(|(_, depth)| depth <= p[2] + 1e-7)
 }
 
+fn projected_depth(p: [f64; 3], [a, b, c]: [[f64; 3]; 3]) -> Option<f64> {
+    let denominator = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+    if denominator.abs() < 1e-10 {
+        return None;
+    }
+    let u =
+        ((b[1] - c[1]) * (p[0] - c[0]) + (c[0] - b[0]) * (p[1] - c[1])) / denominator;
+    let v =
+        ((c[1] - a[1]) * (p[0] - c[0]) + (a[0] - c[0]) * (p[1] - c[1])) / denominator;
+    let w = 1.0 - u - v;
+    if u >= -1e-8 && v >= -1e-8 && w >= -1e-8 {
+        let depth = u * a[2] + v * b[2] + w * c[2];
+        return Some(depth);
+    }
+    None
+}
+
 fn front_hit(p: [f64; 3], view: &View, mesh: &Mesh) -> Option<(u64, f64)> {
     let mut hit = None;
     for (&id, face) in &mesh.faces {
@@ -1505,17 +1528,7 @@ fn front_hit(p: [f64; 3], view: &View, mesh: &Mesh) -> Option<(u64, f64)> {
                 let Ok(c) = view.camera.raster_point(triangle[2].position) else {
                     continue;
                 };
-                let denominator = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
-                if denominator.abs() < 1e-10 {
-                    continue;
-                }
-                let u =
-                    ((b[1] - c[1]) * (p[0] - c[0]) + (c[0] - b[0]) * (p[1] - c[1])) / denominator;
-                let v =
-                    ((c[1] - a[1]) * (p[0] - c[0]) + (a[0] - c[0]) * (p[1] - c[1])) / denominator;
-                let w = 1.0 - u - v;
-                if u >= -1e-8 && v >= -1e-8 && w >= -1e-8 {
-                    let depth = u * a[2] + v * b[2] + w * c[2];
+                if let Some(depth) = projected_depth(p, [a, b, c]) {
                     if hit.is_none_or(|(_, old)| depth > old) {
                         hit = Some((id, depth));
                     }

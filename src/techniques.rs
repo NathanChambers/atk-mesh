@@ -45,8 +45,8 @@ const CARDS: &[Technique] = &[
     },
     Technique {
         name: "Modelling intent",
-        terms: "brief purpose style art direction gesture focal hierarchy quick prototype blockout low-poly lowpoly game-ready realistic photorealistic replica quality aaa hero complete finished",
-        approach: "Infer scope and style from the brief. For open designs, consider three distinct concepts and choose the main forms that best convey character and use. Default to a complete object within scope. Apply critical-review before delivery.",
+        terms: "brief purpose style art direction gesture focal hierarchy composition atmosphere storytelling interior interiors playable sightlines quick prototype blockout low-poly lowpoly game-ready realistic photorealistic replica quality aaa hero complete finished",
+        approach: "For open designs compare three situations with different physical demands. Let use shape the supporting structure. Test the main forms before detailing. For playable interiors compare approach and arrival at eye height. Default to a complete object within scope. Apply critical-review before delivery.",
         avoid: "Do not confuse simplified construction with an unfinished object.",
         commands: &["query_mesh","inspect_defects","review_run"],
         topic: "modelling-intent",
@@ -239,6 +239,14 @@ const CARDS: &[Technique] = &[
         topic: "attached-folds",
     },
     Technique {
+        name: "Form and fit",
+        terms: "sag tension thickness compression taper drape materiality variation craftsmanship overlaps coplanar duplicates trim inlay seam junction",
+        approach: "Refine the most visible supported and free sections in the same view. Shape the junction once, check its contacts, then repeat.",
+        avoid: "Decorative solids can bury caps and multiply intersections. Colour existing rings for painted bands.",
+        commands: &["loft","sweep","revolve","vertex_color_set","inspect_defects"],
+        topic: "form-and-fit",
+    },
+    Technique {
         name: "Loft topology",
         terms: "loft lofting warped quads cloak cloaks cape capes skirt poncho draped deforming contours cage",
         approach: "Align matching contour points along folds or ridges. Contour lofts accept warped_quads when a span twists but stays convex in projection. Set side_faces to quads for strict planarity. Ellipse stations default to triangles. Cut openings with delete_faces after lofting. Check one bend before extending the grid.",
@@ -256,7 +264,7 @@ const CARDS: &[Technique] = &[
     },
     Technique {
         name: "Hard-surface modeling",
-        terms: "industrial machinery mechanical manufactured vehicle spacecraft freighter robot equipment hard surface bevel bevels trim greebles",
+        terms: "industrial machinery mechanical manufactured vehicle spacecraft satellite satellites orbital freighter robot equipment hard surface bevel bevels trim greebles",
         approach: "Test one assembly in plain shading and grazing light. Model visible gaps and load paths, then use mapped relief for shallow detail. Check the finished master before repeating it.",
         avoid: "Clipping the corners of a profile leaves the edges around its front and back faces sharp.",
         commands: &["extrude_polygon", "bevel_edges", "object_instance", "uv_project", "material_import", "capture"],
@@ -472,6 +480,12 @@ pub fn search(r: &Value) -> Result<Value, String> {
         return Err("use intent separately from topic or all".into());
     }
     let query = words(intent);
+    let brief = match r.get("brief") {
+        Some(value) => value.as_bool().ok_or("brief must be a boolean")?,
+        None => false,
+    };
+    let lower = intent.to_ascii_lowercase();
+    let orbital = lower.contains("space station") || query.contains("spacecraft") || query.contains("satellite");
     let contains = |terms: &[&str]| terms.iter().any(|term| query.contains(*term));
     let motion = contains(&["animate", "animation", "walk", "walking", "gait", "rig", "rigging", "retarget"]);
     let portrait = contains(&["head", "portrait", "bust", "face", "facial"]) && !contains(&["body", "torso", "limbs"]);
@@ -479,7 +493,8 @@ pub fn search(r: &Value) -> Result<Value, String> {
     for card in CARDS {
         let terms = words(&format!("{} {}", card.name, card.terms));
         let hits: Vec<_> = query.intersection(&terms).collect();
-        if hits.is_empty() && intent != "*" {
+        let orbital_assembly = orbital && card.topic == "hard-surface-modeling";
+        if hits.is_empty() && intent != "*" && !orbital_assembly {
             continue;
         }
         if card.topic == "character-construction" && (motion || portrait) {
@@ -501,7 +516,7 @@ pub fn search(r: &Value) -> Result<Value, String> {
             "character-construction" => contains(&["character", "human", "humanoid", "man", "woman", "soldier", "adventurer", "muscular"]),
             _ => false,
         };
-        let score = hits.len() + usize::from(subject_match);
+        let score = hits.len() + usize::from(subject_match) + usize::from(orbital_assembly);
         matches.push((exact, score, suggestion));
     }
     matches.sort_by_key(|(exact, n, _)| std::cmp::Reverse((*exact, *n)));
@@ -519,9 +534,16 @@ pub fn search(r: &Value) -> Result<Value, String> {
         primitives.push("vertex_color_set");
     }
     let tools = crate::command_catalog::editor_tools();
-    let lower = intent.to_ascii_lowercase();
+    if orbital {
+        primitives.extend(["revolve", "extrude_polygon"]);
+    }
+    if brief {
+        primitives.extend(["collection_create", "capture"]);
+        result["procedure"] = json!(include_str!("../docs/assembly-brief.md").trim());
+        result["review"] = json!({"command":"help","topic":"assembly-review"});
+    }
     let names = lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
-    let explicit = names.filter(|name| name.contains('_'));
+    let explicit = names.filter(|name| name.contains('_') || *name == lower || matches!(*name, "capture" | "sweep" | "revolve"));
     let mut signatures = serde_json::Map::new();
     for name in primitives.into_iter().chain(explicit) {
         if signatures.len() >= 16 {

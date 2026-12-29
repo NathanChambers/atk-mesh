@@ -228,6 +228,8 @@ See [parameterised construction recipes](docs/mesh-recipes.md) to regenerate pan
 
 Run `atk-mesh-cli --new-workspace .mesh/workspaces/one --file recipes/model.json --output assets/speaker.glb` from a project directory. The input is an ordered JSON array of native document commands. The CLI starts from an empty document and exports a GLB with its editable filesystem workspace. Both destinations must be new. The GLB can also live inside the new workspace.
 
+Use `"as":"body"` on a document command and `{"ref":"body.object"}` in a later step, just as in an editor batch. Names are local to the recipe. Offline `intent` is metadata and cannot bind a result. Run `atk-mesh-cli discover --topic form-and-fit` for a continuous painted profile and checks before repeating a join.
+
 No editor, port or background process is needed. Invalid commands and failed exports stop before writing either output. A later filesystem failure can leave partial files. Use a fresh destination after inspecting any such failure. Use a live editor for existing workspaces, session resources, recordings and jobs.
 
 ## Install
@@ -245,6 +247,10 @@ Cargo installs `atk-mesh-cli` for your agent and `atk-mesh` for the browser view
 Add the [`atk-mesh` skill](.agents/skills/atk-mesh/SKILL.md) using your agent's skill installation instructions. Open the agent in your project directory and give it a task.
 
 Search offline with `atk-mesh-cli discover "your task"`. Use the returned `read.topic` in `atk-mesh-cli discover --topic TOPIC`. If a page has a numeric `next_offset`, append that number after the topic to continue.
+
+For original manufactured assets run `atk-mesh-cli discover --brief "orbital relay with cylindrical hull, solar panels and painted markings"` or send `{"command":"help","intent":"...","brief":true}`. Follow the returned procedure and open `assembly-review` with the finished views. Use the full reference workflow for source matching and `critical-review` for complex assemblies or unresolved findings.
+
+Reuse returned signatures. For missing commands, `atk-mesh-cli discover --commands revolve extrude_polygon capture` accepts 1–16 names and returns the same short signatures as MCP `mesh_schema` with `names`. Use a single `name` for full constraints. Use `summary:true` for compatible batches and retain the preview and spatial checks.
 
 > Create a simple low-poly crate in a fresh workspace, capture a preview, and export it as GLB.
 

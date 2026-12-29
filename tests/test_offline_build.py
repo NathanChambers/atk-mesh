@@ -37,6 +37,12 @@ class OfflineBuild(unittest.TestCase):
         self.assertEqual(result["commands"], len(parts))
         self.assertEqual(result["suggestion"]["request"]["intent"], "layered contact")
 
+    def test_form_and_fit_example_builds_offline(self):
+        reply = subprocess.check_output([CLI, "discover", "--topic", "form-and-fit"], cwd=self.root)
+        guide = json.loads(reply)["result"]["text"]
+        recipe = json.loads(guide.split("```json", 1)[1].split("```", 1)[0])
+        self.assertEqual(self.build(recipe, True)["commands"], len(recipe))
+
     def test_new_workspace_only(self):
         result = self.build([BOX], True)
         self.assertEqual(result["revision"], 1)
@@ -210,6 +216,27 @@ class OfflineBuild(unittest.TestCase):
     def test_failed_command_writes_nothing(self):
         self.build([BOX, {"command": "unknown"}], False)
         self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_offline_profile_uses_named_object_and_ring_without_extra_geometry(self):
+        body = {"command": "revolve", "as": "body", "name": "Vessel", "segments": 8,
+                "profile": [[0, 0], [1, 0], [1, 1], [0, 1]]}
+        paint = dict(command="vertex_color_set", object={"ref": "body.object"}, color=[1, 0, 0])
+        band = dict(command="vertex_color_set", ranges=[{"ref": "body.rings.1"}], color=[0, 1, 0])
+        result = self.build([body, paint, band], True)
+        self.assertEqual(result["revision"], 3)
+        self.tree("legacy", "one", "portable")
+        mesh = json.loads((self.root / "portable/project.json").read_bytes())["mesh"]
+        self.assertEqual(len(mesh["objects"]), 1)
+        self.assertEqual(len(mesh["vertices"]), 18)
+        colors = list(mesh["vertex_colors"].values())
+        self.assertEqual(colors.count([0, 1, 0]), 8)
+        self.assertEqual(colors.count([1, 0, 0]), 10)
+
+    def test_invalid_offline_bindings_leave_both_destinations_fresh(self):
+        box = {**BOX, "as": "part"}
+        for step in [box, {"command": "vertex_color_set", "object": {"ref": "part.missing"}, "color": [1, 0, 0]}]:
+            self.build([box, step], False)
+            self.assertEqual(list(self.root.iterdir()), [])
 
 
 if __name__ == "__main__":

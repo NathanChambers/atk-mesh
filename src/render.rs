@@ -3,7 +3,7 @@ mod patch_context;
 #[path = "studio_review.rs"]
 mod studio_review;
 
-use crate::{Mesh, View, base64, visible};
+use crate::{Mesh, View, base64, projected_depth};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -386,6 +386,33 @@ pub(super) fn lasso_preview(mesh: &Mesh, view: &View, request: &Value) -> Result
     Ok(result)
 }
 
+struct VertexMarker {
+    id: u64,
+    point: [f64; 3],
+    hidden: bool,
+}
+
+fn hide_occluded_markers(markers: &mut [VertexMarker], triangle: [[f64; 3]; 3]) {
+    let [a, b, c] = triangle;
+    let left = a[0].min(b[0]).min(c[0]);
+    let right = a[0].max(b[0]).max(c[0]);
+    // Allow both other barycentric weights to reach the negative hit tolerance.
+    let padding = (right - left) * 2e-8 + 1e-7;
+    let start = markers.partition_point(|marker| marker.point[0] < left - padding);
+    for marker in &mut markers[start..] {
+        if marker.point[0] > right + padding {
+            break;
+        }
+        if marker.hidden {
+            continue;
+        }
+
+        if let Some(depth) = projected_depth(marker.point, triangle) {
+            marker.hidden = depth > marker.point[2] + 1e-7;
+        }
+    }
+}
+
 fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mut Vec<f64>>, thumbnail: Option<&mut Vec<u8>>, context: Option<(patch_context::Rect, Option<&patch_context::PlaneCheck>)>, overlay: Option<ImageOverlay<'_>>) -> Result<Value, String> {
     let width = options.width;
     let height = options.height;
@@ -484,6 +511,16 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
     } else {
         BTreeMap::new()
     };
+    let mut markers = Vec::new();
+    if !options.clean {
+        for (&id, &point) in &view.points {
+            if point[0] >= 0.0 && point[0] < width as f64 && point[1] >= 0.0 && point[1] < height as f64 {
+                markers.push(VertexMarker { id, point, hidden: false });
+            }
+        }
+        markers.sort_unstable_by(|a, b| a.point[0].total_cmp(&b.point[0]));
+    }
+
     let mut edges = BTreeMap::<(u64, u64), Vec<u64>>::new();
     let mut triangle_count = 0;
     let mut nonplanar_count = 0;
@@ -604,6 +641,9 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                     view.camera.raster_point(triangle[1].position)?,
                     view.camera.raster_point(triangle[2].position)?,
                 ];
+                if !markers.is_empty() {
+                    hide_occluded_markers(&mut markers, points);
+                }
                 let vertices = [face[i0], face[i1], face[i2]];
                 let colors = vertices.map(|v| vertex_colors.get(&v).copied().unwrap_or([1.0; 3]));
                 let coords = if complete_uv {
@@ -804,49 +844,18 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
         }
     }
     if !options.clean {
-        for (id, point) in &view.points {
-            let on_screen = point[0] >= 0.0
-                && point[0] < width as f64
-                && point[1] >= 0.0
-                && point[1] < height as f64;
-            if !on_screen || !visible(*id, view, mesh) {
+        // Preserve the original paint order for overlapping markers.
+        markers.sort_unstable_by_key(|marker| marker.id);
+        for marker in markers {
+            if marker.hidden {
                 continue;
             }
-
-            let color = if mesh.selection.contains(id) {
+            let color = if mesh.selection.contains(&marker.id) {
                 [204, 112, 16]
             } else {
                 [35, 35, 35]
             };
-            canvas.marker(*point, color);
-            canvas.label(
-                point[0] as i32 + 6,
-                point[1] as i32 - 11,
-                &id.to_string(),
-                color,
-            );
-        }
-        for (id, face) in &mesh.faces {
-            if !view.visibility.includes_vertex(&face[0]) {
-                continue;
-            }
-            let position: [f64; 3] = std::array::from_fn(|axis| {
-                face.iter()
-                    .map(|id| mesh.vertices[id][axis] / face.len() as f64)
-                    .sum()
-            });
-            if !view.camera.contains(position) {
-                continue;
-            }
-            let center = view.camera.raster_point(position)?;
-            if canvas.is_visible(center, Some(*id)) {
-                canvas.label(
-                    center[0] as i32,
-                    center[1] as i32,
-                    &format!("f{id}"),
-                    [45, 45, 45],
-                );
-            }
+            canvas.marker(marker.point, color);
         }
     }
     if let Some(ImageOverlay::Opening(plan)) = overlay {

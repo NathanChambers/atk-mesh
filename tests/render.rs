@@ -378,11 +378,47 @@ fn every_render_mode_and_annotations_use_the_requested_canvas() {
         assert_eq!(metadata["height"], 240);
         assert_eq!(pixels.len(), 320 * 240 * 3);
     }
-    let (_, pixels) = capture(
-        &mut document,
-        json!({"width":320,"height":240,"mode":"topology","clean":false}),
-    );
-    assert!(pixels.chunks_exact(3).any(|pixel| pixel == [35, 35, 35]));
+}
+
+#[test]
+fn occluded_vertices_do_not_add_markers_in_either_projection() {
+    let mut document = Document::default();
+    document.execute(json!({
+        "command":"object_create_box","name":"Behind","min":[-0.2,-0.2,-3],"max":[0.2,0.2,-2]
+    })).unwrap();
+
+    for projection in ["orthographic", "perspective"] {
+        let mut request = json!({
+            "mode":"topology","clean":false,"projection":projection,
+            "yaw":0,"pitch":0,"width":320,"height":240
+        });
+        if projection == "perspective" {
+            request["position"] = json!([0,0,5]);
+        }
+        let (_, both) = capture(&mut document, request.clone());
+        request["solo_objects"] = json!([1]);
+        let (_, front) = capture(&mut document, request);
+        assert!(both == front, "hidden geometry changed the {projection} overlay");
+    }
+}
+
+#[test]
+fn topology_annotations_only_add_vertex_markers() {
+    let mut document = Document::default();
+    let mut request = json!({"mode":"topology","yaw":0,"pitch":0,"zoom":100});
+    let (_, clean) = capture(&mut document, request.clone());
+    request["clean"] = json!(false);
+    let (_, marked) = capture(&mut document, request);
+
+    // The front of the default cube has four visible radius-three markers.
+    let mut changed = 0;
+    for (before, after) in clean.chunks_exact(3).zip(marked.chunks_exact(3)) {
+        if before != after {
+            assert_eq!(after, [35, 35, 35]);
+            changed += 1;
+        }
+    }
+    assert_eq!(changed, 4 * 29);
 }
 
 #[test]

@@ -777,7 +777,13 @@ For a short computer-use trial, open Review, start recording, orbit once, mark a
 
 **Art direction.** Where the brief leaves room, choose a specific moment and feeling for the existing intent. Decide what should catch the eye first at viewing distance. Express that through the relationship between the main shapes, their proportions and the rhythm of repeated forms. Use exaggeration or asymmetry when the style and the subject support it. Preserve explicit references, functional constraints and neutral poses.
 
-**Original designs.** When the overall design is open, briefly consider three distinct concepts before choosing one. Vary the main volumes, proportions and how the parts fit together. For a space, let the route through it change the exterior. Prefer the idea that best expresses the intended character and use at viewing distance. Carry its defining relationships into the existing intent and secondary forms. Skip alternatives for faithful reproductions, fixed designs and local edits. No separate concept deliverable is needed.
+**Design from use.** Imagine someone halfway through an activity. What takes up space, what must stay clear, and what would they recognise from a distance? Let the answers change the design before committing to a construction method. For example, a rehearsal room organised around a conductor invites converging sightlines. A musician practising alone in the same footprint might turn towards a sliver of daylight and leave most of the room empty. Both can use exactly the same materials. Choose a relationship specific to this subject and carry it into the blockout.
+
+**Playable spaces.** Walk the route with the camera at player eye height. Choose where attention should shift and what becomes visible there. Compare the approach with the point of use before repeating bays or fittings. If every view is interchangeable, ask whether that uniformity conveys the intended experience. When it does not, test a different arrangement of the largest masses and voids with the same cameras. Preserve navigation and sightlines required by the brief. Keep the stronger arrangement. A chosen viewpoint, an empty space or a change in scale can do more than additional objects.
+
+**Original designs.** When the overall design is open, briefly consider three distinct concepts before choosing one. Vary the situation, the activity and the physical demands they place on the design. Reuse exploration already done. For fantasy, follow a property of the imagined world through to the way someone handles, stores or moves something. For a space, let the route through it change the exterior. Prefer the idea that best expresses the intended character and use at viewing distance. Carry its defining relationships into the existing intent and secondary forms. Skip alternatives for faithful reproductions, fixed designs and local edits. No separate concept deliverable is needed.
+
+**Supporting structure.** While the blockout is easy to change, inspect the base without its signature prop. What still suggests this particular use? If the design relies on a single enlarged object or decorative symbol, let the activity reshape the supports, access and empty space around it. Restore the whole and check it from the working side. A deliberately interchangeable base or an iconic sign may be essential to the brief. Preserve those constraints. Spend detail where it explains the material or a habit of use. Avoid adding arbitrary wear or clutter.
 
 **Material behaviour.** Before choosing a primitive or operation for a prominent form, decide what holds it up, where it makes contact and how its material responds. Compare a supported section with a free or loaded one. Where the shape changes, build that transition into the same surface with varying profiles or a shaped control cage. Keep rigid forms regular where appropriate. At low detail, preserve the big changes in contour and thickness before small surface marks. In the existing plain shaded view, check that the form conveys its weight and flexibility without colour. If it still reads as stacked solids or a uniform extrusion, reshape the controlling sections.
 
@@ -920,7 +926,27 @@ Carry wrist loops across the palm and back of the hand. Stagger knuckles on an a
 
 Broaden the ankle into heel and instep bands. Raise the medial arch and keep the lateral edge low. Turn rows across the ball into the toe bases, giving the big toe a wider root. Check sole contact from below and in profile. For a rigged figure inspect a grip and a toe roll.
 
+### Form and fit
+
+Work on the form that occupies the most attention at delivery size. Inspect it with its supports in plain shading. Follow the contour from a constrained point to a free span. Where does the section need to widen, turn, sag, compress or stay rigid? Correct that transition before filling the surrounding space. Compare the same camera and a grazing view. Keep the simpler version when a change is invisible.
+
+- For fabric or organic surfaces whose outline changes in two directions, follow loft-topology. Use matching contours at the attachment, free span and return. Pull tension lines towards real anchors. Carry thickness round the edge. For a bent member with a changing section, use sweep with path and one scales:[u,v] pair per station. Align up away from the tangent. For cast or turned forms, shape shoulders, lips and recesses in one revolve profile. A hollow rim uses a section away from the axis with closed_profile:true.
+- For repeated parts, keep manufactured interfaces aligned. Let exposure, handling, load or stages of use change the visible free ends, spacing and grouping. Preserve functional repetition. Check that a secondary group leaves room around the focal silhouette.
+- Start with one complete junction. Use inspect_defects with group_by:"object_pair" and inspect the highest unresolved counts and every duplicate or coplanar finding. Look behind the join. Recess the seat, cut through the backing, reuse a common boundary, or combine fixed sections as appropriate. Preserve distinct moving parts and supported contacts. Do not hide a bad joint with a gap, a lower segment count or blanket allowances. Recheck before multiplying the part.
+
+For a painted band, bind the revolve result and colour adjacent rings on the same surface. This works in editor batches and offline recipe arrays. The profile runs from the centre of the base to the centre of the top. Ring indices follow the generated profile from zero. Neighbouring colours interpolate between rings.
+
+```json
+[
+  {"command":"revolve","as":"body","name":"Vessel","segments":24,"profile":[[0,0],[0.36,0],[0.42,0.1],[0.45,0.52],[0.45,0.56],[0.45,0.64],[0.44,0.68],[0.29,0.85],[0,0.85]]},
+  {"command":"vertex_color_set","object":{"ref":"body.object"},"color":[0.1,0.35,0.32]},
+  {"command":"vertex_color_set","ranges":[{"ref":"body.rings.4"},{"ref":"body.rings.5"}],"color":[0.9,0.58,0.2]}
+]
+```
+
 ### Critical review
+
+For an original design, read the image before the brief. Which activity, mood or relationship can you infer from the shapes? Point to the visual evidence. Imagine changing the title and palette while keeping the geometry. If the subject loses its intended identity, revisit the main relationship from modelling-intent. For a playable space, test the view where the player makes a decision or performs the activity. Look for a change in what they can see or do. Respect intentionally generic, modular or repetitive designs. Change only what weakens the requested experience and compare the matched views.
 
 At the existing assembled preview, judge the silhouette and focal point at delivery size against `modelling-intent`. Which relationship most weakens the intended impression? If a prominent shape still looks like its starting primitive, change the controlling sections, bends or contour where material, load or support would explain the change. Preserve intentional regularity. Fix the largest visual issue before local embellishment. Reuse this view for the overall check. Capture a focused view where scale or occlusion hides important shapes.
 
@@ -1832,7 +1858,7 @@ The browser's mode menu and CLI `capture` provide complementary inspection views
 | Mode | Purpose | Encoding |
 | --- | --- | --- |
 | `shaded` (default) | Shape, ledges, proportion and reference comparison | Neutral-gray material and fixed white lights; light-gray capture background |
-| `topology` | Connectivity and identifying vertices/faces | Gray shading with visible polygon edges; vertex and face IDs by default |
+| `topology` | Connectivity | Gray shading with visible polygon edges. Use `clean:false` to add vertex markers |
 | `tessellation` | Inspect renderer triangulation | Gray shading with visible triangle edges, including internal diagonals; counts and nonplanar face sample |
 | `lit_vertex_colors` | Inspect painted cages under studio lighting without UVs | Uses the neutral grey material with vertex tint, light_yaw and exposure. Use vertex_colors for raw values. |
 | `reflection_stripes` | Inspect the continuity of curved surfaces | Bands from a virtual striped environment reflected by the geometry's shading normals |
@@ -1848,7 +1874,7 @@ The browser's mode menu and CLI `capture` provide complementary inspection views
 
 Use multiple views together. Face and object colors are categorical IDs, not materials. Object IDs use the same palette order in the browser, inspector and CLI; hiding objects does not reassign browser colors. CLI example: `{"command":"capture","mode":"object_ids"}`. Use capture metadata for exact PNG identification; browser edges can be antialiased. Colors may change after objects are added or removed. CLI captures ignore browser visibility; use `hide_objects` or `solo_objects` explicitly to filter them. A color difference can mark a coplanar face boundary without a geometric step. Colors are unique per capture and the returned mapping is authoritative; topology changes can reassign colors. PNG face-ID pixels are unlit and un-antialiased for exact decoding. Browser edge pixels may be blended by GPU antialiasing. Both renderers use the same vivid palette sequence; exact identification should use the capture's mapping rather than visual color names.
 
-Captures default to clean shaded images. `mode: "topology"` defaults to clean edges; `clean: true` hides markers and labels while retaining its topology edges. `clean: false` can add edges and labels to shaded captures. Other modes require clean output so their diagnostic colors remain unambiguous. All modes support orthographic and perspective cameras and can be passed to `select_image` via their view ID. They do not mutate geometry or history.
+Captures default to clean shaded images. `mode: "topology"` defaults to clean edges; `clean: true` hides vertex markers while retaining topology edges. `clean: false` adds edges and vertex markers to shaded captures. Other modes require clean output so their diagnostic colors remain unambiguous. All modes support orthographic and perspective cameras and can be passed to `select_image` via their view ID. They do not mutate geometry or history.
 
 Depth metadata reports `[far_z, near_z]` in world units after camera rotation; larger z is closer to the camera. It auto-ranges to the mesh vertices unless `depth_range: [far_z, near_z]` is specified. Use a fixed range and identical camera when comparing changes, since auto-ranging can conceal a global depth change. Planar meshes with a constant camera-space z render at mid-gray. Normal colors preserve face winding rather than flipping backfaces. Face colors and diagnostic values are encoded directly, without shading/gamma conversion.
 
@@ -2047,7 +2073,7 @@ A rectangle or lasso defaults to visible faces. Each face needs min_pixels (defa
 
 Read `reroute_inputs.anchors` and, for a regular grid with clear side midpoints, `reroute_inputs.rows`. Use the returned fields with `retopologize` action `preview`, object, guide and the selected faces. Use the returned faces directly at the current revision, or execute the named apply first and use `"faces":{"selection":"ridge-area"}` at the new revision. Review the reroute before applying it. If rows are absent, choose an even row count deliberately. An ambiguous anchor needs a more precise pixel or closer view.
 
-Use a saved image to select geometry before an edit. Capture `mode:"topology"` for clean edges. Use `clean:false` only to debug raw IDs. Work in the **original PNG** pixel coordinates, measured from the upper left. Rescale coordinates if your display resizes the image.
+Use a saved image to select geometry before an edit. Capture `mode:"topology"` for clean edges. Use `mode:"face_ids"` and the `face_id_colors` map to identify faces by colour. Work in the **original PNG** pixel coordinates, measured from the upper left. Rescale coordinates if your display resizes the image.
 
 1. Send `{"command":"capture","mode":"topology","width":800,"height":600}`. Use its actual view_id. Only the latest 32 ordinary views are retained.
 2. Send `{"command":"pick","view_id":17,"at":[342,218],"target":"vertex","radius_px":12}`. Inspect the orange proposal on the PNG. Cyan marks nearby alternatives. If several hits are in range, inspect the magnified `views.detail` image (artifact `detail`) and `candidates`. Repeat the same request with `"candidate":"B"` to review B. Labels apply only to that exact query and view. A close tie sets `ambiguous`. For coincident projections rotate and recapture.

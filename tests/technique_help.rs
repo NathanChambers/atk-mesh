@@ -2,6 +2,90 @@ use atk_mesh::session::Session;
 use serde_json::json;
 
 #[test]
+fn assembly_discovery_keeps_review_and_exact_command_signatures() {
+    let mut document = atk_mesh::Document::empty();
+    let request = json!({"command":"help","intent":"small space station with solar panels and colour","brief":true});
+    let guide = document.execute(request).unwrap();
+    for name in ["revolve", "extrude_polygon", "vertex_color_set", "collection_create", "capture"] {
+        assert!(guide["signatures"][name].is_object(), "{name}");
+    }
+    let procedure = guide["procedure"].as_str().unwrap();
+    for step in ["intent", "topology", "form:true", "check_source", "assembly-review"] {
+        assert!(procedure.contains(step), "{step}");
+    }
+    let review = document.execute(guide["review"].clone()).unwrap();
+    let text = review["text"].as_str().unwrap();
+    for check in ["inspect_defects", "next_offset", "critical-review", "reverse", "lighting"] {
+        assert!(text.contains(check), "{check}");
+    }
+    let exact = document.execute(json!({"command":"help","intent":"capture"})).unwrap();
+    assert_eq!(guide["signatures"]["capture"], exact["signatures"]["capture"]);
+    assert!(exact.get("procedure").is_none());
+    assert!(document.execute(json!({"command":"help","brief":true})).is_err());
+    assert!(document.execute(json!({"command":"help","intent":"lamp","brief":1})).is_err());
+}
+
+#[test]
+fn open_design_guidance_connects_the_situation_to_visible_structure() {
+    let mut document = atk_mesh::Document::empty();
+    let guide = document.execute(json!({
+        "command":"help","intent":"fantasy merchant wagon","brief":true
+    })).unwrap();
+    let procedure = guide["procedure"].as_str().unwrap();
+    let concept = procedure.find("different physical demands").unwrap();
+    let structure = procedure.find("inspect the structure").unwrap();
+    let repeat = procedure.find("object_instance").unwrap();
+    assert!(concept < structure && structure < repeat);
+
+    let review = document.execute(guide["review"].clone()).unwrap();
+    let text = review["text"].as_str().unwrap();
+    assert!(text.contains("operator's side"));
+    assert!(text.contains("structure or materials"));
+    assert!(text.contains("inspect_defects"));
+    let full = document.execute(json!({"command":"help","topic":"modelling-intent","limit":256})).unwrap();
+    let text = full["text"].as_str().unwrap();
+    assert!(text.contains("Supporting structure"));
+    assert!(text.contains("Skip alternatives for faithful reproductions"));
+}
+
+#[test]
+fn playable_interior_discovery_checks_composition_before_repetition() {
+    let mut document = atk_mesh::Document::empty();
+    let guide = document.execute(json!({
+        "command":"help","intent":"space station module with a playable interior","brief":true
+    })).unwrap();
+    let techniques = guide["techniques"].as_array().unwrap();
+    assert!(techniques.iter().any(|card| card["read"]["topic"] == "modelling-intent"));
+
+    let procedure = guide["procedure"].as_str().unwrap();
+    let viewpoint = procedure.find("eye height").unwrap();
+    let repetition = procedure.find("object_instance").unwrap();
+    assert!(viewpoint < repetition);
+    assert!(procedure.contains("change the layout"));
+
+    let review = document.execute(guide["review"].clone()).unwrap();
+    let text = review["text"].as_str().unwrap();
+    assert!(text.contains("approach and arrival"));
+    assert!(text.contains("inspect_defects"));
+}
+
+#[test]
+fn offline_discovery_reuses_grouped_schema_and_brief() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_atk-mesh-cli")).args(args).output().unwrap()
+    };
+    let grouped = run(&["discover", "--commands", "capture", "revolve"]);
+    let schema = run(&["--command", r#"{"command":"mesh_schema","names":["capture","revolve"]}"#]);
+    assert!(grouped.status.success());
+    assert_eq!(grouped.stdout, schema.stdout);
+    assert!(!run(&["discover", "--commands"]).status.success());
+    assert!(!run(&["discover", "--brief"]).status.success());
+    let brief = run(&["discover", "--brief", "industrial lamp"]);
+    let reply: serde_json::Value = serde_json::from_slice(&brief.stdout).unwrap();
+    assert_eq!(reply["result"]["review"]["topic"], "assembly-review");
+}
+
+#[test]
 fn discovered_topic_is_readable_without_an_editor() {
     let run = |args: &[&str]| {
         std::process::Command::new(env!("CARGO_BIN_EXE_atk-mesh-cli")).args(args).output().unwrap()
@@ -229,6 +313,7 @@ fn art_direction_reaches_existing_modelling_and_review_topics() {
 
     for (topic, cue) in [
         ("modelling-intent", "specific moment"),
+        ("modelling-intent", "player eye height"),
         ("modelling-intent", "three distinct concepts"),
         ("modelling-intent", "supported section"),
         ("modelling-intent", "standalone asset"),
@@ -242,6 +327,7 @@ fn art_direction_reaches_existing_modelling_and_review_topics() {
         ("character-construction", "gesture"),
         ("construction-and-feature-importance", "sightlines"),
         ("critical-review", "intentional regularity"),
+        ("critical-review", "read the image before the brief"),
         ("critical-review", "Inspect each prominent object individually"),
         ("critical-review", "clear the solo filter"),
     ] {
