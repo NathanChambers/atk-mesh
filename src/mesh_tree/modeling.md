@@ -211,7 +211,11 @@ Start a blank workspace with tree new NAME. Use tree update NAME with
 extrude-polygon objects or revolve objects for profiles, duplicate objects/ID
 for repeated components and rotate-object objects/ID with --value and --pivot.
 Use subdivision objects/ID --levels 2 --name New for a new smooth surface.
-Use color objects/ID --color [r,g,b] for linear vertex colour.
+Use color objects/ID --color [r,g,b] for linear vertex colour. Use uv-project
+objects/ID --mode box for projection. Use uv-unwrap objects to create
+a shared layout, or uv-pack objects to repack existing complete UV islands.
+Both accept --resolution 1024 --padding 2 and replace prior projection
+bounds on affected faces.
 
 ## Production and rigid animation
 

@@ -25,6 +25,7 @@ fn modeling_on_native_cube() {
     for cmd in [
         "subdivision objects/1 --levels 1 --name Fine",
         "duplicate objects/1 --name Spare -- rotate-object objects/2 --pivot [0,0,0] --value [0,90,0] -- color objects/2 --color [0.1,0.2,0.3]",
+        "uv-unwrap objects --resolution 256 --padding 2",
         "extrude-polygon objects --name Plate --axis Z --points [[0,0],[1,0],[1,1],[0,1]] --depth 0.1",
         "revolve objects --name Pin --axis X --segments 16 --profile [[0,0],[0.1,0],[0.1,1],[0,1]]",
         "shade-smooth objects/1 --angle 48",

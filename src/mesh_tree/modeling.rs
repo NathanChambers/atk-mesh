@@ -842,7 +842,7 @@ pub(super) fn command(doc: &mut Document, op: &str, path: &str, args: &[&str]) -
         v["command"] = json!("form_guide_set");
         return Ok(doc.execute_with_inspection(v, false)?["operation"].clone());
     }
-    if matches!(op, "loft" | "sweep" | "extrude-polygon" | "revolve") && path == "objects" {
+    if matches!(op, "loft" | "sweep" | "extrude-polygon" | "revolve" | "uv-unwrap" | "uv-pack") && path == "objects" {
         let mut v = options(args)?;
         v["command"] = json!(op.replace('-', "_"));
         return Ok(doc.execute_with_inspection(v, false)?["operation"].clone());
@@ -885,6 +885,7 @@ pub(super) fn command(doc: &mut Document, op: &str, path: &str, args: &[&str]) -
         "rotate-object" => Some("object_rotate"),
         "color" => Some("vertex_color_set"),
         "subdivision" => Some("subdivision_surface"),
+        "uv-project" => Some("uv_project"),
         _ => None,
     };
     if let Some(command) = direct {
