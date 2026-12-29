@@ -215,7 +215,7 @@ Use color objects/ID --color [r,g,b] for linear vertex colour. Use uv-project
 objects/ID --mode box for projection. Use uv-unwrap objects to create
 a shared layout, or uv-pack objects to repack existing complete UV islands.
 Both accept --resolution 1024 --padding 2 and replace prior projection
-bounds on affected faces.
+bounds on affected faces. Baking sets the bounds to the tile interior.
 
 ## Production and rigid animation
 
@@ -225,6 +225,8 @@ destructive work on a copy. Global commands take objects as their path.
     inspect-budget objects
     decimate objects --target 17000 --protect [8,12] --sharp 55
     decimate objects/1 --target 400
+    atlas-bake objects --name gear --size 512 --tiles '[{"objects":[1],"color":[89,96,65],"roughness":140},{"source":"metal"}]'
+    material-consolidate objects
     join objects/1 --objects [2,3]
     pivot-set objects/4 --pivot [0,0,0.04]
     parent objects/4 --parent 1
@@ -245,7 +247,16 @@ Run tree generate-lods SOURCE NEW_DIRECTORY 17000 12000 to write independent
 lod0 and lod1 workspaces from one source. Targets must decrease. Verify the
 individual receipts and use tree export-glb on each workspace.
 
-Join retains face materials and uses the target's
+Atlas tiles accept a source texture name (implicitly all faces using it)
+or object IDs with sRGB color, roughness and metallic bytes. A source tile
+uses the existing maps and cannot also specify objects or overrides.
+Use separate tiles for distinct materials. Use normal_png
+for a square normal map, with optional integer repeat. Supply --tiles @file.json
+for large lists. Requires complete normalized UVs. Size is 16 to 2048 pixels,
+at least 16 per tile. Square tiles resample inputs with two pixels of padding.
+Use opaque double-sided flattened materials. Color swatches replace vertex
+paint in their scope. Consolidation deduplicates identical textures and
+discards unbound textures. Join retains face materials and uses the target's
 object shading settings. Join before setting parents or tracks.
 
 Pivots are absolute rest positions. Parent 0 detaches. Object keys use

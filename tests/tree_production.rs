@@ -30,7 +30,9 @@ fn production_round_trip() {
     assert!((origin[1].as_f64().unwrap() + 1.).abs() < 1e-6);
     assert_eq!(result["operations"][1]["samples"], 3);
     assert_eq!(storage::tag(&root).unwrap(), tag);
+    update("uv-unwrap objects --resolution 256 --padding 2 -- atlas-bake objects --size 32 --name A --tiles [{\"objects\":[1],\"color\":[10,20,30]}] -- atlas-bake objects --size 32 --name B --tiles [{\"objects\":[2],\"color\":[10,20,30]}] -- material-consolidate objects").unwrap();
     let budget = update("inspect-budget objects").unwrap();
+    assert_eq!(budget["operations"][0]["materials"], 1);
     assert_eq!(budget["operations"][0]["estimated_draw_calls"], 2);
     let mut doc = storage::open(&root).unwrap();
     let glb = doc
@@ -41,6 +43,7 @@ fn production_round_trip() {
     let g: serde_json::Value = serde_json::from_slice(&bytes[20..20 + n]).unwrap();
     assert_eq!(g["animations"][0]["name"], "Turn");
     assert_eq!(g["nodes"][0]["children"][0], 1);
+    assert_eq!(g["materials"].as_array().unwrap().len(), 1);
     let simple = dir.join("simple");
     storage::revise(
         &old,

@@ -818,7 +818,7 @@ fn measure(g: &Graph, op: &str, list: &[u64], v: &Value) -> Result<(Value, Vec<u
     ))
 }
 pub(super) fn command(doc: &mut Document, op: &str, path: &str, args: &[&str]) -> Result<Value> {
-    if matches!(op,"join"|"decimate"|"inspect-budget"|"pivot-set"|"parent"|"clip-create"|"keyframe"|"clip-sample"|"inspect-motion") {
+    if matches!(op,"join"|"decimate"|"inspect-budget"|"material-consolidate"|"atlas-bake"|"pivot-set"|"parent"|"clip-create"|"keyframe"|"clip-sample"|"inspect-motion") {
         let mut v=options(args)?;
         if matches!(op,"join"|"pivot-set"|"parent"|"keyframe"|"inspect-motion") || (op=="decimate"&&path!="objects"){
             let id=path.strip_prefix("objects/").ok_or("expected objects/ID")?.parse::<u64>()?;
@@ -833,6 +833,19 @@ pub(super) fn command(doc: &mut Document, op: &str, path: &str, args: &[&str]) -
                 result["png_base64"]=doc.capture(&view)?["png_base64"].take();
             }
             return Ok(result)
+        }
+        if op=="atlas-bake" && let Some(tiles)=v["tiles"].as_array_mut(){
+            for tile in tiles{
+                if let Some(file)=tile.get("normal_png").and_then(Value::as_str){
+                    if tile.get("normal_rgba").is_some() || tile.get("source").is_some() {
+                        return Err("normal_png cannot be combined with normal_rgba or source".into());
+                    }
+                    let image=crate::uv::import_png(&fs::read(file)?)?;
+                    if image.width!=image.height{return Err("need a square normal map".into())}
+                    tile.as_object_mut().unwrap().remove("normal_png");
+                    tile["normal_rgba"]=json!(image.rgba_base64);
+                }
+            }
         }
         let request=if op=="join"{json!({"command":"object_join","target":v["id"],"objects":v["objects"]})}else{json!({"command":"production_edit","op":op,"options":v})};
         return Ok(doc.execute_with_inspection(request,false)?["operation"].clone())
