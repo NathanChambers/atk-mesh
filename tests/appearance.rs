@@ -321,7 +321,7 @@ fn texture_import_persistence_and_capture_evidence_follow_the_native_session() {
     assert_eq!(stale["ok"], true);
     let before = session.state();
     let project: Value =
-        serde_json::from_slice(&std::fs::read(root.join("project.json")).unwrap()).unwrap();
+        serde_json::from_str(&atk_mesh::mesh_tree::storage::source(&root).unwrap()).unwrap();
     assert_eq!(project["version"], 9);
     drop(session);
     std::fs::remove_file(root.join("test.png")).unwrap();

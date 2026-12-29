@@ -6,14 +6,14 @@ use serde_json::json;
 #[cfg(windows)]
 #[test]
 fn project_save_retries_when_a_windows_reader_briefly_blocks_replacement() {
-    use std::fs::{self, OpenOptions};
+    use std::fs::OpenOptions;
     use std::os::windows::fs::OpenOptionsExt;
     use std::time::Duration;
 
     let root = std::env::temp_dir().join(format!("mesh-shared-project-save-{}", std::process::id()));
     common::write_cube_project(&root);
     let mut session = Session::open_workspace(root.clone()).unwrap();
-    let project = root.join("project.json");
+    let project = root.join("mesh.toml");
     let reader = OpenOptions::new().read(true).share_mode(0x03).open(&project).unwrap();
     let release = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(100));
@@ -24,8 +24,8 @@ fn project_save_retries_when_a_windows_reader_briefly_blocks_replacement() {
     release.join().unwrap();
     assert_eq!(reply["ok"], true, "{reply}");
     assert!(reply["recording_error"].is_null(), "{reply}");
-    let saved: serde_json::Value = serde_json::from_slice(&fs::read(project).unwrap()).unwrap();
-    assert_eq!(saved["revision"], session.revision());
+    let saved = atk_mesh::mesh_tree::storage::open(&root).unwrap();
+    assert_eq!(saved.revision(), session.revision());
 }
 
 #[test]
@@ -201,15 +201,25 @@ fn replies_default_to_bounded_and_full_queries_remain_available() {
 fn model_workspace_reopens_mesh_and_its_recordings_without_external_session_files() {
     let root = std::env::temp_dir().join(format!("mesh-workspace-test-{}", std::process::id()));
     common::write_cube_project(&root);
+    let original = std::fs::read(root.join("project.json")).unwrap();
+    let lock = Session::lock_workspace(&root).unwrap();
+    assert!(Session::open_workspace(root.clone()).is_err());
+    assert!(!root.join("mesh.toml").exists());
+    drop(lock);
     let mut session = Session::open_workspace(root.clone()).unwrap();
+    let manifest = std::fs::read_to_string(root.join("mesh.toml")).unwrap();
+    let fields: toml::Table = toml::from_str(&manifest).unwrap();
+    assert_eq!(fields["schema"].as_integer(), Some(4));
+    assert!(Session::open_workspace(root.clone()).is_err());
     let response = session
         .execute(json!({"command":"select","vertices":[1],"note":"Workspace persistence test"}));
     assert_eq!(response["ok"], true);
     let id = response["trace"]["session"].as_str().unwrap().to_string();
     session.execute(json!({"command":"move","value":[0,0.25,0]}));
     let mesh = session.state()["mesh"].clone();
-    let saved: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(root.join("project.json")).unwrap()).unwrap();
+    assert_eq!(std::fs::read(root.join("project.json")).unwrap(), original);
+    let source = atk_mesh::mesh_tree::storage::source(&root).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&source).unwrap();
     assert_eq!(saved["mesh"], mesh);
     let detail = session.read(&format!("/sessions/{id}/events/1")).unwrap();
     drop(session);
@@ -260,6 +270,7 @@ fn invalid_workspace_project_is_not_overwritten() {
     let source = "{\"version\":999,\"mesh\":{}}";
     std::fs::write(root.join("project.json"), source).unwrap();
     assert!(Session::open_workspace(root.clone()).is_err());
+    assert!(!root.join("mesh.toml").exists());
     assert_eq!(
         std::fs::read_to_string(root.join("project.json")).unwrap(),
         source

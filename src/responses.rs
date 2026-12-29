@@ -84,6 +84,10 @@ pub fn compact(mut result: Value) -> Value {
         object.insert("counts".into(), json!({"vertices":mesh["vertices"].as_object().map(|v|v.len()),"faces":mesh["faces"].as_object().map(|v|v.len()),"objects":mesh["objects"].as_object().map(|v|v.len()),"collections":mesh["collections"].as_object().map(|v|v.len())}));
         object.insert("selection".into(), mesh["selection"].clone());
     }
+    compact_fields(result, selection_path)
+}
+
+pub(super) fn compact_fields(mut result: Value, selection_path: &str) -> Value {
     let mut remaining = NODE_BUDGET;
     if let Some(operation) = result.get_mut("operation").and_then(Value::as_object_mut) {
         for (key, value) in operation {

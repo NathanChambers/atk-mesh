@@ -36,7 +36,8 @@ fn workspace_images_are_shared_portable_and_checked_before_open() {
     let path = root.join("project.json");
     fs::write(&path, original.to_string()).unwrap();
     let session = Session::open_workspace(root.clone()).unwrap();
-    let source = fs::read_to_string(&path).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), original.to_string());
+    let source = atk_mesh::mesh_tree::storage::source(&root).unwrap();
     let mut saved: Value = serde_json::from_str(&source).unwrap();
     let file = saved["mesh"]["textures"]["paint"]["rgba_base64"]["file"]
         .as_str()
@@ -143,7 +144,8 @@ fn reimport_preserves_sibling_maps_and_native_group_handoff() {
 
     let target = root.join("handoff");
     std::fs::create_dir(&target).unwrap();
-    std::fs::copy(root.join("project.json"), target.join("project.json")).unwrap();
+    let source = atk_mesh::mesh_tree::storage::source(&root).unwrap();
+    std::fs::write(target.join("project.json"), source).unwrap();
     std::fs::create_dir(target.join("textures")).unwrap();
     for image in std::fs::read_dir(root.join("textures")).unwrap() {
         let image = image.unwrap();
@@ -315,7 +317,7 @@ fn repeated_saves_track_texture_edits_undo_and_missing_files() {
     let mut session = Session::open_workspace(root.clone()).unwrap();
     let pixels = |color: [u8; 4]| base64::encode(&color.repeat(4));
     let define = |name: &str, color| json!({"command":"texture_define","name":name,"width":2,"height":2,"rgba_base64":pixels(color)});
-    let saved = || Session::workspace_value(&root, &fs::read_to_string(root.join("project.json")).unwrap()).unwrap();
+    let saved = || Session::workspace_value(&root, &atk_mesh::mesh_tree::storage::source(&root).unwrap()).unwrap();
     let steps = [
         json!({"command":"cube"}),
         define("paint", [255, 0, 0, 255]),

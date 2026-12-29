@@ -351,6 +351,9 @@ pub fn model_revision(project: &Path, session: &str) -> Result<Value, String> {
     if !workspace.starts_with(&project) {
         return Err("Workspace lies outside the project root".into());
     }
+    if crate::mesh_tree::storage::present(&workspace) {
+        return crate::mesh_tree::storage::tag(&workspace).map(Value::String).map_err(|e| e.to_string());
+    }
     let metadata =
         fs::symlink_metadata(workspace.join("project.json")).map_err(|error| error.to_string())?;
     if !metadata.is_file() {

@@ -13,6 +13,14 @@ mod stages;
 mod texture_files;
 mod material_import;
 use crate::suggestions;
+use crate::mesh_tree::storage;
+
+#[derive(Clone, Copy, PartialEq)]
+enum EditMode {
+    Immediate,
+    DeferSave,
+    PositionBatch,
+}
 
 struct TemporaryPick {
     token: String,
@@ -33,6 +41,8 @@ pub struct Session {
     snapshot: usize,
     command_id: usize,
     workspace: Option<PathBuf>,
+    _workspace_lock: Option<fs::File>,
+    tree_tag: std::cell::RefCell<Option<String>>,
     saved_textures: std::cell::RefCell<texture_files::SavedTextures>,
     workflow: crate::workflow::Workflow,
     brief_edit_nudged: bool,
@@ -56,6 +66,30 @@ struct WorkspaceProject<'a> {
 }
 
 impl Session {
+    pub fn lock_workspace(path: &Path) -> Result<fs::File, Box<dyn std::error::Error>> {
+        let lock = fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.join(".mesh-editor.lock"))?;
+        lock.try_lock()
+            .map_err(|error| format!("cannot lock mesh workspace {}: {error}", path.display()))?;
+        Ok(lock)
+    }
+
+    pub fn create_tree(path: &Path, document: &Document) -> Result<(), Box<dyn std::error::Error>> {
+        fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
+        fs::create_dir(path)?;
+        storage::publish(path, document, Self::tree_mesh(path, document)?)
+    }
+
+    pub(crate) fn tree_mesh(path: &Path, document: &Document) -> std::io::Result<Value> {
+        let mut mesh = serde_json::to_value(&document.mesh)?;
+        texture_files::externalize(path, &mut mesh)?;
+        Ok(mesh)
+    }
+
     pub fn create_from_document(path: &Path, document: &Document) -> std::io::Result<()> {
         let state = document.inspect();
         let project = WorkspaceProject {
@@ -83,15 +117,34 @@ impl Session {
     pub fn open_editor(path: PathBuf, debug_session: bool, compress_recordings: bool) -> Result<Self, Box<dyn std::error::Error>> {
         fs::create_dir_all(&path)?;
         let workspace = fs::canonicalize(path)?;
-        let project_path = workspace.join("project.json");
-        let document = if project_path.exists() {
-            let source = fs::read_to_string(&project_path)?;
-            Document::from_saved_value(Self::workspace_value(&workspace, &source)?)?
+        let lock = Self::lock_workspace(&workspace)?;
+        let tree = storage::present(&workspace);
+        let tag = if tree { Some(storage::tag(&workspace)?) } else { None };
+        let legacy = if !tree && workspace.join("project.json").try_exists()? {
+            Some(storage::source(&workspace)?)
+        } else {
+            None
+        };
+        let document = if let Some(source) = &legacy {
+            Document::from_saved_value(Self::workspace_value(&workspace, source)?)?
+        } else if tree {
+            storage::open(&workspace)?
         } else {
             Document::empty()
         };
-        let session = Self::create(workspace.join("sessions"), document, Some(workspace), debug_session, compress_recordings)?;
-        session.write_workspace_project(project_path)?;
+        let mut session = Self::create(workspace.join("sessions"), document, Some(workspace), debug_session, compress_recordings)?;
+        session._workspace_lock = Some(lock);
+        if tree {
+            session.tree_tag.replace(tag);
+        } else {
+            let root = session.workspace().unwrap();
+            if let Some(source) = legacy {
+                storage::migrate_legacy(root, &session.document, &source)?;
+            } else {
+                storage::publish(root, &session.document, serde_json::to_value(&session.document.mesh)?)?;
+            }
+            session.tree_tag.replace(Some(storage::tag(root)?));
+        }
         Ok(session)
     }
 
@@ -119,6 +172,8 @@ impl Session {
             snapshot: 0,
             command_id: 0,
             workspace,
+            _workspace_lock: None,
+            tree_tag: Default::default(),
             saved_textures: Default::default(),
             workflow,
             brief_edit_nudged: false,
@@ -972,7 +1027,7 @@ impl Session {
     }
 
     #[cfg(windows)]
-    fn replace_recording(temporary: &Path, destination: &Path) -> std::io::Result<()> {
+    pub(crate) fn replace_recording(temporary: &Path, destination: &Path) -> std::io::Result<()> {
         // A short-lived handle without delete sharing can block an atomic replacement.
         for delay_ms in [20, 40, 80, 160] {
             match fs::rename(temporary, destination) {
@@ -986,22 +1041,36 @@ impl Session {
     }
 
     #[cfg(not(windows))]
-    fn replace_recording(temporary: &Path, destination: &Path) -> std::io::Result<()> {
+    pub(crate) fn replace_recording(temporary: &Path, destination: &Path) -> std::io::Result<()> {
         fs::rename(temporary, destination)
     }
 
-    fn write_workspace_project(&self, path: PathBuf) -> std::io::Result<()> {
-        let project = WorkspaceProject {
-            version: self.document.project_version(),
-            mesh: &self.state["mesh"],
-            revision: &self.state["revision"],
-        };
-        if project.mesh.get("textures").is_none() {
-            return Self::write_json(path, &project);
+    fn save_edit(&self, root: &Path, request: Option<&Value>) -> std::io::Result<()> {
+        let mut tag = self.tree_tag.borrow_mut();
+        let err = |e: Box<dyn std::error::Error>| std::io::Error::other(e.to_string());
+        if tag.as_ref() != Some(&storage::tag(root).map_err(err)?) {
+            return Err(std::io::Error::other("workspace changed externally, reopen before saving"));
         }
-
-        let mesh = self.referenced_mesh(path.parent().unwrap())?;
-        Self::write_json(path, &WorkspaceProject { mesh: &mesh, ..project })
+        if let Some(edit) = request
+            && edit["command"] == "move_vertices"
+            && storage::save_move(root, &self.document, edit, tag.as_deref().unwrap()).map_err(err)?
+        {
+            *tag = Some(storage::tag(root).map_err(err)?);
+            return Ok(());
+        }
+        let command = request.and_then(|edit| edit["command"].as_str());
+        if let Some(edit) = request
+            && matches!(command, Some("split_edge" | "split_face" | "inset" | "extrude"))
+            && storage::save_topology(root, &self.document, edit, tag.as_deref().unwrap()).map_err(err)?
+        {
+            *tag = Some(storage::tag(root).map_err(err)?);
+            return Ok(());
+        }
+        let mesh = self.referenced_mesh(root)?;
+        let topology = matches!(command, Some("split_edge" | "split_face" | "inset" | "extrude" | "split_vertices"));
+        storage::publish_checked(root, &self.document, mesh, tag.as_deref(), usize::from(topology)).map_err(err)?;
+        *tag = Some(storage::tag(root).map_err(err)?);
+        Ok(())
     }
 
     fn referenced_mesh(&self, root: &Path) -> std::io::Result<Value> {
@@ -1249,7 +1318,7 @@ impl Session {
     }
 
     pub fn execute(&mut self, request: Value) -> Value {
-        self.execute_bound(request, None, false)
+        self.execute_bound(request, None, EditMode::Immediate)
     }
 
     pub fn execute_step(&mut self, request: Value, bindings: &mut crate::composition::Bindings) -> Value {
@@ -1280,7 +1349,7 @@ impl Session {
         if step.get("response").is_some() {
             return false;
         }
-        matches!(step["command"].as_str(), Some("revolve" | "sweep" | "mold_panel" | "extrude_polygon" | "object_profile" | "object_instance" | "object_move" | "object_rotate" | "object_scale" | "object_create_box" | "object_add_box" | "uv_project" | "texture_assign" | "texture_assign_many" | "material_import"))
+        matches!(step["command"].as_str(), Some("object_delete" | "solid_boolean" | "revolve" | "sweep" | "mold_panel" | "extrude_polygon" | "object_profile" | "object_instance" | "object_move" | "object_rotate" | "object_scale" | "object_create_box" | "object_add_box" | "uv_project" | "texture_assign" | "texture_assign_many" | "material_import"))
     }
 
     pub fn run_summary_edits(&mut self, commands: &[Value]) -> Option<Value> {
@@ -1315,7 +1384,7 @@ impl Session {
 
     pub fn flush_batch(&self) -> std::io::Result<()> {
         if !self.debug_session && let Some(workspace) = &self.workspace {
-            self.write_workspace_project(workspace.join("project.json"))?;
+            self.save_edit(workspace, None)?;
         }
         Ok(())
     }
@@ -1325,7 +1394,62 @@ impl Session {
             Ok(name) => name,
             Err(error) => return json!({"ok":false,"error":error}),
         };
-        self.execute_bound(request, name.map(|name| (bindings, name)), defer_save)
+        let mode = if defer_save { EditMode::DeferSave } else { EditMode::Immediate };
+        self.execute_bound(request, name.map(|name| (bindings, name)), mode)
+    }
+
+    // Only compact, unbound position edits can reuse the topology from the start of the batch.
+    pub fn run_position_edits(&mut self, commands: &[Value]) -> Option<Value> {
+        if self.debug_session {
+            return None;
+        }
+        for step in commands {
+            if !Document::position_only(step["command"].as_str()?) {
+                return None;
+            }
+            if step.get("as").is_some() || step.get("response").is_some_and(|v| v != "compact") {
+                return None;
+            }
+        }
+
+        let before = self.revision();
+        let bindings = crate::composition::Bindings::default();
+        let mut replies = Vec::with_capacity(commands.len());
+        let mut output = json!({"ok":true});
+        for step in commands {
+            let mut request = step.clone();
+            let reply = match bindings.prepare(&mut request) {
+                Ok(_) => self.execute_bound(request, None, EditMode::PositionBatch),
+                Err(error) => json!({"ok":false,"error":error}),
+            };
+            let failed = reply["ok"] != true;
+            replies.push(reply);
+            if failed {
+                output["ok"] = json!(false);
+                output["failed_command"] = json!(replies.len());
+                break;
+            }
+        }
+
+        // A failed batch still publishes its successful prefix.
+        if self.revision() != before {
+            self.state = self.document.execute(json!({"command":"inspect"})).expect("inspect is read-only");
+        }
+        output["replies"] = Value::Array(replies);
+        Some(output)
+    }
+
+    fn position_result(&mut self, request: &Value) -> Result<Value, String> {
+        let mut result = self.document.execute_with_inspection(request.clone(), false)?;
+        let mesh = &self.document.mesh;
+        for field in ["topology", "validation", "geometry"] {
+            result[field] = self.state[field].clone();
+        }
+        result["revision"] = json!(self.revision());
+        result["history"] = json!({"undo":self.document.undo.len(),"redo":self.document.redo.len()});
+        result["counts"] = json!({"vertices":mesh.vertices.len(),"faces":mesh.faces.len(),"objects":mesh.objects.len(),"collections":mesh.collections.len()});
+        result["selection"] = json!(mesh.selection);
+        Ok(result)
     }
 
     fn remember_pick(&mut self, result: &mut Value) {
@@ -1371,12 +1495,12 @@ impl Session {
         Ok(())
     }
 
-    fn execute_bound(&mut self, mut request: Value, binding: Option<(&mut crate::composition::Bindings, String)>, defer_save: bool) -> Value {
+    fn execute_bound(&mut self, mut request: Value, binding: Option<(&mut crate::composition::Bindings, String)>, mode: EditMode) -> Value {
         if let Err(error) = self.resolve_pick(&mut request) {
             return json!({"ok":false,"error":error});
         }
         let started = Instant::now();
-        let before_revision = self.state["revision"].clone();
+        let before_revision = json!(self.revision());
         let result = if request
             .get("response")
             .is_some_and(|v| v != "compact" && v != "full")
@@ -1443,13 +1567,19 @@ impl Session {
             self.reference_command(&request)
         } else if matches!(request["command"].as_str(), Some("resource_add" | "query_resources")) {
             self.execute_resources(&request)
+        } else if mode == EditMode::PositionBatch {
+            self.position_result(&request)
         } else {
             self.document.execute(request.clone())
         };
         let duration = started.elapsed().as_secs_f64() * 1000.0;
         let state_changed = before_revision.as_u64() != Some(self.document.revision());
-        let changed = if state_changed {
+        if state_changed {
             self.picks.clear();
+        }
+        let changed = if state_changed && mode == EditMode::PositionBatch {
+            !self.brief_edit_nudged && self.state["mesh"] != json!(self.document.mesh)
+        } else if state_changed {
             // Ordinary edits already computed the full inspection. Transaction and workflow
             // replies can have different shapes and still need a fresh snapshot.
             let snapshot = result.as_ref().ok().and_then(|value| {
@@ -1522,7 +1652,11 @@ impl Session {
                 || matches!(command, "resource_add" | "query_resources");
             if !paged_query {
                 let result = output["result"].take();
-                output["result"] = responses::compact(result);
+                output["result"] = if mode == EditMode::PositionBatch {
+                    responses::compact_fields(result, "/mesh/selection")
+                } else {
+                    responses::compact(result)
+                };
                 if command=="review_run" && let Some(coverage)=full["result"].get("coverage") {
                     output["result"]["coverage"]=coverage.clone();
                 }
@@ -1547,7 +1681,12 @@ impl Session {
             }
         }
         if output["ok"] == true && request["suggestions"] != false {
-            if full["result"]["suggestion"].is_object() {
+            if (request["command"] == "intent" || resume)
+                && let Some(description) = &self.workflow.intent
+                && let Some(advice) = suggestions::brief(description, &mut self.suggested)
+            {
+                output["result"]["suggestion"] = advice;
+            } else if full["result"]["suggestion"].is_object() {
                 let hint = &full["result"]["suggestion"]["request"];
                 let kind = match hint["intent"].as_str() {
                     Some("Volume first") => "volume",
@@ -1568,13 +1707,14 @@ impl Session {
             && (request["command"] != "transaction" || full["result"]["committed"] == true)
             && self.construction.observe(&request)
         {
-            self.construction.suggest(&mut output["result"], &mut self.suggested);
+            self.construction.suggest_for_document(&mut output["result"], &mut self.suggested, self.workflow.intent.as_deref(), &self.document);
         }
         let evidence = full["ok"] == true && matches!(request["command"].as_str(), Some("capture" | "compare_reference" | "review_run" | "export_verify" | "export"));
         let mut project_saved = self.workspace.as_ref().filter(|_| state_changed).map(|_| false);
         let persistence = (|| -> std::io::Result<()> {
-            if state_changed && (!defer_save || self.debug_session) && let Some(workspace) = &self.workspace {
-                self.write_workspace_project(workspace.join("project.json"))?;
+            if state_changed && (mode == EditMode::Immediate || self.debug_session) && let Some(workspace) = &self.workspace {
+                let edit = (full["ok"] == true).then_some(&request);
+                self.save_edit(workspace, edit)?;
                 project_saved = Some(true);
             }
             if !self.debug_session && !evidence {

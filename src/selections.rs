@@ -7,9 +7,23 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub(crate) enum Selection {
-    Faces { faces: Vec<u64> },
-    Vertices { vertices: Vec<u64> },
-    Path { vertices: Vec<u64>, closed: bool },
+    Edges {
+        edges: Vec<[u64; 2]>,
+    },
+    Weighted {
+        vertices: Vec<u64>,
+        weights: Vec<f64>,
+    },
+    Faces {
+        faces: Vec<u64>,
+    },
+    Vertices {
+        vertices: Vec<u64>,
+    },
+    Path {
+        vertices: Vec<u64>,
+        closed: bool,
+    },
 }
 
 pub(super) fn name(request: &Value) -> Result<&str, String> {
@@ -33,6 +47,25 @@ fn edges(mesh: &Mesh) -> BTreeSet<(u64, u64)> {
 impl Selection {
     fn check(&self, mesh: &Mesh, edges: &BTreeSet<(u64, u64)>) -> Result<(), String> {
         let ids = match self {
+            Self::Edges { edges: selected } => {
+                let unique: BTreeSet<_> = selected
+                    .iter()
+                    .map(|&[a, b]| (a.min(b), a.max(b)))
+                    .collect();
+                if selected.is_empty() || unique.len() != selected.len() || !unique.is_subset(edges)
+                {
+                    return Err("expected distinct mesh edges".into());
+                }
+                return Ok(());
+            }
+            Self::Weighted { vertices, weights } => {
+                if vertices.len() != weights.len()
+                    || weights.iter().any(|w| !(0.0..=1.0).contains(w))
+                {
+                    return Err("expected one weight in 0..1 per vertex".into());
+                }
+                vertices
+            }
             Self::Faces { faces } => faces,
             Self::Vertices { vertices } | Self::Path { vertices, .. } => vertices,
         };
@@ -69,7 +102,7 @@ pub(crate) fn reconcile(mesh: &mut Mesh, strict: bool) -> Result<Vec<String>, St
     let paths = mesh
         .named_selections
         .values()
-        .any(|s| matches!(s, Selection::Path { .. }));
+        .any(|s| matches!(s, Selection::Path { .. } | Selection::Edges { .. }));
     let edges = if paths { edges(mesh) } else { BTreeSet::new() };
     let mut stale = vec![];
     for (name, selection) in &mesh.named_selections {
@@ -117,6 +150,8 @@ pub(crate) fn query(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value
     }
     for (key, selection) in &mesh.named_selections {
         let (kind, count) = match selection {
+            Selection::Edges { edges } => ("edges", edges.len()),
+            Selection::Weighted { vertices, .. } => ("weighted", vertices.len()),
             Selection::Faces { faces } => ("faces", faces.len()),
             Selection::Vertices { vertices } => ("vertices", vertices.len()),
             Selection::Path { vertices, .. } => ("path", vertices.len()),
@@ -152,7 +187,11 @@ pub(crate) fn resolve(mesh: &Mesh, field: &str, value: &mut Value) -> Result<(),
             .ok_or_else(|| format!("unknown selection '{key}'"))?;
         *value = match (selection, field) {
             (Selection::Faces { faces }, "faces") => json!(faces),
-            (Selection::Vertices { vertices }, "vertices" | "pinned") => json!(vertices),
+            (Selection::Edges { edges }, "edges") => json!(edges),
+            (
+                Selection::Vertices { vertices } | Selection::Weighted { vertices, .. },
+                "vertices" | "pinned",
+            ) => json!(vertices),
             (Selection::Path { vertices, .. }, "edge") if vertices.len() == 2 => json!(vertices),
             (
                 Selection::Path {

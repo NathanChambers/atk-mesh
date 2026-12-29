@@ -181,9 +181,15 @@ pub(super) fn run() -> Result<()> {
 }
 
 pub(super) fn lease(root: &Path, session: &str, action: &str) -> Result<Value> {
-    if session.is_empty()
-        || matches!(session, "." | "..")
-        || session.contains(['/', '\\', ':'])
+    let standalone = session == "." || session.starts_with("./");
+    let name = session.strip_prefix("./").unwrap_or(session);
+    if standalone && action == "create" {
+        return Err("standalone mesh paths must already exist".into());
+    }
+    if name.is_empty()
+        || (session != "." && name.ends_with(['.', ' ']))
+        || name.chars().any(char::is_control)
+        || name.contains(['/', '\\', ':'])
     {
         return Err("invalid workspace".into());
     }
@@ -196,7 +202,7 @@ pub(super) fn lease(root: &Path, session: &str, action: &str) -> Result<Value> {
             }
         }
         let path = directory.join(session);
-        atk_mesh::session::Session::create_from_document(&path, &atk_mesh::Document::empty())?;
+        atk_mesh::session::Session::create_tree(&path, &atk_mesh::Document::empty())?;
         return Ok(json!({"ok":true,"result":{"created":path}}));
     }
     if !matches!(
@@ -206,8 +212,9 @@ pub(super) fn lease(root: &Path, session: &str, action: &str) -> Result<Value> {
         return Err("invalid editor action".into());
     }
     let root = root.canonicalize()?;
-    let path = root.join(".mesh/workspaces").join(session).canonicalize()?;
-    if !path.starts_with(&root) || !path.join("project.json").is_file() {
+    let directory = if standalone { root.clone() } else { root.join(".mesh/workspaces") };
+    let path = directory.join(session).canonicalize()?;
+    if !path.starts_with(&root) || !atk_mesh::mesh_tree::storage::entry(&path).is_file() {
         return Err("expected an existing mesh workspace".into());
     }
 

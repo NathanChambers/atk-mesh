@@ -65,6 +65,7 @@ mod rig;
 mod production;
 pub mod responses;
 pub mod reconstruction;
+pub mod mesh_tree;
 pub mod session;
 mod suggestions;
 mod shaping;

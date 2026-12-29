@@ -405,8 +405,8 @@ fn handle(
                     .ok_or_else(|| "missing workspace".to_string())
                     .and_then(resolve),
                 WorkspaceHost::Viewer { root, .. } => parse_workspace_query(query)
-                    .and_then(|workspace| host.project_file(workspace.as_deref()))
-                    .and_then(|(_, directory, _)| {
+                    .and_then(|workspace| workspace_host::resolve(root,workspace.as_deref()))
+                    .and_then(|directory| {
                         if directory.ancestors().nth(3).is_some_and(|p| p.starts_with(root.as_path())) {
                             resolve(&directory)
                         } else {
@@ -464,7 +464,7 @@ fn handle(
         ["GET", path @ ("/project.json" | "/viewer-project.json"), _] => {
             let file = parse_workspace_query(query).and_then(|workspace| host.project_file(workspace.as_deref()));
             match file {
-                Ok((mut file, directory, tag)) => {
+                Ok((mut file, length, directory, tag)) => {
                     if let Some(tag) = tag {
                         etag_header = format!("ETag: {tag}\r\n");
                         if if_none_match.as_ref() == Some(&tag) {
@@ -473,7 +473,6 @@ fn handle(
                         }
                     }
                     if *path == "/viewer-project.json" {
-                        let length = file.metadata()?.len();
                         write!(stream, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-cache\r\n{etag_header}Content-Length: {length}\r\nConnection: close\r\n\r\n")?;
                         std::io::copy(&mut file, stream)?;
                         return Ok(());
@@ -814,6 +813,9 @@ fn execute_batch(session: &mut Session, commands: Vec<Value>, snapshots: bool, o
         if defer && let Some(output) = session.run_summary_edits(&commands) {
             return finish_batch(session, output, revision, defer, options);
         }
+    }
+    if defer && !summary && let Some(output) = session.run_position_edits(&commands) {
+        return finish_batch(session, output, revision, defer, options);
     }
     let mut replies = Vec::with_capacity(commands.len());
     let mut bindings = atk_mesh::composition::Bindings::default();

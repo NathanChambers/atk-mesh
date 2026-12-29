@@ -1,3 +1,4 @@
+use atk_mesh::mesh_tree::storage;
 use atk_mesh::{Document, session::Session};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -17,26 +18,14 @@ pub struct ThumbnailCache {
 }
 
 pub enum WorkspaceHost {
-    Editor { session: Session, _lock: File },
+    Editor { session: Session },
     Viewer { root: PathBuf, thumbnails: ThumbnailCache },
 }
 
 impl WorkspaceHost {
     pub fn open_editor(path: PathBuf, debug_session: bool, compress_recordings: bool) -> Result<Self, Box<dyn std::error::Error>> {
-        fs::create_dir_all(&path)?;
-        let lock = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path.join(".mesh-editor.lock"))?;
-        lock.try_lock()
-            .map_err(|error| format!("cannot lock mesh workspace {}: {error}", path.display()))?;
         let session = Session::open_editor(path, debug_session, compress_recordings)?;
-        Ok(Self::Editor {
-            session,
-            _lock: lock,
-        })
+        Ok(Self::Editor { session })
     }
 
     pub fn open_viewer(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
@@ -73,26 +62,19 @@ impl WorkspaceHost {
             }
             Self::Viewer { root, .. } => {
                 let workspace = resolve(root, workspace)?;
-                let mut file = File::open(workspace.join("project.json"))
-                    .map_err(|error| format!("cannot read saved mesh: {error}"))?;
-                let etag = file
-                    .metadata()
-                    .ok()
-                    .and_then(|metadata| saved_state_tag(&workspace, &metadata));
+                let etag = workspace_tag(&workspace)?;
                 if let (Some(candidate), Some(tag)) = (if_none_match, etag.as_deref())
                     && candidate == tag
                 {
                     return Ok((etag, None));
                 }
 
-                let mut source = String::new();
-                file.read_to_string(&mut source)
-                    .map_err(|error| format!("cannot read saved mesh: {error}"))?;
+                let source = storage::source(&workspace).map_err(|e| e.to_string())?;
                 let mut project = Session::workspace_value(&workspace, &source)
                     .map_err(|error| format!("cannot read saved mesh: {error}"))?;
                 let mesh = project["mesh"].take();
                 if !mesh["vertices"].is_object() || !mesh["faces"].is_object() {
-                    return Err("project.json does not contain a native mesh".into());
+                    return Err("workspace does not contain a native mesh".into());
                 }
                 let state = json!({"ok":true,"result":{"mesh":mesh,"revision":project["revision"]},"workspace":workspace});
                 Ok((etag, Some(state)))
@@ -106,17 +88,23 @@ impl WorkspaceHost {
         Session::workspace_texture(&directory, relative).map_err(|e| e.to_string())
     }
 
-    pub fn project_file(&self, workspace: Option<&str>) -> Result<(File, PathBuf, Option<String>), String> {
+    pub fn project_file(&self, workspace: Option<&str>) -> Result<(Box<dyn Read>, u64, PathBuf, Option<String>), String> {
         let Self::Viewer { root, .. } = self else { return Err("select a saved project in the viewer".into()); };
         let directory = resolve(root, workspace)?;
+        if storage::present(&directory) {
+            let tag = workspace_tag(&directory)?;
+            let bytes = storage::source(&directory).map_err(|e|e.to_string())?.into_bytes();
+            let length = bytes.len() as u64;
+            return Ok((Box::new(std::io::Cursor::new(bytes)),length,directory,tag));
+        }
         let file = File::open(directory.join("project.json")).map_err(|error| error.to_string())?;
         let metadata = file.metadata().map_err(|error| error.to_string())?;
         let tag = saved_state_tag(&directory, &metadata);
-        Ok((file, directory, tag))
+        Ok((Box::new(file), metadata.len(), directory, tag))
     }
 
     pub fn thumbnail(&mut self, workspace: Option<&str>, if_none_match: Option<&str>) -> Result<(Option<String>, Option<Arc<[u8]>>), String> {
-        let (mut project, directory, tag) = self.project_file(workspace)?;
+        let (mut project, _, directory, tag) = self.project_file(workspace)?;
         let Self::Viewer { thumbnails, .. } = self else {
             return Err("saved mesh thumbnails are available on the project viewer port".into());
         };
@@ -183,6 +171,13 @@ impl WorkspaceHost {
 
 pub fn saved_workspace_tag(root: &Path, workspace: Option<&str>) -> Result<Option<String>, String> {
     let workspace = resolve(root, workspace)?;
+    workspace_tag(&workspace)
+}
+
+fn workspace_tag(workspace: &Path) -> Result<Option<String>,String> {
+    if storage::present(workspace) {
+        return storage::tag(workspace).map(Some).map_err(|e| e.to_string());
+    }
     let metadata = fs::symlink_metadata(workspace.join("project.json"))
         .map_err(|error| format!("cannot read saved mesh metadata: {error}"))?;
     if !metadata.is_file() || is_link(&metadata) {
@@ -231,7 +226,7 @@ fn discover(root: &Path) -> Vec<Value> {
             ) {
                 continue;
             }
-            if is_workspace && matches!(name.as_ref(), "resources" | "sessions" | "batch-jobs") {
+            if is_workspace && (matches!(name.as_ref(), "resources" | "sessions" | "batch-jobs") || (storage::present(&directory) && name.starts_with("tree-"))) {
                 continue;
             }
             let path = entry.path();
@@ -244,7 +239,7 @@ fn discover(root: &Path) -> Vec<Value> {
     paths.into_iter().map(|path| json!({"path":path})).collect()
 }
 
-fn resolve(root: &Path, workspace: Option<&str>) -> Result<PathBuf, String> {
+pub(crate) fn resolve(root: &Path, workspace: Option<&str>) -> Result<PathBuf, String> {
     let workspace = workspace
         .filter(|path| !path.is_empty())
         .ok_or("select a mesh workspace")?;
@@ -268,7 +263,7 @@ fn resolve(root: &Path, workspace: Option<&str>) -> Result<PathBuf, String> {
 }
 
 fn has_project_file(path: &Path) -> bool {
-    fs::symlink_metadata(path.join("project.json"))
+    fs::symlink_metadata(storage::entry(path))
         .is_ok_and(|metadata| metadata.is_file() && !is_link(&metadata))
 }
 
@@ -276,7 +271,7 @@ fn is_mesh_workspace(path: &Path) -> bool {
     if !has_project_file(path) {
         return false;
     }
-    if path.join("workflow.json").is_file() {
+    if storage::present(path) || path.join("workflow.json").is_file() {
         return true;
     }
 

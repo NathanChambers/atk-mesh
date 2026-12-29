@@ -7,11 +7,11 @@ description: Use atk-mesh to construct, edit, inspect, render or export 3D meshe
 
 ## Connect
 
-Prefer direct atk-mesh MCP calls. Use `list_workspaces` if the session is unknown. Call `select_workspace` with the absolute project root in `project` and the session ID in `session`. Set `create:true` only for a new blank mesh. Check `current_workspace` when resuming and reselect when switching projects.
+Prefer direct atk-mesh MCP calls. Call `list_workspaces` with the absolute project directory. Pass the same `project` and the exact returned `session` to `select_workspace`. Standalone models use `.` for the directory itself or `./name` for a child directory. Set `create:true` only for a new blank mesh. Check `current_workspace` when resuming and reselect when switching projects. After writable open, `mesh.toml` identifies the current saved tree. Any original `project.json` is a recovery copy.
 
 ## Discover
 
-Search `help` with an `intent` and follow the most relevant `read` request. Continue with `next_offset` until null. Use `mesh_schema` for command parameters.
+General `help` and `mesh_schema` work before selection. Search `help` with an `intent` and follow the most relevant `read` request. Continue with `next_offset` until null. Use `mesh_schema` for command parameters.
 
 Follow applicable curated workflows as procedures. Use reference entries for syntax and examples for illustration. If a step cannot apply, explain the constraint and preserve its purpose. Before choosing individual edits, look up the task in native help. Follow the recommended construction method for each major region. Prove the hardest transition in shaded and topology views before repeating it. If a native attempt fails or the brief requires another approach, record why and check the replacement against the same criteria. For a local command reference, search the corresponding heading.
 
@@ -32,7 +32,7 @@ Follow applicable curated workflows as procedures. Use reference entries for syn
 
 ## Complete hard-surface assets
 
-Read `modelling-intent` and `reference-modelling-workflow` before choosing topology. Keep every explicit outcome in the expanded finished-asset brief with `intent` (also in offline recipes). Reuse it on resume and at critical review. Default to a complete object within scope. For manufactured objects use `construction-and-feature-importance` to plan and check the visible interfaces.
+Read `modelling-intent` and `reference-modelling-workflow` before choosing topology. Keep every explicit outcome in the expanded finished-asset brief with `intent` (also in offline recipes). Reuse it on resume and at critical review. Default to a complete object within scope. For manufactured objects start with `construction-and-feature-importance` before laying out parts.
 
 Before delivery, once the assembled asset passes routine checks, open `critical-review` with the finished captures in view. Follow its completion test against the original request. Continue through correctable gaps, including changing approach when necessary.
 

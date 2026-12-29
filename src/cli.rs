@@ -101,12 +101,13 @@ fn offline_build(workspace: &Path, output: &Path, request: Value) -> Result<(), 
     let encoded = export["glb_base64"].as_str().ok_or("missing GLB payload")?;
     let bytes = atk_mesh::base64::decode(encoded)?;
 
-    atk_mesh::session::Session::create_from_document(workspace, &document)?;
+    atk_mesh::session::Session::create_tree(workspace, &document)?;
     std::fs::create_dir_all(output.parent().unwrap_or(Path::new(".")))?;
     let mut file = std::fs::File::create_new(output)?;
     file.write_all(&bytes)?;
     let mut result = json!({"commands":count,"revision":document.revision(),"bytes":bytes.len()});
-    if let Some(description) = intent.filter(|text| !text.is_empty()) {
+    let description = intent.as_deref().filter(|text| !text.is_empty());
+    if let Some(description) = description {
         let mut session = atk_mesh::session::Session::open_workspace(workspace.to_owned())?;
         let reply = session.execute(json!({"command":"intent","description":description}));
         if reply["ok"] != true {
@@ -116,13 +117,100 @@ fn offline_build(workspace: &Path, output: &Path, request: Value) -> Result<(), 
     } else {
         result["brief_advice"] = json!({"kind":"missing_brief","message":"Infer the finished asset from the request. Save a subject-specific intent for review or handoff."});
     }
-    construction.suggest(&mut result, &mut Default::default());
+    construction.suggest_for_document(&mut result, &mut Default::default(), description, &document);
     println!("{}", json!({"ok":true,"result":result}));
+    Ok(())
+}
+
+fn stream_updates(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::BufRead;
+
+    let mut output = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        let commands: Vec<String> = serde_json::from_str(&line)?;
+        let result = atk_mesh::mesh_tree::storage::update(root, &commands)?;
+        let reply = json!({"ok":true,"result":result});
+        writeln!(output, "{reply}")?;
+        output.flush()?;
+    }
     Ok(())
 }
 
 fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.first().is_some_and(|arg| arg == "tree") {
+        let result = match &arguments[1..] {
+            [action] if action == "help" => json!(include_str!("mesh_tree/modeling.md")),
+            [action, topic] if action == "help" && topic == "compatibility" => {
+                json!(include_str!("mesh_tree/compatibility.md"))
+            }
+            [action, root] if action == "new" => {
+                let path = Path::new(root);
+                if path.try_exists()? {
+                    return Err("choose a new workspace path".into());
+                }
+                atk_mesh::session::Session::create_tree(path, &atk_mesh::Document::empty())?;
+                json!({"revision":0,"objects":0})
+            }
+            [action,source,output,targets @ ..] if action=="generate-lods" && !targets.is_empty()=>{
+                let mut args = targets;
+                let mut protect = Vec::new();
+                if let [flag, ids, rest @ ..] = args && flag == "--protect" {
+                    protect = serde_json::from_str::<Vec<u64>>(ids)?;
+                    args = rest;
+                }
+                let counts = args.iter()
+                    .map(|x| x.parse::<usize>()).collect::<Result<Vec<_>,_>>()?;
+                if counts.is_empty() || counts.contains(&0) || counts.windows(2).any(|p|p[0]<=p[1]) {return Err("provide decreasing triangle budgets".into())}
+                let dest=Path::new(output);
+                let master = atk_mesh::mesh_tree::storage::open(Path::new(source))?;
+                std::fs::create_dir(dest)?;
+                let mut levels=vec![];
+                for (i,n) in counts.into_iter().enumerate(){
+                    let path=dest.join(format!("lod{i}"));
+                    let result=atk_mesh::mesh_tree::storage::lod(&master,&path,n,&protect)?;
+                    levels.push(json!({"path":path,"result":result}));
+                }
+                json!({"levels":levels})
+            }
+            [action, source, output, flags @ ..] if action == "export-glb" && (flags.is_empty() || flags == ["--compact"]) => {
+                let path = Path::new(output);
+                if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("glb")) {
+                    return Err("expected a new .glb file".into());
+                }
+                let mut doc = atk_mesh::mesh_tree::storage::open(Path::new(source))?;
+                let export = doc.execute(json!({"command":"export","format":"glb","compact_vertices":!flags.is_empty()}))?;
+                let encoded = export["glb_base64"].as_str().ok_or("missing GLB payload")?;
+                let bytes = atk_mesh::base64::decode(encoded)?;
+                std::fs::File::create_new(path)?.write_all(&bytes)?;
+                json!({"bytes":bytes.len(),"revision":doc.revision()})
+            }
+            [action, source, output] if action == "branch" => atk_mesh::mesh_tree::storage::branch(Path::new(source), Path::new(output))?,
+            [action, source, output] if action == "promote" => atk_mesh::mesh_tree::storage::promote(Path::new(source), Path::new(output))?,
+            [action, source, candidates @ ..] if action == "compare" => atk_mesh::mesh_tree::storage::compare(Path::new(source), candidates)?,
+            [action, source, flag] if action == "update" && flag == "--stream" => {
+                return stream_updates(Path::new(source));
+            }
+            [action, source, commands @ ..] if action == "update" => atk_mesh::mesh_tree::storage::update(Path::new(source), commands)?,
+            [action, source, output] if action == "sparse" => atk_mesh::mesh_tree::storage::create_sparse(Path::new(source), Path::new(output))?,
+            [action, source, output] if action == "migrate" => atk_mesh::mesh_tree::storage::revise(Path::new(source), Path::new(output), &[])?,
+            [action, source, output, commands @ ..] if action == "revise" && !commands.is_empty() => atk_mesh::mesh_tree::storage::revise(Path::new(source), Path::new(output), commands)?,
+            [action, source, output] if action == "legacy" => {
+                let doc = atk_mesh::mesh_tree::storage::open(Path::new(source))?;
+                atk_mesh::session::Session::create_from_document(Path::new(output), &doc)?;
+                json!({"revision":doc.revision()})
+            }
+            [action, source, root, output, commands @ ..] if action == "edit" => atk_mesh::mesh_tree::edit(Path::new(source), Path::new(root), Path::new(output), commands)?,
+            [action, source, root] if action == "export-pages" => atk_mesh::mesh_tree::export_pages(Path::new(source), Path::new(root))?,
+            [action, source, root] if action == "export-json" => atk_mesh::mesh_tree::export_json(Path::new(source), Path::new(root))?,
+            [action, source, root] if action == "export" => atk_mesh::mesh_tree::run(Path::new(source), Path::new(root), None)?,
+            [action, source, root, output] if action == "apply" => atk_mesh::mesh_tree::run(Path::new(source), Path::new(root), Some(Path::new(output)))?,
+            _ => return Err("See atk-mesh-cli tree help for native revisions, in-place updates and snapshot compatibility".into()),
+        };
+        println!("{}", json!({"ok":true,"result":result}));
+        return Ok(());
+    }
     if arguments.first().is_some_and(|arg| arg == "discover") {
         let intent = arguments[1..].join(" ");
         let result = if arguments.get(1).is_some_and(|arg| arg == "--topic") {
@@ -157,7 +245,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     }
     if arguments.len() == 1 && matches!(arguments[0].as_str(), "--help" | "-h") {
         println!(
-            "atk-mesh-cli discover  (choose a construction strategy)\natk-mesh-cli discover INTENT  (find modeling techniques before choosing commands, no editor needed)\natk-mesh-cli discover --topic TOPIC [OFFSET]  (read a help topic offline)\natk-mesh-cli discover FAMILY ACTION  (read parameters and usage without an editor)\natk-mesh-cli [--port PORT] [--batch] [--input FILE | JSON | -] [--output FILE]\natk-mesh-cli [--port PORT] --list-workspaces\n\nSend JSON commands to a running mesh editor. The editor's port selects the mesh.\nWith no input, read stdin. The legacy form atk-mesh-cli JSON OUTPUT is supported.\n\n      --list-workspaces  List meshes discovered by the project viewer\n  -i, --input FILE       Read command JSON from a UTF-8 file\n  -o, --output FILE      Save an artifact or result JSON\n      --batch            Send a JSON array in one request\n      --port PORT        Server port printed by atk-mesh (overrides MESH_PORT; legacy default 7878)\n      --timeout SECONDS  Optional socket read timeout for commands\n  -h, --help             Show this help\n  -V, --version          Show version\n\nExit status: 0 for success, 1 for command, input, connection or output errors.\nServer replies are JSON on stdout; diagnostics go to stderr."
+            "atk-mesh-cli tree help  (native operations and examples)\natk-mesh-cli tree branch SOURCE DESTINATION\natk-mesh-cli tree compare SOURCE CANDIDATE [CANDIDATE ...]\natk-mesh-cli tree promote CANDIDATE SOURCE\natk-mesh-cli tree update WORKSPACE --stream  (one JSON argument array per line)\natk-mesh-cli tree update WORKSPACE OP PATH ARGS [-- OP PATH ARGS ...]\natk-mesh-cli tree new WORKSPACE\natk-mesh-cli tree export-glb WORKSPACE NEW.glb\natk-mesh-cli tree sparse SOURCE DESTINATION  (managed edits, schema 5)\natk-mesh-cli tree migrate SOURCE DESTINATION  (editable files, schema 4)\natk-mesh-cli tree revise SOURCE DESTINATION OP PATH ARGS [-- OP PATH ARGS ...]\natk-mesh-cli tree help compatibility  (checked file exchange and older formats)\n\natk-mesh-cli discover  (choose a construction strategy)\natk-mesh-cli discover INTENT  (find modeling techniques before choosing commands, no editor needed)\natk-mesh-cli discover --topic TOPIC [OFFSET]  (read a help topic offline)\natk-mesh-cli discover FAMILY ACTION  (read parameters and usage without an editor)\natk-mesh-cli [--port PORT] [--batch] [--input FILE | JSON | -] [--output FILE]\natk-mesh-cli [--port PORT] --list-workspaces\n\nSend JSON commands to a running mesh editor. The editor's port selects the mesh.\nWith no input, read stdin. The legacy form atk-mesh-cli JSON OUTPUT is supported.\n\n      --list-workspaces  List meshes discovered by the project viewer\n  -i, --input FILE       Read command JSON from a UTF-8 file\n  -o, --output FILE      Save an artifact or result JSON\n      --batch            Send a JSON array in one request\n      --port PORT        Server port printed by atk-mesh (overrides MESH_PORT; legacy default 7878)\n      --timeout SECONDS  Optional socket read timeout for commands\n  -h, --help             Show this help\n  -V, --version          Show version\n\nExit status: 0 for success, 1 for command, input, connection or output errors.\nServer replies are JSON on stdout; diagnostics go to stderr."
         );
         println!(
             "\nDiscover commands: echo '{{\"command\":\"help\"}}' | atk-mesh-cli --port 7879\nRead workflow: echo '{{\"command\":\"help\",\"topic\":\"workflow\"}}' | atk-mesh-cli --port 7879"
@@ -196,6 +284,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut wait = false;
     let mut debug = false;
     let mut mcp_mode = false;
+    let mut offline = false;
     let mut compact = false;
     let mut session = None;
     let mut batch_guidance = true;
@@ -204,6 +293,7 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
         match argument.as_str() {
             "--debug" if !debug => debug = true,
             "--mcp" => mcp_mode = true,
+            "--offline" => offline = true,
             "--compact" => compact = true,
             "--no-batch-guidance" => batch_guidance = false,
             "--wait" => wait = true,
@@ -274,6 +364,9 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
         })
         .transpose()?;
 
+    if offline && (!mcp_mode || port.is_some() || project.is_some() || session.is_some()) {
+        return Err("--offline requires --mcp without a connection".into());
+    }
     let online = mcp_mode || wait || debug || list_workspaces || port.is_some() || timeout.is_some() || project.is_some();
     if workspace.is_some() && online {
         return Err("--new-workspace accepts only command input and a GLB output".into());
@@ -289,11 +382,19 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
         if session.is_some() && (port.is_some() || project.is_none()) {
             return Err("--session requires --project and cannot be combined with --port".into());
         }
-        let fixed_port = if session.is_none() { Some(read_port()?) } else { None };
+        let fixed_port = if !offline && session.is_none() { Some(read_port()?) } else { None };
         let tools = mesh_mcp::catalog(compact);
         return Ok(mcp::serve("atk-mesh", &tools, batch_guidance, |name, arguments, params| {
             if name == "mesh_schema" {
                 return mesh_mcp::schema(arguments);
+            }
+            if offline {
+                if name != "help" || ["object", "region", "faces", "vertices"].iter().any(|k| arguments.get(k).is_some()) {
+                    return Err("select_workspace before requesting live mesh data".into());
+                }
+                let request = mcp::native_command(name, arguments)?;
+                let result = atk_mesh::Document::empty().execute(request)?;
+                return Ok(json!({"ok":true,"result":result}));
             }
             if let Some(project) = project.as_deref() {
                 let root = Path::new(project);
@@ -364,6 +465,12 @@ fn run(replied: &mut bool) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(path) = workspace {
         let output = output.ok_or("--new-workspace requires --output FILE.glb")?;
         return offline_build(Path::new(&path), Path::new(&output), request);
+    }
+    if !batch && request["command"] == "mesh_schema" {
+        request.as_object_mut().unwrap().remove("command");
+        let reply = mesh_mcp::schema(&request)?;
+        println!("{reply}");
+        return Ok(());
     }
     let transaction = !batch && request["command"] == "transaction";
     if wait && !transaction {

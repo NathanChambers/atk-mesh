@@ -14,7 +14,7 @@ pub fn interfaces() -> Result<(), Box<dyn std::error::Error>> {
     }
     let root = std::env::current_dir()?.canonicalize()?;
     let path = root
-        .join(format!(".mesh/workspaces/{session}/project.json"))
+        .join(format!(".mesh/workspaces/{session}"))
         .canonicalize()?;
     if !path.starts_with(&root) {
         return Err("session outside project".into());
@@ -35,7 +35,7 @@ pub fn interfaces() -> Result<(), Box<dyn std::error::Error>> {
         origin: Option<[f64; 3]>,
     }
     let data: Snapshot =
-        serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(path)?))?;
+        serde_json::from_str(&atk_mesh::mesh_tree::storage::source(&path)?)?;
     let mut entries = Vec::new();
     for (id, object) in data.mesh.objects {
         entries.push(json!({"kind":"object","id":id,"name":object.name,"origin":object.origin}));
@@ -61,7 +61,7 @@ pub fn discover() -> Result<(), Box<dyn std::error::Error>> {
             if session.is_empty() || entry.path().is_symlink() {
                 continue;
             }
-            let path = entry.path().join("project.json");
+            let path = atk_mesh::mesh_tree::storage::entry(&entry.path());
             if !path.is_file() || path.is_symlink() || !path.canonicalize()?.starts_with(&root) {
                 continue;
             }

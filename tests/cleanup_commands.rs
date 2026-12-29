@@ -186,10 +186,10 @@ fn session_reopens_cleanup_and_deleted_highest_ids_are_not_reused() {
     ] {
         assert_eq!(session.execute(request)["ok"], true);
     }
-    let before = std::fs::read(root.join("project.json")).unwrap();
+    let before = std::fs::read(root.join("mesh.toml")).unwrap();
     drop(session);
     let mut session = Session::open_workspace(root.clone()).unwrap();
-    assert_eq!(std::fs::read(root.join("project.json")).unwrap(), before);
+    assert_eq!(std::fs::read(root.join("mesh.toml")).unwrap(), before);
     let added = session
         .execute(json!({"command":"object_create_box","name":"New","min":[5,0,0],"max":[6,1,1]}));
     assert_eq!(added["ok"], true);
