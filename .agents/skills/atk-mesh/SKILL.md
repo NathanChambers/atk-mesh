@@ -33,7 +33,9 @@ Revisit the approach, working position and reverse view after detailing. Check t
 
 ### Construction and review
 
-Save the complete intent. Before repeating or decorating, refine the most visible form at its final viewing size. Compare how it meets a support with how it spans or hangs free. For shaped materials and repeated joins use help topic `form-and-fit`. Prove the hardest join in shaded and topology views and inspect the master for duplicate skins, buried caps and overlapping trim. Correct it before copying.
+Save the complete intent. Give important objects their own character within the whole. Explore how proportion, silhouette, material behaviour and the way parts meet express it. Spend effort where the viewer will notice. At delivery size, challenge the least convincing choice and keep changes that improve the whole. Leave simple forms alone when they work.
+
+Use `form-and-fit` for craftsmanship and shaped materials. Prove the hardest join in shaded and topology views and inspect the master for duplicate skins, buried caps and overlapping trim. Correct it before copying.
 
 Use mesh_edit at visual milestones and batch between them. Prefer summary:true on compatible edits. Keep revision guards, warnings and failed steps. Inspect details when a result is ambiguous. Use save_once:true only when intermediate saves are unnecessary.
 

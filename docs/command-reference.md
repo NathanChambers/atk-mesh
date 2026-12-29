@@ -928,7 +928,9 @@ Broaden the ankle into heel and instep bands. Raise the medial arch and keep the
 
 ### Form and fit
 
-Work on the form that occupies the most attention at delivery size. Inspect it with its supports in plain shading. Follow the contour from a constrained point to a free span. Where does the section need to widen, turn, sag, compress or stay rigid? Correct that transition before filling the surrounding space. Compare the same camera and a grazing view. Keep the simpler version when a change is invisible.
+For object craftsmanship, start with the part a viewer would recognise from its outline. Imagine it broader, lighter or more tightly held. What changes about the character of the object? Use that judgment to shape the part and its neighbours. A junction can show how one material grips, cradles or pulls against another. In a fixed design follow the observed relationships. Reuse blockout views for this comparison.
+
+Where would the object's shape change because of its material, construction, weight or use? Inspect the most prominent form with its supports in plain shading at delivery size. Follow the contour from a constrained point to a free span. Let the forces there guide where it sags, compresses or stays rigid. Compare the same camera and a grazing view. Keep the simpler version when a change is invisible.
 
 - For fabric or organic surfaces whose outline changes in two directions, follow loft-topology. Use matching contours at the attachment, free span and return. Pull tension lines towards real anchors. Carry thickness round the edge. For a bent member with a changing section, use sweep with path and one scales:[u,v] pair per station. Align up away from the tangent. For cast or turned forms, shape shoulders, lips and recesses in one revolve profile. A hollow rim uses a section away from the axis with closed_profile:true.
 - For repeated parts, keep manufactured interfaces aligned. Let exposure, handling, load or stages of use change the visible free ends, spacing and grouping. Preserve functional repetition. Check that a secondary group leaves room around the focal silhouette.

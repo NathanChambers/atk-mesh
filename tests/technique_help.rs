@@ -49,6 +49,29 @@ fn open_design_guidance_connects_the_situation_to_visible_structure() {
 }
 
 #[test]
+fn craftsmanship_guidance_reaches_both_blockout_and_review() {
+    let mut document = atk_mesh::Document::empty();
+    let guide = document
+        .execute(json!({
+            "command":"help","intent":"traveller backpack","brief":true
+        }))
+        .unwrap();
+    let procedure = guide["procedure"].as_str().unwrap();
+    assert!(procedure.find("form-and-fit").unwrap() < procedure.find("object_instance").unwrap());
+    let topic = document
+        .execute(json!({"command":"help","topic":"form-and-fit"}))
+        .unwrap();
+    let text = topic["text"].as_str().unwrap();
+    assert!(text.contains("object craftsmanship"));
+    assert!(text.contains("material, construction, weight or use"));
+    let review = document.execute(guide["review"].clone()).unwrap();
+    assert!(review["text"]
+        .as_str()
+        .unwrap()
+        .contains("Keep the stronger version"));
+}
+
+#[test]
 fn playable_interior_discovery_checks_composition_before_repetition() {
     let mut document = atk_mesh::Document::empty();
     let guide = document.execute(json!({
