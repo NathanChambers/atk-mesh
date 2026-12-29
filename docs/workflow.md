@@ -2,7 +2,7 @@
 
 ## Choosing a construction strategy
 
-For a new asset, send one help intent with the shape, finish and any known command names. Reuse its signatures directly. For a continuous turned form use a single revolve profile through all sections and paint ring ranges. Inspect the preview and resolve unintended intersections before finishing.
+For a new asset, send one help intent with the shape, finish and any known command names. Reuse its signatures directly. Use `modelling-intent` to establish art direction before laying out the main forms. For a continuous turned form use a single revolve profile through all sections and paint ring ranges. Inspect the preview and resolve unintended intersections before finishing.
 
 For existing work, start with `{"command":"query_mesh","kind":"objects"}` for object IDs. Use `query_resources` for linked sources and work-in-progress images and `query_reviews` for saved inspection setups. Link a new source with `resource_add`.
 

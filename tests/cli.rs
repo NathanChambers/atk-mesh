@@ -300,6 +300,41 @@ fn summary_supports_revolve_and_identifies_unsupported_steps_before_editing() {
 }
 
 #[test]
+fn summary_supports_collection_edits_and_focused_preview() {
+    use serde_json::json;
+    let (_server, port) = start_server_at(false, None, false);
+    let setup = json!({"command":"batch","summary":true,"save_once":true,"commands":[
+        {"command":"object_create_box","name":"Left","min":[0,0,0],"max":[1,1,1]},
+        {"command":"object_create_box","name":"Right","min":[20,0,0],"max":[21,1,1]},
+        {"command":"collection_create","name":"Study","objects":[1]},
+        {"command":"collection_update","collection":1,"add_objects":[2]}
+    ]});
+    let result = reply(&invoke(port, &[], &setup.to_string()));
+    assert_eq!(result["completed"], 4, "{result}");
+    let update = json!({"command":"batch","summary":true,"save_once":true,"commands":[
+        {"command":"query_mesh","kind":"objects","collection":1},
+        {"command":"collection_delete","collection":1}
+    ]});
+    let result = reply(&invoke(port, &[], &update.to_string()));
+    assert_eq!(result["queries"][0]["result"]["total"], 2, "{result}");
+    assert_eq!(result["completed"], 2);
+
+    let args = json!({"summary":true,"save_once":true,"commands":[
+        {"command":"collection_create","name":"Focus","as":"group"},
+        {"command":"collection_update","collection":{"ref":"group.collection"},"add_objects":[2]},
+        {"command":"vertex_color_set","object":2,"color":[1,0,0]}
+    ],"view":{"solo_collections":[{"ref":"group.collection"}],"mode":"shaded","yaw":0,"pitch":0,"fit":true,"width":160,"height":160}});
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mesh_edit","arguments":args}});
+    let output = invoke(port, &["--mcp","--compact"], &request.to_string());
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result = &response["result"]["structuredContent"];
+    assert_eq!(result["completed"], 3, "{result}");
+    assert!(result.get("replies").is_none());
+    assert_eq!(result["preview"]["camera"]["center"][0].as_f64(), Some(20.5));
+    assert_eq!(response["result"]["content"][1]["mimeType"], "image/png");
+}
+
+#[test]
 fn summary_keeps_interleaved_mesh_queries_and_duplicate_bindings() {
     let (_server, port) = start_server_at(false, None, false);
     let batch = serde_json::json!({"command":"batch","summary":true,"save_once":true,"commands":[

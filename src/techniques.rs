@@ -37,8 +37,8 @@ const CARDS: &[Technique] = &[
     },
     Technique {
         name: "Modelling intent",
-        terms: "brief purpose style quick prototype blockout low-poly lowpoly game-ready realistic photorealistic replica quality aaa hero complete finished",
-        approach: "Infer scope, style and acceptance checks from the brief. Default to a complete object within scope. Apply critical-review before delivery.",
+        terms: "brief purpose style art direction gesture focal hierarchy quick prototype blockout low-poly lowpoly game-ready realistic photorealistic replica quality aaa hero complete finished",
+        approach: "Infer scope and style from the brief. For open designs, consider three distinct concepts and choose the main forms that best convey character and use. Default to a complete object within scope. Apply critical-review before delivery.",
         avoid: "Do not confuse simplified construction with an unfinished object.",
         commands: &["query_mesh","inspect_defects","review_run"],
         topic: "modelling-intent",

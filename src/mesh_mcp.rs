@@ -24,13 +24,14 @@ pub(super) fn catalog(compact: bool) -> Vec<Value> {
     }
     let mut edit = mcp::batch_tool("mesh_edit");
     edit["description"] = json!(
-        "Group native objects, e.g. {\"commands\":[{\"command\":\"object_move\",\"object\":1,\"value\":[0,1,0]}]}. Returns PNG and spatial.status. Resolve needs_repair before finishing. For unchecked run inspect_defects. Use view.response full for individual replies. Stops at first error, retaining earlier steps."
+        "Use at shape milestones. Submit batch commands with summary:true, save_once:true and view.solo_collections to inspect an assembly before dependent work. Returns PNG and spatial.status. Resolve needs_repair before finishing. For unchecked run inspect_defects. Use view.response full for individual replies. Stops at first error, retaining earlier steps."
     );
     let schema = &mut edit["inputSchema"];
     schema["additionalProperties"] = json!(false);
     schema["properties"]["commands"]["maxItems"] = json!(1022);
+    schema["properties"]["summary"] = json!({"type":"boolean","description":"Summarize compatible edits including as/ref bindings with one inline preview. Queries and full responses keep individual replies."});
     schema["properties"]["save_once"] = json!({"type":"boolean","description":"Save the completed prefix once at batch end, including on command failure. Intermediate states are not durable until then."});
-    schema["properties"]["view"] = json!({"type":"object","description":"Optional capture parameters such as mode, yaw, pitch and width. Y up. Auto-fit visible geometry unless center, zoom or fit:false supplied. Painting shows vertex_colors. Omit command."});
+    schema["properties"]["view"] = json!({"type":"object","description":"Capture parameters including solo_collections, mode, yaw, pitch and width. A collection created as group can be framed with solo_collections:[{ref:'group.collection'}]. Y up. Auto-fit visible geometry unless center, zoom or fit:false supplied. Painting shows vertex_colors. Omit command."});
     tools.push(edit);
     tools.push(json!({"name":"mesh_schema","description":"Use search for shapes or keywords (rounded box, cylinder, tube), names for short signatures, name with optional action for a full schema, or omit all for the index.","inputSchema":{"type":"object","properties":{"search":{"type":"string"},"name":{"type":"string"},"command":{"type":"string"},"action":{"type":"string"},"names":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":16}},"additionalProperties":false}}));
     tools
@@ -147,9 +148,9 @@ pub(super) fn call(
         .as_object()
         .unwrap()
         .keys()
-        .any(|key| !matches!(key.as_str(), "commands" | "view" | "save_once"))
+        .any(|key| !matches!(key.as_str(), "commands" | "view" | "save_once" | "summary"))
     {
-        return Err(r#"Use mesh_edit with {"commands":[{"command":"..."}]} and optional view, save_once."#.into());
+        return Err(r#"Use mesh_edit with {"commands":[{"command":"..."}]} and optional view, save_once, summary."#.into());
     }
     let mut commands = mcp::batch_commands(args)?.to_vec();
     let count = commands.len();
@@ -177,8 +178,16 @@ pub(super) fn call(
     if let Some(save_once) = args.get("save_once") {
         batch["save_once"] = json!(save_once.as_bool().ok_or("save_once must be boolean")?);
     }
-    if compact && count > 1 && args["view"]["response"] != "full" {
+    let summarize = match args.get("summary") {
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return Err("summary must be boolean".into()),
+        None => compact && count > 1,
+    };
+    if summarize && args["view"]["response"] != "full" {
         batch["preview_summary"] = json!(true);
+        if args["summary"] == true {
+            batch["preview_bindings"] = json!(true);
+        }
     }
     let mut result = run("batch", &batch)?;
     if let Some(failed) = result["failed_command"].as_u64() {

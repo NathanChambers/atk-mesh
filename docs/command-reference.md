@@ -18,7 +18,7 @@ Keep one editor open for the entire session and reuse its port. With MCP, keep t
 
 Use `help` with an intent such as "rounded box cylinder primitives" for short command signatures alongside techniques. For signatures alone use `mesh_schema` with `search`. Exact command phrases return one signature. Use `names` for a known set or `name` for the full schema.
 
-Compact MCP `mesh_edit` automatically summarizes groups of two or more summary-compatible edits without bindings or response overrides. Read `completed`, `result` (revision, counts and validation) and `preview` (inline image). Use `query_mesh` for object IDs or `view.response:"full"` for individual replies. With `save_once:true` these groups also skip intermediate inspection. A failed preview after successful edits reports `edits_applied`.
+Compact MCP `mesh_edit` automatically summarizes groups of two or more summary-compatible edits without bindings or response overrides. Read `completed`, `result` (revision, counts and validation) and `preview` (inline image). Use `query_mesh` for object IDs or `view.response:"full"` for individual replies. Set `summary:true` explicitly to summarize single edits, collection changes and edits with bindings. Queries and incompatible steps retain individual replies. Set `summary:false` to disable automatic summaries. With `save_once:true`, compatible unbound groups skip intermediate inspection. A failed preview after successful edits reports `edits_applied`.
 
 Use one help intent such as `revolve and paint with object_move` to get construction guidance, related signatures and an executable example. Each array entry is a native JSON object. Put arguments beside the command name.
 
@@ -63,7 +63,7 @@ Use an explicit batch object to opt into smaller replies and fewer saves.
 
 ### Summary receipts and bulk assignments
 
-Use `summary:true` when the caller only needs the completed step count, final revision, mesh counts and validation. This takes precedence over `compact`. Supported steps are `object_duplicate`, `vertex_color_set`, `query_mesh`, `mold_panel`, `extrude_polygon`, `object_profile`, `object_instance`, `object_move`, `object_rotate`, `object_scale`, `revolve`, `sweep`, `object_create_box`, `object_add_box`, `uv_project`, `material_import`, `texture_assign` and `texture_assign_many`. Unsupported commands and step-level response overrides reject the batch before editing.
+Use `summary:true` when the caller only needs the completed step count, final revision, mesh counts and validation. This takes precedence over `compact`. Supported steps are `collection_create`, `collection_update`, `collection_delete`, `object_duplicate`, `vertex_color_set`, `query_mesh`, `mold_panel`, `extrude_polygon`, `object_profile`, `object_instance`, `object_move`, `object_rotate`, `object_scale`, `revolve`, `sweep`, `object_create_box`, `object_add_box`, `uv_project`, `material_import`, `texture_assign` and `texture_assign_many`. Unsupported commands and step-level response overrides reject the batch before editing.
 
 On successful summary batches, each `query_mesh` returns a `queries` entry with its one-based `step` and the `result` at that step. A query observes only preceding edits. Use `as` and `ref` to target a duplicate within the same batch. Omit `name` on `object_duplicate` to generate a unique name such as `Rod Copy` or `Rod Copy 2`. Explicit names must still be unique.
 
@@ -775,6 +775,28 @@ For a short computer-use trial, open Review, start recording, orbit once, mark a
 
 ### Modelling intent
 
+**Art direction.** Where the brief leaves room, choose a specific moment and feeling for the existing intent. Decide what should catch the eye first at viewing distance. Express that through the relationship between the main shapes, their proportions and the rhythm of repeated forms. Use exaggeration or asymmetry when the style and the subject support it. Preserve explicit references, functional constraints and neutral poses.
+
+**Original designs.** When the overall design is open, briefly consider three distinct concepts before choosing one. Vary the main volumes, proportions and how the parts fit together. For a space, let the route through it change the exterior. Prefer the idea that best expresses the intended character and use at viewing distance. Carry its defining relationships into the existing intent and secondary forms. Skip alternatives for faithful reproductions, fixed designs and local edits. No separate concept deliverable is needed.
+
+**Material behaviour.** Before choosing a primitive or operation for a prominent form, decide what holds it up, where it makes contact and how its material responds. Compare a supported section with a free or loaded one. Where the shape changes, build that transition into the same surface with varying profiles or a shaped control cage. Keep rigid forms regular where appropriate. At low detail, preserve the big changes in contour and thickness before small surface marks. In the existing plain shaded view, check that the form conveys its weight and flexibility without colour. If it still reads as stacked solids or a uniform extrusion, reshape the controlling sections.
+
+**Prominent objects.** In a scene or assembly, identify the few objects that dominate the intended view or tell the story. Plan each as a standalone asset at its screen size. Decide which silhouette, contacts and material transitions give it character.
+
+**Modelling hierarchy.** Before building a scene or complex asset, record the main assets and significant subassemblies in the saved intent. Block out their proportions and contacts together. Work recursively within each primary asset. Give each child that needs independent shape decisions at the intended viewing distance a named collection and its own construction cycle. Stop when the remaining details can be built together.
+
+Inspect each child in isolation while its form is still easy to change. Include supports when judging contact. Refine the silhouette and surface transitions, then check the child in its parent before moving on. Reuse that view when evaluating the next related part. Adapt the hierarchy as the design develops.
+
+Group its geometry with `collection_create` and keep membership current with `collection_update` and `add_objects`. Collections are flat. Use descriptive names and overlapping membership for a parent and its subassemblies. Batch work that shares a settled design decision. Even when commands are technically independent, stop before a decision that depends on seeing the result. Use `mesh_edit` at that milestone with `summary:true`, `save_once:true` and a fitted view. For example, after creating objects 1 and 2, group and inspect them in one call:
+
+```json
+{"commands":[{"command":"collection_create","name":"Primary forms","objects":[1,2],"as":"group"}],"summary":true,"save_once":true,"view":{"solo_collections":[{"ref":"group.collection"}],"fit":true,"mode":"shaded"}}
+```
+
+Use `batch` for resolved work needing no visual feedback. Restore the parent context before moving to unrelated work.
+
+**Form before detail.** Establish those shapes across the scene before spending effort on decoration, repeated fittings or small accessories. If a defining transition still relies on a placeholder, reshape it first. Simplify secondary detail to protect that work. Check each prominent object individually during `critical-review`.
+
 For a new asset, use `{"command":"intent","description":"..."}` to preserve one concise, reasoned description of the finished result. Expand the request in your own words using subject-specific construction, use, viewing distance, surface and material cues, simplifications and what would visibly fall short. Preserve each explicit use, quality target, behaviour and constraint, keeping the user's key terms when paraphrasing could weaken them. Before committing to an approach, identify the hardest requested outcome and test whether the chosen tools and representation can demonstrate it. Before saving, ask whether an asset could satisfy this description yet fail the original request. If so, correct the description. Include how to demonstrate the hardest requested outcome. A chosen simplification must still achieve it. Infer sensible defaults and ask only when ambiguity changes construction or delivery. Avoid invented requirements, prompt copies, task lists and quality tiers.
 
 Read with `{"command":"intent"}` when resuming. Update only when direction changes. Empty text clears it. This optional session metadata lives in workflow.json beside project.json. Keep both for handoff. For --new-workspace include the same intent command in the recipe. No form or approval is required. Skip for disposable studies. Use visual_brief only for specific evidence checks.
@@ -807,6 +829,8 @@ For a designed hard-surface object, use the blockout to settle its construction 
 
 ### Construction and feature importance
 
+For the art direction in `modelling-intent`, consider how the object is used. In a space, follow the occupant from the entrance to their main task. Let reach, sightlines and frequency of use guide the arrangement. Use exposure and handling to place material changes. Keep manufactured repetition where it explains the assembly.
+
 Work within the inferred intent. For a clearance-only study test the envelope and critical clearances. For a designed blockout follow `primary-form-blockout`. For a finished object, reason from use to shape before choosing primitives. Record the important decisions briefly in the existing brief. Mark plausible inventions as assumptions.
 
 1. **Trace use and assembly.** Follow a typical action from the user's hand or applied force through the moving or supported part to the structure. Then follow how a replaceable part comes out. Which surfaces locate, retain, release or seal it? Check that the implied access path is clear. Model the visible evidence even for static objects. Omit irrelevant internals.
@@ -818,6 +842,8 @@ Work within the inferred intent. For a clearance-only study test the envelope an
 After construction, switch to `critical-review` to challenge the finished result.
 
 ### Character construction
+
+For a posed character, carry the moment in `modelling-intent` through the gesture of the whole figure. Show where weight rests and where tension pulls. Let clothing and carried objects follow or lag that movement. Check the pose reads without facial detail.
 
 For draped garments read **Loft topology** (`loft-topology`) before adding fold detail.
 
@@ -874,6 +900,12 @@ Broaden the ankle into heel and instep bands. Raise the medial arch and keep the
 
 ### Critical review
 
+At the existing assembled preview, judge the silhouette and focal point at delivery size against `modelling-intent`. Which relationship most weakens the intended impression? If a prominent shape still looks like its starting primitive, change the controlling sections, bends or contour where material, load or support would explain the change. Preserve intentional regularity. Fix the largest visual issue before local embellishment. Reuse this view for the overall check. Capture a focused view where scale or occlusion hides important shapes.
+
+Inspect each prominent object individually in the assembled view. Zoom in or change the angle when needed to see its silhouette, supports and material transitions. Would its shape alone convey the intended use and condition? Correct the weakest form, then check the result at delivery size.
+
+Use the modelling hierarchy to review at two scales. Fit the active collection in plain shading to check the defining shapes, then clear the solo filter and check its placement and visual weight in the parent view. Reuse suitable development captures when the geometry is unchanged.
+
 For characters report four findings independently.
 
 - **Appearance** — compare front, profile, rear and three-quarter shaded captures at the same scale.
@@ -906,7 +938,7 @@ Before choosing topology, inventory the visible features from the brief and refe
 4. **Build the continuous shell.** Connect longitudinal rails to cross sections with form_guide_set. Use linked-panel-controls for shared stations, dimensions and protected mounts. Inspect the cage and a smooth surface at grazing angles with reflection_stripes. Save the uncut mesh before destructive cuts.
 5. **Cut openings and add secondary forms.** Use fitted-assemblies for a panel, gap, seal and return derived from one outline. Carry openings to actual free boundaries. Rebind stale controls after topology changes. Compare rim spacing, highlights, normals and attachment positions. Keep optical axes independent of curved lenses.
 6. **Repeat the first accepted assembly.** Set named pivots, build one side and check fit. Mirror the recipe with explicit overrides only for handed parts. Map UVs and bind published Materials textures by slot. Check seams in neutral shading and the destination material view. Keep shallow relief in textures when it does not affect silhouette.
-7. **Review and deliver.** Use the same locked cameras after each change. Check neighbouring geometry and compare marked points outside the fitting set. Check pivots and swept poses only when motion matters. Run an unconditional full review with spatial checks and the intended export before accepting. Treat incomplete reports, missing evidence or a failed export as unresolved. Keep approved deliveries separate from the working session and trial branches.
+7. **Review and deliver.** Reuse locked cameras at milestones. Batch resolved edits within a milestone. Inspect the result before deciding dependent shapes. Check pivots and swept poses only when motion matters. Follow `critical-review` for the assembled result and verify the intended export. Treat incomplete reports, missing evidence or a failed export as unresolved. Keep approved deliveries separate from the working session and trial branches.
 
 **Choose appropriate anchors.** For a roadster, start with wheelbase, tyre contact, screen rake and cockpit opening. A rotorcraft needs rotor axes, canopy sections and boom taper. Check blade clearance only for a moving rotor. A tracked vehicle needs the track envelope, wheel spacing, turret ring and hatch openings. A rocket can begin with a diameter and axial station table, then a revolved profile and repeated engine modules. A handheld radio needs case thickness, corner radii, display recess and a button grid. Hold back another angle to check knob depth.
 

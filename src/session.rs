@@ -1273,7 +1273,7 @@ impl Session {
         if step.get("response").is_some() {
             return false;
         }
-        matches!(step["command"].as_str(), Some("object_duplicate" | "vertex_color_set" | "query_mesh")) || Self::supports_preview_summary(step)
+        matches!(step["command"].as_str(), Some("object_duplicate" | "vertex_color_set" | "query_mesh" | "collection_create" | "collection_update" | "collection_delete")) || Self::supports_preview_summary(step)
     }
 
     pub fn supports_preview_summary(step: &Value) -> bool {

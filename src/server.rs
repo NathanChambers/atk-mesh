@@ -772,13 +772,17 @@ fn execute_batch(session: &mut Session, commands: Vec<Value>, snapshots: bool, o
     let defer = options["save_once"] == true && !snapshots;
     let revision = session.revision();
     let summary = options["summary"] == true;
-    // Keep feedback under the same editor lock. Only the MCP-generated inventory
-    // and capture may follow the independent edits.
+    // Preserve individual binding results unless the caller explicitly requested a summary.
     let count = commands.len().saturating_sub(2);
-    let preview_summary = options["preview_summary"] == true && !summary && !snapshots && count > 1
-        && commands[count] == json!({"command":"query_mesh","kind":"objects"})
-        && commands[count + 1]["command"] == "capture"
-        && commands[..count].iter().all(|step| Session::supports_preview_summary(step) && step.get("as").is_none());
+    let preview_bindings = options["preview_bindings"] == true;
+    let feedback = options["preview_summary"] == true && !summary && !snapshots && count > 0;
+    let preview_tail = feedback && commands[count] == json!({"command":"query_mesh","kind":"objects"}) && commands[count + 1]["command"] == "capture";
+    let preview_summary = preview_tail && commands[..count].iter().all(|step| {
+        if preview_bindings {
+            return step["command"] != "query_mesh" && Session::supports_summary(step);
+        }
+        count > 1 && Session::supports_preview_summary(step) && step.get("as").is_none()
+    });
     if preview_summary && defer && let Some(mut output) = session.run_summary_edits(&commands[..count]) {
         output["result"] = session.batch_summary();
         if output["ok"] == true {

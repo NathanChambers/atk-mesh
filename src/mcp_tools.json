@@ -271,12 +271,12 @@
       },
       {
         "name": "batch",
-        "description": "Execute 1 to 1024 editor requests in order. Stops on the first failure and retains earlier successful edits.",
+        "description": "Run 1 to 1024 resolved steps in order without a preview. Use mesh_edit with summary:true and save_once:true when the next shape depends on seeing these edits. Stops on the first failure and retains earlier successful edits.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "compact": {"type":"boolean","description":"Return shared result fields once in common_result."},
-            "summary": {"type":"boolean","description":"Return completed count, revision, counts and validation for mold_panel, extrude_polygon, object_profile, object_instance, object_move, object_rotate, object_scale, revolve, sweep, object_create_box, object_add_box, uv_project, texture_assign, texture_assign_many, material_import, object_duplicate and vertex_color_set. query_mesh results appear in queries by one-based step."},
+            "summary": {"type":"boolean","description":"Return completed count, revision, counts and validation for collection_create, collection_update, collection_delete, mold_panel, extrude_polygon, object_profile, object_instance, object_move, object_rotate, object_scale, revolve, sweep, object_create_box, object_add_box, uv_project, texture_assign, texture_assign_many, material_import, object_duplicate and vertex_color_set. query_mesh results appear in queries by one-based step."},
             "save_once": {"type":"boolean","description":"Save successful edits together at batch exit, including on step failure. Debug sessions still save per step."},
             "commands": {
               "type": "array",

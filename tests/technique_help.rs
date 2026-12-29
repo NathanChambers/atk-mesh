@@ -218,3 +218,37 @@ fn session_warns_about_head_cells_once_and_links_to_readable_help() {
     drop(session);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn art_direction_reaches_existing_modelling_and_review_topics() {
+    let cli = env!("CARGO_BIN_EXE_atk-mesh-cli");
+    let search = std::process::Command::new(cli).args(["discover", "art direction"]).output().unwrap();
+    assert!(search.status.success());
+    let reply: serde_json::Value = serde_json::from_slice(&search.stdout).unwrap();
+    assert_eq!(reply["result"]["techniques"][0]["read"]["topic"], "modelling-intent");
+
+    for (topic, cue) in [
+        ("modelling-intent", "specific moment"),
+        ("modelling-intent", "three distinct concepts"),
+        ("modelling-intent", "supported section"),
+        ("modelling-intent", "standalone asset"),
+        ("modelling-intent", "Form before detail"),
+        ("modelling-intent", "Modelling hierarchy"),
+        ("modelling-intent", "Work recursively"),
+        ("modelling-intent", "check the child in its parent"),
+        ("modelling-intent", "solo_collections"),
+        ("modelling-intent", "group.collection"),
+        ("workflow", "modelling-intent"),
+        ("character-construction", "gesture"),
+        ("construction-and-feature-importance", "sightlines"),
+        ("critical-review", "intentional regularity"),
+        ("critical-review", "Inspect each prominent object individually"),
+        ("critical-review", "clear the solo filter"),
+    ] {
+        let output = std::process::Command::new(cli).args(["discover", "--topic", topic]).output().unwrap();
+        assert!(output.status.success(), "{topic}");
+        let page: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let text = page["result"]["text"].as_str().unwrap();
+        assert!(text.contains(cue), "{topic}");
+    }
+}
