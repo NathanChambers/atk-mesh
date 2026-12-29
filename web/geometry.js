@@ -61,7 +61,7 @@ export function triangulateFace(points) {
 }
 
 export function buildMeshData(mesh, origin, scale) {
-    const poseSources = mesh.rig === undefined ? null : { surface: [], edge: [] };
+    const poseSources = mesh.rig || mesh.motion ? { surface: [], edge: [] } : null;
     const faces = Object.values(mesh.faces);
     const triangleCount = faces.reduce((total, face) => total + Math.max(0, face.length - 2), 0);
     const surfaceLength = triangleCount * 9;

@@ -7,6 +7,28 @@ import { createAnimationSampler } from '../web/animation.js';
 import { SessionReplay } from '../web/replay.js';
 import { ObjectInspector } from '../web/objects.js';
 
+test('native rigid playback follows a later parent and updates surface buffers without changing rest geometry', () => {
+    const mesh = {
+        vertices: { 1: [2, 0, 0], 2: [3, 0, 0], 3: [2, 1, 0] },
+        faces: { 1: [1, 2, 3] },
+        objects: { 2: { origin: [2, 0, 0], vertices: [1, 2, 3] }, 7: { origin: [1, 0, 0], vertices: [] } },
+        motion: { parents: { 2: 7 } },
+    };
+    const clip = { tracks: {
+        7: [{ time: 0 }, { time: 1, rotation: [0, 0, 180] }],
+        2: [{ time: 0 }, { time: 1, translation: [2, 0, 0] }],
+    } };
+    const data = buildMeshData(mesh, [0, 0, 0], 1);
+    const sampler = createAnimationSampler(mesh, clip);
+    const pose = sampler.samplePose(0.5, true);
+    assert.ok(Math.abs(pose[1][0] - 1) < 1e-6);
+    assert.ok(Math.abs(pose[1][1] - 2) < 1e-6);
+    sampler.writeSurface(data.poseSources.surface, data.normals, data.positions, data.normals.slice(), [0, 0, 0], 1);
+    assert.deepEqual([...data.positions.slice(0, 3)], [1, 2, 0]);
+    assert.deepEqual(mesh.vertices[1], [2, 0, 0]);
+    assert.deepEqual(sampler.samplePose(0)[1], mesh.vertices[1]);
+});
+
 test('trimmed faces use the master surface corner normals', () => {
     const mesh = {
         vertices: { 1: [0, 0, 0], 2: [1, 0, 0], 3: [0, 1, 0] },

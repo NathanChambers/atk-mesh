@@ -146,7 +146,7 @@ pub(super) struct Rig {
 pub(super) struct Rotation(pub(super) [f64; 4]);
 
 impl Rotation {
-    const IDENTITY: Self = Self([0.0, 0.0, 0.0, 1.0]);
+    pub(super) const IDENTITY: Self = Self([0.0, 0.0, 0.0, 1.0]);
 
     fn xyz(degrees: [f64; 3]) -> Self {
         let [x, y, z] = degrees.map(|value| (value % 360.0).to_radians() * 0.5);
@@ -158,7 +158,7 @@ impl Rotation {
             .compose(Self([sx, 0.0, 0.0, cx]))
     }
 
-    fn compose(self, other: Self) -> Self {
+    pub(super) fn compose(self, other: Self) -> Self {
         let [ax, ay, az, aw] = self.0;
         let [bx, by, bz, bw] = other.0;
         Self([
@@ -169,7 +169,7 @@ impl Rotation {
         ])
     }
 
-    fn rotate(self, point: [f64; 3]) -> [f64; 3] {
+    pub(super) fn rotate(self, point: [f64; 3]) -> [f64; 3] {
         let [x, y, z, w] = self.0;
         let axis = [x, y, z];
         let tangent = mul(cross(axis, point), 2.0);
@@ -234,7 +234,7 @@ impl Rotation {
     }
 }
 
-fn sample_track(keys: &[Keyframe], interpolation: Interpolation, time: f64) -> (Rotation, [f64; 3]) {
+pub(super) fn sample_track(keys: &[Keyframe], interpolation: Interpolation, time: f64) -> (Rotation, [f64; 3]) {
     let index = keys.partition_point(|key| key.time <= time);
     let start = &keys[index.saturating_sub(1)];
     let start_rotation = Rotation::xyz(start.rotation);

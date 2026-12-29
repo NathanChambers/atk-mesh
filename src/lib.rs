@@ -62,6 +62,7 @@ mod projection;
 mod regions;
 mod render;
 mod rig;
+mod production;
 pub mod responses;
 pub mod reconstruction;
 pub mod session;
@@ -105,6 +106,8 @@ pub struct Mesh {
     pub(crate) modern_material_defaults: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rig: Option<rig::Rig>,
+    #[serde(default, skip_serializing_if = "production::Motion::empty")]
+    motion: production::Motion,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub constructions: BTreeMap<String, modeling::Construction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -470,7 +473,8 @@ impl Document {
                         json!({"fbx_base64": base64::encode(&fbx::export(&self.mesh, &visibility, merge)?),"format":"fbx","version":7400,"unit":"meter","up_axis":"Y"})
                     }
                     "glb" => {
-                        json!({"glb_base64": base64::encode(&animated_glb::export(&self.mesh, &visibility, merge)?),"format":"glb","version":2,"unit":"meter","up_axis":"Y"})
+                        let compact = request["compact_vertices"].as_bool().unwrap_or(false);
+                        json!({"glb_base64": base64::encode(&animated_glb::export(&self.mesh, &visibility, merge, compact)?),"format":"glb","version":2,"unit":"meter","up_axis":"Y"})
                     }
                     "stl" => {
                         json!({"stl_base64": base64::encode(&stl::export(&self.mesh)?),"format":"stl","unit":"millimeter","up_axis":"Z"})
@@ -820,6 +824,7 @@ impl Document {
             }
             "object_separate_faces" if request.get("panel").is_some() => return panel_cut::cut(&mut self.mesh, request).map(Some),
             "object_separate_faces" => return cleanup::separate(&mut self.mesh, request).map(Some),
+            "production_edit" => return production::edit(&mut self.mesh, request["op"].as_str().ok_or("missing operation")?, &request["options"]).map(Some),
             "object_join" => return cleanup::join(&mut self.mesh, request).map(Some),
             "delete_faces" => return cleanup::delete_faces(&mut self.mesh, request).map(Some),
             "uv_unwrap" | "uv_pack" => return atlas::edit(&mut self.mesh, request, command == "uv_pack").map(Some),
@@ -1167,7 +1172,7 @@ impl Document {
             let time = request["time"].as_f64().filter(|time| time.is_finite())
                 .ok_or("pose capture requires a finite time in seconds")?;
             let mesh = preview.as_ref().map_or(&self.mesh, |(mesh, _)| mesh);
-            let (posed, sampled_time) = rig::sample_pose(mesh, name, time)?;
+            let (posed, sampled_time) = if mesh.motion.clips.contains_key(name) { production::pose(mesh,name,time)? } else { rig::sample_pose(mesh, name, time)? };
             if let Some(mut bounds) = render::FrameBounds::animation(&render_request)? {
                 bounds.include_pose(&posed, &posed.vertices, &render_request)?;
                 bounds.fit(&mut render_request)?;
@@ -1346,6 +1351,7 @@ fn cube() -> Mesh {
     let mut mesh = Mesh {
         default_shader: Some(ModelShader::SimpleLit),
         modern_material_defaults: true,
+        motion: Default::default(),
         rig: None,
         constructions: BTreeMap::new(),
         named_selections: BTreeMap::new(),
@@ -1429,6 +1435,7 @@ fn validate_edit(mesh: &Mesh, previous: &Mesh) -> Result<(), String> {
 }
 
 fn validate_changes(mesh: &Mesh, previous: Option<&Mesh>) -> Result<(), String> {
+    production::validate(mesh)?;
     rig::validate(mesh)?;
     vertex_colors::validate(mesh)?;
     uv::validate(mesh, previous)?;

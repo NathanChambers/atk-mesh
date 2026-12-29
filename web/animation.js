@@ -120,13 +120,41 @@ function sample(keys, time, interpolation) {
     };
 }
 
+// Build one transform per rigid object in parent-first order. A rigid object
+// uses the same playback buffers as a group with one full-weight influence.
+function rigidBindings(mesh) {
+    const bones = [];
+    const weights = {};
+    const visited = new Set();
+    const visiting = new Set();
+    function visit(id) {
+        if (visited.has(id)) { return; }
+        if (visiting.has(id) || !Object.hasOwn(mesh.objects, id)) {
+            throw new Error('Invalid rigid hierarchy at object ' + id);
+        }
+        visiting.add(id);
+        const parentId = mesh.motion.parents?.[id];
+        const parent = parentId == null ? null : String(parentId);
+        if (parent !== null) { visit(parent); }
+        const object = mesh.objects[id];
+        bones.push({ name: id, parent, position: object.origin ?? zero });
+        const influence = [{ bone: id, weight: 1 }];
+        for (const vertex of object.vertices) { weights[vertex] = influence; }
+        visiting.delete(id);
+        visited.add(id);
+    }
+    for (const id of Object.keys(mesh.objects)) { visit(id); }
+    return { bones, weights };
+}
+
 export function createAnimationSampler(mesh, clip) {
+    const rig = mesh.rig ?? rigidBindings(mesh);
     const bones = new Map();
-    for (const bone of mesh.rig.bones) {
+    for (const bone of rig.bones) {
         const parent = bones.get(bone.parent);
         const offset = parent === undefined ? bone.position : subtract(bone.position, parent.position);
         const keys = Object.hasOwn(clip.tracks, bone.name) ? clip.tracks[bone.name] : undefined;
-        const track = keys?.map(key => ({ ...key, rotation: quaternion(key.rotation) }));
+        const track = keys?.map(key => ({ time: key.time, translation: key.translation ?? zero, rotation: quaternion(key.rotation ?? zero) }));
         const interpolation = clip.interpolation?.[bone.name];
         const limit = bone.rotation_limit;
         const rotationLimit = limit === undefined ? undefined : {
@@ -139,7 +167,7 @@ export function createAnimationSampler(mesh, clip) {
     const groups = new Map();
     const bindings = new Map();
     const playbackVertices = { ...mesh.vertices };
-    const bound = Object.entries(mesh.rig.weights).map(([id, influences]) => {
+    const bound = Object.entries(rig.weights).map(([id, influences]) => {
         const key = JSON.stringify(influences);
         let group = groups.get(key);
         if (group === undefined) {

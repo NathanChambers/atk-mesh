@@ -195,7 +195,7 @@ fn tangents(
         .collect()
 }
 
-pub(super) fn export(mesh: &Mesh, visibility: &crate::render::CaptureVisibility, merge: Option<&str>) -> Result<Vec<u8>, String> {
+pub(super) fn export(mesh: &Mesh, visibility: &crate::render::CaptureVisibility, merge: Option<&str>, compact: bool) -> Result<Vec<u8>, String> {
     let rig = mesh.rig.as_ref();
     let bones = rig.map_or(&[][..], |rig| rig.bones.as_slice());
     let mut buffer = Buffer::default();
@@ -245,6 +245,8 @@ pub(super) fn export(mesh: &Mesh, visibility: &crate::render::CaptureVisibility,
     let mut image_textures = Vec::new();
     let mut texture_samplers = Vec::new();
     let mut texture_materials = BTreeMap::new();
+    if !mesh.motion.empty() && merge.is_some(){return Err("merge rigid parts before animation".into())}
+    let mut rigid_nodes=BTreeMap::new();
     let normals = normals::corners(mesh);
     for group in crate::export_groups::groups(mesh,visibility,merge)? {
         let object = group.members[0].1;
@@ -267,17 +269,33 @@ pub(super) fn export(mesh: &Mesh, visibility: &crate::render::CaptureVisibility,
             let mut weights = Vec::new();
             let mut has_uv = false;
             let mut has_color = false;
+            let mut shared = BTreeMap::new();
             for (face_id, face) in faces {
-                let base = u32::try_from(positions.len()).map_err(|_| "too many GLB vertices")?;
-                for triangle in normals::triangles(mesh, face) {
-                    triangles.extend(triangle.map(|corner| base + corner as u32));
-                }
+                let mut corners = Vec::with_capacity(face.len());
+                let uv_face = mesh.uvs.get(face_id);
+                let mirrored = compact && uv_face.is_some_and(|coords| {
+                    face.iter().zip(face.iter().cycle().skip(1)).filter_map(|(a,b)| {
+                        let [u,v] = *coords.get(a)?;
+                        let [x,y] = *coords.get(b)?;
+                        Some(u*y-v*x)
+                    }).sum::<f64>() < 0.
+                });
                 for (corner, id) in face.iter().enumerate() {
+                    let normal = normals[face_id][corner];
+                    let texel = uv_face.and_then(|uv| uv.get(id));
+                    let index = u32::try_from(positions.len()).map_err(|_| "too many GLB vertices")?;
+                    if compact {
+                        // Colors and skin weights are per vertex. UVs and normals are per corner.
+                        let key = (*id,normal.map(f64::to_bits),texel.map(|p|p.map(f64::to_bits)),mirrored);
+                        let existing = *shared.entry(key).or_insert(index);
+                        corners.push(existing);
+                        if existing != index {continue}
+                    } else {
+                        corners.push(index);
+                    }
                     let point = mesh.vertices[id];
                     positions.push(if rig.is_some() { point } else { sub(point, object.origin) });
-                    let normal = normals[face_id][corner];
                     shading.push(if normal == [0.0; 3] { [0.0, 1.0, 0.0] } else { normal });
-                    let texel = mesh.uvs.get(face_id).and_then(|uv| uv.get(id));
                     has_uv |= texel.is_some();
                     let [u, v] = texel.copied().unwrap_or([0.0; 2]);
                     uv.push([u, 1.0 - v]);
@@ -299,6 +317,9 @@ pub(super) fn export(mesh: &Mesh, visibility: &crate::render::CaptureVisibility,
                     }
                     bindings.push(joint);
                     weights.push(weight);
+                }
+                for triangle in normals::triangles(mesh, face) {
+                    triangles.extend(triangle.map(|corner| corners[corner]));
                 }
             }
             if triangles.is_empty() {
@@ -365,13 +386,47 @@ pub(super) fn export(mesh: &Mesh, visibility: &crate::render::CaptureVisibility,
         if rig.is_some() {
             node["skin"] = json!(0);
         } else {
-            node["translation"] = json!(object.origin);
+            let id=group.members[0].0;
+            rigid_nodes.insert(id,nodes.len());
+            node["translation"] = json!(crate::production::offset(mesh,id));
         }
         nodes.push(node);
         meshes.push(json!({"name":name,"primitives":primitives}));
     }
 
+    for (id,parent) in &mesh.motion.parents{
+        if let Some(&index)=rigid_nodes.get(id){
+            let p=*rigid_nodes.get(parent).ok_or("include the parent of each visible rigid node")?;
+            scene_nodes.retain(|&i|i!=index);
+            if nodes[p]["children"].is_null(){nodes[p]["children"]=json!([]);}
+            nodes[p]["children"].as_array_mut().unwrap().push(json!(index));
+        }
+    }
     let mut animations = Vec::new();
+    for(name,clip)in &mesh.motion.clips{
+        let mut channels=vec![];
+        let mut samplers=vec![];
+        for(&id,keys)in &clip.tracks{
+            let Some(&index)=rigid_nodes.get(&id) else{continue};
+            let mut times=vec![0.];
+            times.extend(keys.iter().map(|k|k.time).filter(|&t|t>0.&&t<clip.duration));
+            times.push(clip.duration);
+            if times.windows(2).any(|w|w[0] as f32>=w[1] as f32){return Err("rigid keys too close for f32".into())}
+            let mut rotations=vec![];
+            let mut translations=vec![];
+            for &time in &times{
+                let(q,p)=crate::production::local(mesh,id,clip,time);
+                rotations.push(q.0);
+                translations.push(p);
+            }
+            let input=buffer.floats(&times.iter().map(|&x|[x]).collect::<Vec<_>>(),"SCALAR",true)?;
+            for(path,output)in [("rotation",buffer.floats(&rotations,"VEC4",false)?),("translation",buffer.floats(&translations,"VEC3",false)?)]{
+                channels.push(json!({"sampler":samplers.len(),"target":{"node":index,"path":path}}));
+                samplers.push(json!({"input":input,"output":output,"interpolation":"LINEAR"}));
+            }
+        }
+        if !channels.is_empty(){animations.push(json!({"name":name,"channels":channels,"samplers":samplers}));}
+    }
     for (name, clip) in rig.into_iter().flat_map(|rig| &rig.clips) {
         let mut channels = Vec::new();
         let mut samplers = Vec::new();
