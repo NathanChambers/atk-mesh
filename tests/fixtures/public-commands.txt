@@ -71,6 +71,7 @@ inspect_region
 inspect_section
 inspect_shading
 inspect_structure
+inspect_surface_bends
 inspect_topology
 inspect_uv
 inspect_volume

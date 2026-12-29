@@ -63,7 +63,7 @@ Use an explicit batch object to opt into smaller replies and fewer saves.
 
 ### Summary receipts and bulk assignments
 
-Use `summary:true` when the caller only needs the completed step count, final revision, mesh counts and validation. This takes precedence over `compact`. Supported steps are `collection_create`, `collection_update`, `collection_delete`, `object_duplicate`, `vertex_color_set`, `query_mesh`, `mold_panel`, `extrude_polygon`, `object_profile`, `object_instance`, `object_move`, `object_rotate`, `object_scale`, `revolve`, `sweep`, `object_create_box`, `object_add_box`, `uv_project`, `material_import`, `texture_assign` and `texture_assign_many`. Unsupported commands and step-level response overrides reject the batch before editing.
+Use `summary:true` when the caller only needs the completed step count, final revision, mesh counts and validation. This takes precedence over `compact`. Supported steps are `collection_create`, `collection_update`, `collection_delete`, `object_delete`, `solid_boolean`, `object_duplicate`, `vertex_color_set`, `query_mesh`, `mold_panel`, `extrude_polygon`, `object_profile`, `object_instance`, `object_move`, `object_rotate`, `object_scale`, `revolve`, `sweep`, `object_create_box`, `object_add_box`, `uv_project`, `material_import`, `texture_assign` and `texture_assign_many`. Unsupported commands and step-level response overrides reject the batch before editing.
 
 On successful summary batches, each `query_mesh` returns a `queries` entry with its one-based `step` and the `result` at that step. A query observes only preceding edits. Use `as` and `ref` to target a duplicate within the same batch. Omit `name` on `object_duplicate` to generate a unique name such as `Rod Copy` or `Rod Copy 2`. Explicit names must still be unique.
 
@@ -107,7 +107,7 @@ Existing recordings and examples using the earlier single-command spelling still
 - connect — `quad_strip` → `strip`, `loft` → `loft`, `bridge_loops` → `loops`, `bridge_faces` → `faces`, `extend_boundary` → `extend`
 - fit — `fit_surface` → `clearance`, `fit_form_guides` → `guides`, `align_to_guide` → `chain`, `conform_surface` → `reference`
 - retopologize — `preview_patch` → `preview`, `replace_patch` → `patch`, `reroute_edge_flow` → `reroute`, `retriangulate_region` → `triangulate`
-- refine — `optimize_surface` → `optimize`, `relax_surface` → `relax`, `improve_triangulation` → `triangles`, `subdivision_surface` → `subdivide`
+- refine — `optimize_surface` → `optimize`, `fair_surface` → `fair`, `relax_surface` → `relax`, `improve_triangulation` → `triangles`, `subdivision_surface` → `subdivide`
 
 ## Structural modeling
 
@@ -548,7 +548,7 @@ To repeat a chest or pelvis measurement alongside fixed-camera images, add named
 
 Choose the views and measurements that reveal the shape at the intended viewing distance.
 
-As soon as the main masses and interfaces are recognizable, run a matched concept and mesh review before detailing. Use `compare_reference` to match the main concept camera and framing, or use a fixed capture against the written shape brief. Open a separate `material` close-up to check provisional surface transitions, and a true orthographic profile to check depth and fit. Save a review preset when repeating a view. Use trusted landmarks for framing and other landmarks or silhouette regions for evaluation.
+Reuse the initial checkpoint from `construction-and-feature-importance` for manufactured assets. For concept matching use `compare_reference` with the main concept camera and framing. For a written brief use the form sheet or a fixed capture. Add a `material` close-up or orthographic profile only if the first view leaves a transition or depth uncertain. Save a review preset when repeating a view. Use trusted landmarks for framing and other landmarks or silhouette regions for evaluation.
 
 Check the silhouette, taper, feature insets, attachments and clearance where applicable. Revise mismatches against the brief and repeat the same view to see the effect.
 
@@ -797,6 +797,8 @@ Use `batch` for resolved work needing no visual feedback. Restore the parent con
 
 **Form before detail.** Establish those shapes across the scene before spending effort on decoration, repeated fittings or small accessories. If a defining transition still relies on a placeholder, reshape it first. Simplify secondary detail to protect that work. Check each prominent object individually during `critical-review`.
 
+For a new model, identify the volumes that give it its silhouette and the planes that turn away from view. Place a control where each important form swells, recedes or joins another. For example, follow a cheekbone around to the jaw or a vehicle shoulder around to the wheel arch. Use shared boundaries for continuous surfaces. Let curvature and changes of direction determine edge spacing. At the first assembled preview, check whether those turns read in profile and three-quarter view. Reuse the existing review and adjust the controlling landmarks before subdividing.
+
 For a new asset, use `{"command":"intent","description":"..."}` to preserve one concise, reasoned description of the finished result. Expand the request in your own words using subject-specific construction, use, viewing distance, surface and material cues, simplifications and what would visibly fall short. Preserve each explicit use, quality target, behaviour and constraint, keeping the user's key terms when paraphrasing could weaken them. Before committing to an approach, identify the hardest requested outcome and test whether the chosen tools and representation can demonstrate it. Before saving, ask whether an asset could satisfy this description yet fail the original request. If so, correct the description. Include how to demonstrate the hardest requested outcome. A chosen simplification must still achieve it. Infer sensible defaults and ask only when ambiguity changes construction or delivery. Avoid invented requirements, prompt copies, task lists and quality tiers.
 
 Read with `{"command":"intent"}` when resuming. Update only when direction changes. Empty text clears it. This optional session metadata lives in workflow.json beside project.json. Keep both for handoff. For --new-workspace include the same intent command in the recipe. No form or approval is required. Skip for disposable studies. Use visual_brief only for specific evidence checks.
@@ -815,29 +817,49 @@ Use the reference modelling workflow within that scope. For a quick study use ju
 
 Inspect the object in neutral shading at the intended size and from an angle that exposes likely failures. Compare against the brief, fix visible omissions and repeat affected checks. Check for unintended overlaps and detached parts. Report the result, consequential assumptions and outstanding work. Triangle count measures cost, not completeness.
 
-For manufactured objects use `construction-and-feature-importance` before laying out the parts and again during review.
+For manufactured objects start with `construction-and-feature-importance` before laying out parts. For static game art, judge the assembled shape at play distance. Reserve mechanical clearance and travel studies for briefs that need them.
 
 ### Primary form blockout
 
-For a designed hard-surface object, use the blockout to settle its construction in silhouette. If the brief only asks for scale, layout, collision or reach, simple proxies can answer that question. Preserve shapes required by the reference, including genuinely rectangular designs.
+For a designed hard-surface object, use the blockout to settle its construction in silhouette. For a finished asset, use this pass for the visual checkpoint in `construction-and-feature-importance`. If the brief only asks for scale, layout, collision or reach, simple proxies can answer that question. Preserve shapes required by the reference, including genuinely rectangular designs.
 
-1. **Fix the constraints.** Mark the footprint, contacts, working heights, sightlines, motion envelope and required openings. Identify the approach view and the profile that best reveals depth. Keep these cameras fixed.
+1. **Fix the constraints.** Mark the footprint, contacts, working heights, sightlines and required openings. Include the motion envelope when relevant. Identify the approach view and the profile that best reveals depth. Keep these cameras fixed.
 2. **Draw the controlling section.** Trace the path from use to support. For a console follow the wrist rest into the sloping deck, recessed screen and hood, then carry the load through side frames to the floor. Sketch the empty space for knees and hands alongside the solid outline. Decide where the section changes across the width.
 3. **Build the major surfaces together.** Use `extrude_polygon` for a constant section, `sweep` for a rail, `revolve` for a turned body or linked sections for changing curvature. Cut the important voids through the shape. Split parts at changes of process, assembly or motion. Check one junction in profile before repeating it. Keep proxies only where they describe the intended final silhouette.
-4. **Review without finish.** Hide labels, colour variation, fasteners, small controls and trim. Use a plain shaded `capture` from the approach, true profile and reverse. Can you trace the support, recognise the working surface and see the clearance through the frame? If the result still reads as a pile of unrelated rounded solids, change the section, overlap of masses or negative space. More bevels cannot answer a shape problem.
+4. **Review without finish.** Hide labels, colour variation, fasteners, small controls and trim. Start with the shaded tile or a plain shaded `capture`. Add a profile or reverse angle if the support, working surface or negative space is unclear. If the result still reads as a pile of unrelated rounded solids, change the section, overlap of masses or negative space. More bevels cannot answer a shape problem.
 5. **Check the handoff.** Compare the same views, remeasure the envelope and check neighbouring parts with `inspect_defects`. A clean intersection report cannot prove contact or visual quality. Stop here for a primary-form request. For a finished asset continue with `construction-and-feature-importance` and `fitted-assemblies` after the silhouette reads.
 
 ### Construction and feature importance
 
 For the art direction in `modelling-intent`, consider how the object is used. In a space, follow the occupant from the entrance to their main task. Let reach, sightlines and frequency of use guide the arrangement. Use exposure and handling to place material changes. Keep manufactured repetition where it explains the assembly.
 
+**Form before detail.** For manufactured assets, resolve the compound silhouette, changes in cross-section and visible interfaces before detailing. Decide where one surface flows into another and where a separate part seats against it. Carry a consistent edge treatment across related parts. In a static game prop, show how the parts belong together at play distance. Test mechanical clearance or motion only when the brief needs it.
+
+**One visual checkpoint.** At the first assembled pass replace a routine preview with a `capture_views` form sheet (`form:true`, one camera, example in `critical-review`). Choose the angle that exposes the hardest join. Fix the largest visible mismatch before repeating detail. Reuse an equivalent preview if available. Skip small edits. For representation and texture choices see `hard-surface-modeling`.
+
+**Prove one assembled section before repetition.** Use `check_source:"self"` on `object_instance` (including arrays) or `object_duplicate` to reject unresolved source surface contacts or an incomplete scan before copying. Use `check_source:"neighbors"` to include installed neighbours. Omission preserves unchecked copying. Check new placements separately.
+
+For hollow products, plan the empty volume first. Define the local thickness of the side wall, frame and removable panel. Check their bounds across the width. A side panel extruded to the opposite wall fills the interior. Leave the cavity open when interior detail is outside scope.
+
+For a window or intake, trace the opening through every layer. Use profile holes or cut the backing shell with `solid_boolean` before fitting a frame. Keep cutters until fit is verified. For a recessed vent show the lip, setback and intended backing depth. Raised strips on a blank face only describe ribs. Check from behind and obliquely with the assembly visible. If glazing obscures the view, check before glazing. Inspect a topology close-up and run `inspect_defects` with `objects` and `include_neighbors:true` on the fitted section. Correct clashes before mirroring, instancing or adding fasteners. Recheck after repeating.
+
 Work within the inferred intent. For a clearance-only study test the envelope and critical clearances. For a designed blockout follow `primary-form-blockout`. For a finished object, reason from use to shape before choosing primitives. Record the important decisions briefly in the existing brief. Mark plausible inventions as assumptions.
 
-1. **Trace use and assembly.** Follow a typical action from the user's hand or applied force through the moving or supported part to the structure. Then follow how a replaceable part comes out. Which surfaces locate, retain, release or seal it? Check that the implied access path is clear. Model the visible evidence even for static objects. Omit irrelevant internals.
+1. **Trace use and assembly.** Follow a typical action from the user's hand or applied force through the moving or supported part to the structure. Then follow how a replaceable part comes out. Which surfaces locate, retain, release or seal it? Show the visible evidence on static objects. Check the access path for a working mechanism. Omit irrelevant internals.
 2. **Choose the fabrication method.** Decide which surfaces belong to a single casting, moulding, folded sheet or machined part. Shape continuous regions together. Give a separate part a reason and a mating surface. Carry thickness around openings, vary edge radii with material and process, and interrupt symmetry where function requires it. Avoid arbitrary grooves and repeated stacked solids with coincident caps.
 3. **Rank features by omission.** At the intended size, would removing this feature change recognition, use, support, depth or a characteristic highlight? Resolve those features first. A small visible latch can explain more than another ring of bevels. Preserve visible negative space and contact shadows in geometry. Use maps for shallow graphics when appropriate. Estimate the total cost of repeated parts before distributing them.
 4. **Build one real junction.** Shape both sides of a high-priority interface before copying it. For example, a hinge needs a supported axis, a knuckle seated on its leaf and room for the opposite leaf. Inspect across the axis and from behind. Fix the parent surface when a fitting floats, disappears into it or blocks its own use. Apply the same reasoning to the other important interfaces.
-5. **Verify with evidence.** Inspect neutral overall, reverse and close views of the most consequential junctions. Can a viewer infer how the object works without colour or labels? Check wire density against the priorities. Use inspect_defects grouped by object_pair to distinguish intentional seating from duplicate faces, coplanar contacts and unintended penetration. Check disconnected parts visually. Correct visible faults and avoidable coincident surfaces, then repeat the affected checks. Report remaining uncertainty and which choices earned their geometry cost.
+5. **Verify with evidence.** At final review, reuse the views from `critical-review`. Add a reverse or close view if a consequential junction remains unclear. Can a viewer infer how the object works without colour or labels? Check wire density against the priorities. Use inspect_defects grouped by object_pair to distinguish intentional seating from duplicate faces, coplanar contacts and unintended penetration. Check disconnected parts visually. Correct visible faults and avoidable coincident surfaces, then repeat the affected checks. Report remaining uncertainty and which choices earned their geometry cost.
+
+**Opening panels.** Trace the seam on a side reference before splitting the shell. Identify the pivot, release, fixed surround and everything that lifts together. A front-hinged bonnet can carry the upper wheel arch. Follow the gap from the windscreen past the latch into the arch and show the return on both edges. Check the closed profile and a grazing view before mirroring. Only claim working clearance after checking the swept path.
+
+**Formed detail.** Give vents and windows real depth. For a pressed door with a window use one `extrude_polygon`. Place the window in `holes` outside the stamping and inside the beveled perimeter. The opening has straight walls. Set `pressing.side` to `start` at the center plane, `end` at positive extrusion depth, or `both` (default). Positive depth recesses, negative depth raises. Use a list in `pressing` for multiple stamps. Outlines on the same cap must be disjoint. Keep absolute depths below half the sheet thickness. To revise an existing isolated extrusion, read its recipe with `{"command":"query_components","object":1,"response":"full"}`, keep the outline and holes, remove the creation name and submit the revised recipe with its object ID, region and `mode:"replace_region"`. Check UVs and finish after replacement. For cuts crossing a pressing use a subsequent `solid_boolean`. Use `consume_tools:true` for disposable cutters and inspect the back. Keep reusable tools for regeneration. Check one repeat and the full pattern. Compare neutral shading with topology for thin triangle fans, filled openings and unsupported hardware. A clean intersection scan cannot establish attachment. Resolve parts by name or current query results after changing a recipe because insertion can shift object IDs.
+
+A door with an exterior raised panel, recessed handle pocket and a through window in metres
+
+```json
+{"command":"extrude_polygon","name":"Door","axis":"Z","depth":0.06,"bevel":0.006,"points":[[0,0],[0.8,0],[0.8,1],[0,1]],"holes":[[[0.08,0.56],[0.72,0.56],[0.72,0.94],[0.08,0.94]]],"pressing":[{"side":"end","points":[[0.06,0.06],[0.74,0.06],[0.74,0.39],[0.06,0.39]],"profile":[[0.015,-0.01]]},{"side":"end","points":[[0.57,0.43],[0.74,0.43],[0.74,0.52],[0.57,0.52]],"profile":[[0.01,0.004],[0.016,0.018]]}]}
+```
 
 After construction, switch to `critical-review` to challenge the finished result.
 
@@ -876,7 +898,7 @@ At the pelvis, split the lower abdomen into left and right groin arcs. Continue 
 Choose the control edges before subdivision. For a cloak, place rows from shoulder to hem, with corresponding points tracking the same fold crests and valleys. Use `"closed":false` for an open sheet. Around a limb, keep the seam aligned and place rings on both sides of the bend. On a body panel, track the same crown and shoulder through successive stations.
 
 - Match point count, winding and starting index across sections. Where loops must branch, build a local patch with `surface_add` instead of collapsing columns.
-- For nonplanar spans that will bend or subdivide, set `"side_faces":"warped_quads"` explicitly on `loft`. Explicit contours default to planar quads and generated ellipses default to triangles. Caps must stay planar. Reserve triangle sides for an intentional diagonal. Repair crossed or collapsed spans by adjusting correspondence or spacing.
+- For nonplanar spans that will bend or subdivide, set `"side_faces":"warped_quads"` explicitly on `loft`. Contour lofts keep valid twisted spans as quads by default. Set `"side_faces":"quads"` to require planar spans. Generated ellipses default to triangles. Caps must stay planar. Reserve triangle sides for an intentional diagonal. Repair crossed or collapsed spans by adjusting correspondence or spacing.
 - Inspect a representative strip with `inspect_edge_flow` and a `topology` capture. Compare shaded results at the intended subdivision level. Use `tessellation` to distinguish render diagonals from authored edges. On rigid skins check reflection stripes across stations.
 - For animated cloth or limbs, compare rest and extreme poses. Use `query_animation` with `kind:"strain"` on the same clip and sample count. Locate stretching and compression with the rig held fixed, then check pivots and weight transitions separately if pinching persists.
 
@@ -906,6 +928,37 @@ Inspect each prominent object individually in the assembled view. Zoom in or cha
 
 Use the modelling hierarchy to review at two scales. Fit the active collection in plain shading to check the defining shapes, then clear the solo filter and check its placement and visual weight in the parent view. Reuse suitable development captures when the geometry is unchanged.
 
+Review the first complete pass as if seeing the object for the first time. Judge the rendered evidence independently of the construction plan. What gives away the shortcut? Keep the scope inferred from `modelling-intent`. For a prototype, review only the question it tests. Preserve deliberate stylisation and approved features.
+
+Start this stage after correcting assembly errors. A clean spatial report alone cannot establish that a product looks convincing. Compare the original request with the saved `intent` before judging the assembled views. Restore any lost requirements. Demonstrate requested behaviour through its relevant states and verify visible finish at the requested distance against the reference. Separate parts alone cannot establish motion. If evidence falls short, continue correcting and rechecking within scope. If genuinely blocked, report the specific missing outcome and obstacle without redefining success. Reconstruct weak assemblies if detail alone cannot meet the target. A known, correctable gap calls for another pass. For each requested visible quality, identify evidence in a specific view or mark it unresolved. Ask what still looks implausible even if every diagnostic passes. Reuse the existing work record.
+
+1. **Keep a baseline.** Save a clean capture at the intended viewing distance and a second angle likely to expose a failure. Compare neutral shading with material lighting where appearance matters. For a close-up brief include a tight view of a consequential junction. Reuse the same capture request, including resolution, framing, exposure, lighting and mode. If auto-fit changes framing, lock the center and zoom and recapture both passes.
+2. **Inspect physical credibility.** Trace how the object is made, assembled, held and used. Look for unexplained support, merged interfaces, missing retention, implausible thickness, gaps or edge treatment. Follow a highlight across transitions. Compare materials by reflection width, roughness, transmission and evidence of contact. Distinguish a shading or lighting problem from a silhouette or construction fault. Avoid unsupported decoration and blanket wear.
+3. **Prioritise visible failures.** For the most consequential finding, note the view, symptom, cause, proposed correction and observable acceptance test once. Rank by impact at delivery size. For example, if a rotating control merges into its housing in clay, separate the moving rim from the fixed seat and check that the gap reads around the rim in an oblique view. Keep the successful proportions. Use geometry for depth or silhouette and surface channels for shallow variation.
+4. **Correct and recheck.** Within the authorised scope, fix the highest-impact findings without waiting for individual feature prompts. Recreate the matched views with the same camera and lighting. Check the reverse side for regressions, rerun relevant inspect_defects, UV and export checks and compare geometry cost. **Completion test.** What still prevents the requested result? What available change would most improve it? What actually prevents doing that now? Apply the change and recheck when the gap is consequential and actionable. If the approach has plateaued, reconsider the construction, materials or presentation. For example, when surface response matters, test appropriate material channels under changing light before settling for colour alone. An export, a completed plan or a list of known defects cannot establish visual success. Stop when the requested outcome is demonstrated and further improvements are optional or speculative. If a user limit, missing decision or demonstrated technical blocker prevents completion, state what remains and why. Keep this judgement within the review, without extra forms.
+5. **Report the difference.** Show the baseline and result. For the highest priority finding say what changed, what the matched view proves and which parts of the brief remain unresolved. Disclose renderer limitations. For review-only requests deliver findings without editing. Self-review requires no external reviewer, viewer recording or queue writes. Use `review-feedback` for actual project comments.
+
+For smooth forms, including a texture-ready head, use this compact surface check at the assembled shaded review. Choose a three-quarter angle or the view that shows the suspect transition. Reuse an existing check. No additional per-edit review is needed.
+
+`{"command":"capture_views","surface_quality":true,"views":[{"name":"Surface","view":{"yaw":28,"pitch":3}}]}`
+
+One camera and optional visibility filters produce one sheet. Opposing diagonal lights use the same smooth normals without material or shadows. The last tile shows signed one-ring bend (red convex, blue concave for outward winding). Up to three yellow rings flag changes in the rate of turning across nearby pixels. These are view-dependent inspection hints. They may mark deliberate folds, overlapping parts or boundaries and miss broad ripples. Inspect unmarked planes as well. A sharper colour alone is no failure.
+
+If a groove extends beyond its intended landmark, adjust nearby cage depths across the transition. For an unintended ridge across smooth quads use `refine` action `fair` on the cage as described in `local-sculpting`. For connected relaxation from one seed use `{"command":"deform","action":"region","object":1,"vertices":[12],"radius":5,"relax":0.15,"pinned":[10,14],"validate_faces":true}`. Substitute the actual object, seed and protected landmark IDs. Scale the radius in mesh units and preserve the silhouette. The separate `refine` action `relax` requires triangle objects. Check the subdivided result in the same view. Keep intentional rims and hard seams. Put pores and fine resting wrinkles in textures when appropriate. This sheet does not test UVs. Check UV coverage, overlaps, stretch and seams separately with a checker and verify the export.
+
+Read the form sheet from `construction-and-feature-importance` against the brief or reference. Check negative spaces in silhouette, support in shading and highlight flow in stripes. Intentional seams can break stripes. In compact MCP send this native request inside `batch.commands`.
+
+`{"command":"capture_views","form":true,"views":[{"name":"Shoulder","view":{"yaw":35,"pitch":12}}]}`
+
+Use `{"command":"inspect_defects","group_by":"object_pair","quality":{"openings":[[[0,1,-2],[0,1,2]]]}}` with world segments crossing the intended void. Use all faces or `include_neighbors:true`. Sample centre and edges before glazing. Each blocked segment reports its first crossing, including glass. A clear sample cannot prove the entire aperture is clear or detect a segment contained within a solid. Grouped `acceptance` summarizes unresolved and intentional findings across pages. Null quality_warnings means unchecked. Read `quality.counts` even when warning details truncate. Spatial clearance alone cannot certify appearance or topology.
+
+For a finished manufactured assembly judge silhouette, form transitions, visual integration and readability at the intended scale. Report consequential evidence and unresolved issues for the final revision. Keep geometry validation separate from art direction.
+
+1. **Reference fidelity.** Compare a profile and an oblique shaded capture to inspected sources. Check proportions, openings, seams and feature depth. Identify any unavailable views.
+2. **Construction.** Inspect topology and the reverse side of a representative opening with adjacent parts visible. Confirm the void continues through the shell, wall thickness stays local and separate parts have plausible support. Check one repeated unit and both ends of its array.
+3. **Spatial coverage.** Run `inspect_defects` with `group_by:"object_pair"`. Check `complete`, page through `next_offset` and compare counts with `intentional_count`. Inspect self-intersections, coplanar overlaps and unexpected pairs even when the largest counts are seated parts. Repair the master first. Allow only verified, narrowly scoped contacts with a reason. Never clear a whole assembly by assumption. Use scoped checks during iteration and a full scan on the delivery revision. Unresolved contacts or incomplete coverage preclude a clean spatial report.
+4. **Fit.** Check visible support and seams. Measure functional gaps and test swept poses only for a fit or motion brief. Use `quality` on `inspect_defects` where applicable. Set `ground_y` to the intended floor, choose `max_aspect` for the scale of detail and use `gaps` with explicit a/b scopes for supports and seam samples. Review warnings separately from invalid geometry. Record remaining risks and the saved revision.
+
 For characters report four findings independently.
 
 - **Appearance** — compare front, profile, rear and three-quarter shaded captures at the same scale.
@@ -913,18 +966,9 @@ For characters report four findings independently.
 - **Topology** — capture front and oblique topology, then face, shoulder, elbow, hip and knee close-ups where present. Trace shared loops, check connected components, inspect_defects and subdivision on a copy. Distinguish designed separate parts from broken seams. Report incomplete tests.
 - **Animation readiness** — use `joint-deformation-topology` for pose tests when rigged. Mark untested motion as unknown. A shaded preview alone cannot establish deformation quality.
 
-
-Review the first complete pass as if seeing the object for the first time. Judge the rendered evidence independently of the construction plan. What gives away the shortcut? Keep the scope inferred from `modelling-intent`. For a prototype, review only the question it tests. Preserve deliberate stylisation and approved features.
-
-Start this stage after correcting assembly errors. A clean spatial report alone cannot establish that a product looks convincing. Compare the original request with the saved `intent` before judging the assembled views. Restore any lost requirements. Demonstrate requested behaviour through its relevant states and verify visible finish at the requested distance against the reference. Separate parts alone cannot establish motion. If evidence falls short, continue correcting and rechecking within scope. If genuinely blocked, report the specific missing outcome and obstacle without redefining success. Reconstruct weak assemblies if detail alone cannot meet the target. A known, correctable gap calls for another pass. For each requested visible quality, identify evidence in a specific view or mark it unresolved. Ask what still looks implausible even if every diagnostic passes. Record the most consequential finding and its acceptance test before making another change. Keep this short and use the existing work record.
-
-1. **Keep a baseline.** Save a clean capture at the intended viewing distance and a second angle likely to expose a failure. Compare neutral shading with material lighting where appearance matters. For a close-up brief include a tight view of a consequential junction. Reuse the same capture request, including resolution, framing, exposure, lighting and mode. If auto-fit changes framing, lock the center and zoom and recapture both passes.
-2. **Inspect physical credibility.** Trace how the object is made, assembled, held and used. Look for unexplained support, merged interfaces, missing retention, implausible thickness, clearance or edge treatment. Follow a highlight across transitions. Compare materials by reflection width, roughness, transmission and evidence of contact. Distinguish a shading or lighting problem from a silhouette or construction fault. Avoid unsupported decoration and blanket wear.
-3. **Prioritise visible failures.** Before editing, state the view and observed symptom, likely cause, smallest useful change and observable acceptance test. Rank by impact at delivery size. For example, if a rotating control merges into its housing in clay, separate the moving rim from the fixed seat and check that the gap reads around the rim in an oblique view. Keep the successful proportions. Use geometry for depth or silhouette and surface channels for shallow variation.
-4. **Correct and recheck.** Within the authorised scope, fix the highest-impact findings without waiting for individual feature prompts. Recreate the matched views with the same camera and lighting. Check the reverse side for regressions, rerun relevant inspect_defects, UV and export checks and compare geometry cost. **Completion test.** What still prevents the requested result? What available change would most improve it? What actually prevents doing that now? Apply the change and recheck when the gap is consequential and actionable. If the approach has plateaued, reconsider the construction, materials or presentation. For example, when surface response matters, test appropriate material channels under changing light before settling for colour alone. An export, a completed plan or a list of known defects cannot establish visual success. Stop when the requested outcome is demonstrated and further improvements are optional or speculative. If a user limit, missing decision or demonstrated technical blocker prevents completion, state what remains and why. Keep this judgement within the review, without extra forms.
-5. **Report the difference.** Show the baseline and result. For the highest priority finding say what changed, what the matched view proves and which parts of the brief remain unresolved. Disclose renderer limitations. For review-only requests deliver findings without editing. Self-review requires no external reviewer, viewer recording or queue writes. Use `review-feedback` for actual project comments.
-
 ### Reference modelling workflow
+
+For a reference build, inspect the actual images before laying out the shell. Open the supplied links when permitted. A catalogue lists sources but cannot establish their visible details. Record a feature observed in each useful view, the dimensions you can verify and any assumptions. If access is restricted, use supplied images or written dimensions and state which comparisons remain unverified. Recheck the same landmarks in matched shaded views before delivery.
 
 Read `modelling-intent` first. Apply the steps below in proportion to the brief. Stop at primary forms only when that satisfies the request.
 
@@ -932,7 +976,7 @@ Start from a brief, a photo or both. In MCP select the project and Mesh session,
 
 1. **Identify the variant.** Record year, configuration, handedness, intended distance, moving parts and source links once. Separate observations from assumptions. For a description, choose plausible primary dimensions and list any invented details. For photos, register one primary view and one that exposes depth errors with resource_add. Keep an independent view or landmarks for scoring.
 2. **Set the package.** Work in metres. Fix world up, forward, symmetry plane, envelope, hard points and attachment axes. Fit perspective with fit_reference on measured anchors and lock it in review_define. For a written brief use orthographic profiles and a three-quarter view. Do not refit a camera to conceal drift. Give each review camera a unique name. Include an overall view and isolated detail views with visibility.solo_objects.
-Before choosing topology, inventory the visible features from the brief and references. For each record its evidence, how it is made, where it attaches, which adjacent surfaces it changes and a view that would expose a mistake. Include formed relief, seams, returns, hardware, openings and varying edge radii. Mark inferred dimensions. Plan integrated features before building their parent surfaces. For symmetric stamped shells use extrude_polygon with pressing.points inside the bevel and pressing.profile as increasing [inset,inward depth] pairs. Both caps share the same stamp. Positive depth recesses the surface. Use uv_project afterwards.
+Before choosing topology, inventory the visible features from the brief and references. For each record its evidence, how it is made, where it attaches, which adjacent surfaces it changes and a view that would expose a mistake. Include formed relief, seams, returns, hardware, openings and varying edge radii. Mark inferred dimensions. Plan integrated features before building their parent surfaces. For symmetric stamped shells use extrude_polygon with pressing.points inside the bevel and pressing.profile as increasing [inset,inward depth] pairs. The default stamp affects both caps. Select `side:"end"` or `side:"start"` for one side. Positive depth recesses the surface. Use uv_project afterwards.
 
 3. **Check the silhouette early, then continue.** Use boxes, revolve, sweep or broad profiles. Compare the outer contour, negative spaces and the largest masses before cutting panels. If approval is required, record its source. Otherwise document the silhouette check and remaining uncertainty. Use `primary-form-blockout` for the hard-surface silhouette check. Treat a blockout as an internal checkpoint unless it is the requested deliverable. For a complete asset, continue through the feature inventory in the same task. Resolve visible omissions and inspect at target size before trimming triangles. Compare a cheaper version only after both variants contain the planned features. Report actual gaps in the final delivery.
 4. **Build the continuous shell.** Connect longitudinal rails to cross sections with form_guide_set. Use linked-panel-controls for shared stations, dimensions and protected mounts. Inspect the cage and a smooth surface at grazing angles with reflection_stripes. Save the uncut mesh before destructive cuts.
@@ -989,6 +1033,16 @@ Use fit.attach with existing object IDs such as quarter glass to create a collec
 {"command":"assembly","action":"finish","groups":[1,2],"finish":{"slots":{"bright":"Chrome"}}}
 ```
 
+Use `mirror_axis` on build to reflect through X=0, Y=0 or Z=0. A vehicle extending along X with Y up needs `"mirror_axis":"Z"` for opposite sides. The earlier `mirror_x:true` means `mirror_axis:"X"`. Supply only one. Reflections compose on repeated recipes. An override replaces all reflections for its role.
+
+```json
+{"command":"assembly","action":"build","from":1,"name":"Opposite side","mirror_axis":"Z"}
+{"command":"object_move","object":2,"align":{"target":1,"axis":"Z","from":"max","to":"min","offset":-0.004}}
+{"command":"measure_clearance","a":{"object":1},"b":{"object":2}}
+```
+
+The last two steps illustrate independent positioning after building two single-part assemblies. Substitute the returned member IDs. Bounds determine the placement, then triangle distance verifies the gap. An offset alone does not guarantee contact on a curved part.
+
 Use returned collection IDs. Each part creates one editable object using revolve, extrude_polygon, sweep or object_create_box. Its origin is the pivot. Keep the optical axis on world Z while the lens follows the cut normal. Save the project to retain recipes. From repeats the stored construction parameters, independent of subsequent vertex edits or transforms. A role in overrides replaces its whole create command in final coordinates and skips mirroring. Leave unrelated handed controls outside the groups. Finish slots bind existing textures including material_import results. Omitted slots remain untouched. Specify UV and smoothing on each build as needed.
 
 The parent role defaults to the first part. Use {"command":"assembly","action":"rotate","group":1,"pivot":"optic","value":[0,5,0]} to rotate the collection around a role or omit pivot for the parent. Direct object edits remain independent. Changing collection membership invalidates the recipe until original membership is restored. GLB exports the resulting parts and materials. Keep the native save for later edits.
@@ -1040,6 +1094,8 @@ For a dimension-only study use mesh landmark_set names as anchors. A calibration
 {"command":"review_define","name":"Envelope","calibration":{"units":"mm","datum":"axle-a","distances":[{"from":"axle-a","to":"axle-b","target":2265,"tolerance":2}]},"wireframe":false,"defects":false}
 {"command":"capture_views","views":[{"name":"Clay","view":{"yaw":35,"pitch":10},"mode":"shaded"},{"name":"Bend","view":{"yaw":35,"pitch":10},"mode":"curvature"}]}
 ```
+
+For the optional form sheet in `critical-review`, pass `form:true` and one entry with name, view and optional visibility. Orthographic views auto-fit visible geometry unless you supply center or zoom. Three fixed 192 px square tiles share that camera and replace individual images. Omit mode, lighting, guides and review.
 
 Use capture_views to render unregistered static cameras in one ordered batch. It returns numbered PNGs and a contact sheet. The curvature mode shows signed local bending from adjacent vertices. Warm indicates convex, cool indicates concave, grey indicates flat and magenta indicates undefined normals. The signal depends on topology and scale of the local sampling. Use reflection_stripes alongside it.
 
@@ -1169,6 +1225,17 @@ Set `$env:MESH_PORT = "7879"` before starting a server and invoking the CLI to w
 `{"command":"object_separate_faces","object":2,"parts":[{"name":"Hatch","faces":[123,124]}]}` transfers named, disjoint face sets to new independent objects. Some faces must remain on the source. Face IDs and surface coordinates remain unchanged. Shared cut vertices are duplicated, including disconnected fans at a boundary; interior vertex IDs survive. Source shading and collection memberships are copied; pivots default to the source origin or each part's optional `origin`. Make linked objects unique before separation. Matching borders remain open, without artificial caps. Both commands use native atomic edits, save/replay and undo/redo.
 
 ### Local sculpting
+
+For an unintended ridge on smooth quads, work on the source cage. Use the same levels as the smooth review. Both commands evaluate in memory without creating an object.
+
+```json
+{"command":"inspect_surface_bends","object":1,"vertices":[12,13,14,15,16],"levels":2}
+{"command":"refine","action":"fair","object":1,"vertices":[12,13,14,15,16],"pinned":[12,16],"levels":2,"max_move":0.2}
+```
+
+Substitute actual IDs and a small travel budget in model units. Inspection can omit vertices for the whole object. It reports up to eight controls by peak normal turn along opposing edges and diagonals at regular quad samples, attributed to the strongest eligible control at the sample. A high angle can be intentional. Use the shaded view to decide. For a known problem run fair directly. Its receipt includes the input candidates and estimated RMS normal residual before and after the linear fit. Use preview:true for a revision-guarded trial if needed.
+
+Fair moves only listed interior controls along their original normals. Pin rims and landmarks. It maintains connectivity and UV coordinates but can change volume and UV stretch. It assumes smooth subdivision without crease tags. Use levels 0 on current geometry, 1 or 2 on cages (default 2). Limit 100000 evaluated quads and 16384 movable controls. Check the result at the next assembled review. Use optimize for spacing and inspect_continuity for joins between surfaces.
 
 For folds, embossed lines or tapered creases, `sculpt_profile` displaces existing vertices along their averaged normals. Order anchors along the ridge. Use `vertices` or a named form `guide` with a `seed` vertex inside the band. A flood through edges inside the band excludes disconnected layers. The distance to the path is measured in 3D. A connected surface folded back into the band can still be affected. Pin a boundary to stop propagation.
 
@@ -1301,7 +1368,7 @@ Choose capture detail with `width` and `height`, for example `{"command":"captur
 | `bisect_plane` | `object`, `normal`, `offset` or `offsets:[...]` (up to 32): split convex planar faces at `dot(unit(normal),position)=offset`, retaining both sides. Intersection vertices are shared; the last cut is selected. Returns cut vertices and face mappings. Optional `snap_tolerance` (0â€“0.001 world units, default zero) projects near-plane vertices and reports their IDs. Exact cuts do not move existing vertices. |
 | `radial_offset` | `axis`, optional `center`, `distance`: change selected vertices' distance from an axis, preserving axial positions; crossing the axis is rejected. |
 | `radial_profile` | `axis`, optional `center`, `profile:[[axial_position,radial_offset],...]`: linearly interpolated radial displacement on the current selection. Samples must increase in axial position relative to `center`; outside their span geometry is unchanged. Add support loops first for narrow features. |
-| `extrude_polygon` | `name` (or destination `object`), `points:[[u,v],...]`, positive `depth`, optional `axis`, `center`, `origin`, `bevel`, `bevel_segments` (1â€“16, default 3), `holes`. Require `0 <= bevel < depth/2` (strict upper bound; default 0). `center` offsets the outline's starting plane. Extrusion extends from that plane by positive `depth` along `axis`. Caps are triangulated, and concave outlines are supported. Nonempty `holes` require a closed profile with bevel 0. |
+| `extrude_polygon` | `name` (or destination `object`), `points:[[u,v],...]`, positive `depth`, optional `axis`, `center`, `origin`, `bevel`, `bevel_segments` (1â€“16, default 3), `holes`. Require `0 <= bevel < depth/2` (strict upper bound; default 0). `center` offsets the outline's starting plane. Extrusion extends from that plane by positive `depth` along `axis`. Caps are triangulated, and concave outlines are supported. Nonempty `holes` require a closed profile and bevel 0 unless combined with `pressing`. Each pressing uses one of 32 cutout slots on each affected cap. All openings must clear the stamp and outer bevel. |
 | `shade_smooth` | `object`, `angle` (0â€“180 degrees, default 60): crease-controlled, angle-weighted corner normals in CPU captures, WebGL and native FBX. Zero restores flat normals. Geometry and IDs are unchanged; the setting is saved on the object. |
 | `inspect_shading` | `face`, `faces`, or `object`; optional `coplanar:true` grows one seed face across connected, consistently oriented coplanar neighbors. Reports per-face planarity, shading-normal deviation and triangle quality, with offending face/vertex IDs. Read-only; defaults to the worst 16 issues, `limit:0..256`, `normal_threshold` in degrees (default 1), `quality_threshold:0..1` (default 0.1). |
 | `shade_region` | Same region selection; `mode:"flat"` overrides selected face corners with geometric normals, `mode:"smooth"` removes that override and resumes object shading. Other faces retain their existing shading. Positions, topology and origins are unchanged. |
@@ -1412,7 +1479,7 @@ Build the sources first. Use their returned object IDs on the next command. A de
 
 | Command | Inputs and behavior |
 | --- | --- |
-| `solid_boolean` | Supply `base`, `tools` (1 to 64 distinct IDs) and `operation` (`union`, `difference` or `intersection`). A new result gets a unique name unless you supply `name`. To target a distinct existing object use `object` and `mode`. Inputs remain intact. Chain operations by using the returned `operation.object` as the next base. Combines closed, outward-wound solids in tool order and reports the volume in cubic mesh units. An empty result rejects the edit. Each triangle inherits its source face material and interpolated complete UVs, including cut walls from the tool. Paint geometry with vertex colors or skin weights after the boolean. |
+| `solid_boolean` | Supply `base`, `tools` (1 to 64 distinct IDs) and `operation` (`union`, `difference` or `intersection`). A new result gets a unique name unless you supply `name`. To target a distinct existing object use `object` and `mode`. Inputs remain intact by default. Set `consume_tools:true` for disposable cutters. The edit keeps the base, removes only the listed tools and returns `operation.consumed_tools`. Include all linked copies of a consumed master in any order. A surviving copy rejects the entire edit. Undo restores the cutters. The result has no replay recipe, so retain tools when using `regenerate_component`. Chain operations by using the returned `operation.object` as the next base. Combines closed, outward-wound solids in tool order and reports the volume in cubic mesh units. An empty result rejects the edit. Each triangle inherits its source face material and interpolated complete UVs, including cut walls from the tool. Paint geometry with vertex colors or skin weights after the boolean. |
 | `subdivision_surface` | `source`, optional `levels` (1â€“6, default 1), and optional `creases:[[a,b],...]` using source edge IDs. Evaluates Catmullâ€“Clark quads up to one million output faces. Boundaries and explicit creases follow the crease rule, and three sharp edges pin a corner. Carries complete face UVs across seams with linear interpolation, material assignments, vertex colors and up to four normalized bone influences. |
 | `regenerate_component` | `object`, `region`, optional `overrides` containing generator arguments. Re-evaluates the saved recipe from current source geometry. The region name and component ID survive. New topology gets fresh IDs. Same-generator primitive replacements transfer UVs, materials, flat faces, paint and weights when ordered face connectivity matches. The reply reports `finish_transferred` for that case. Generated booleans and subdivision derive their finish from the current sources. |
 | `uv_unwrap` | Select an `object`, `faces`, or named `region`. Optionally pass `seams:[[a,b],...]`, square atlas `resolution` (16â€“4096, default 1024), and `padding` in pixels (default 2). Creates charts and packs them into 0â€“1, respecting material boundaries. Returns chart count and texels per mesh unit. Geometry and face IDs survive. UV changes affect existing texture placement. |
@@ -1885,6 +1952,8 @@ In Textured and Textured lit previews, textures without an alpha cutoff use thei
 
 ## Linked mesh instances
 
+For circular repeats such as tread or wheel studs, read `linked-radial-patterns`. Use `array.axis` and `array.pivot` in place of `array.step`.
+
 Use `object_instance` for repeated parts that should share future shape edits. `object_duplicate` still creates an independent copy. Any independent object can be a master; no registration step is required.
 
 Identify repeated shapes within each assembly before building it. For an office, build one workstation master and reuse the typical-floor placement offsets at each storey elevation. Batch direct instances from the master, and use separate masters for geometry variants. Verify placements in fixed review views and preview a representative master edit. Object queries include each master's linked instance IDs and names in `instances`.
@@ -2048,7 +2117,7 @@ Returns unsigned mean and maximum distances in mesh units and worst vertex IDs w
 Moves each selected vertex by the requested fraction (default 1) capped by max_move. Returns before and after measurements. Set `seam_x:true` to keep vertices on the X=0 mirror plane. Exclude openings from the selection to protect them. Check folds visually. Nearest points can cross between nearby sheets.
 ## Vehicle body surfacing
 
-For a skin intended for subdivision, follow **Loft topology** (`loft-topology`) and override the ellipse triangle default before building the cage.
+For a multi-part vehicle start with `construction-and-feature-importance`. Use a continuous skin within each flowing shell and preserve distinct assemblies. For a skin intended for subdivision, follow **Loft topology** (`loft-topology`) and override the ellipse triangle default before building the cage.
 
 **Build the skin first.** For a fuselage, hull or fairing, use one continuous loft through measured stations. Keep changing widths, floor heights and tapers in the same skin. Avoid burying separate capped volumes inside each other. Use shared vertex loops for extensions and cut openings in the skin for glazing. Keep genuinely separate moving parts editable.
 
@@ -2088,9 +2157,38 @@ Normal points out of the sheet. Projection ignores guide depth. Use one front-fa
 
 For a panel that owns part of a free edge, set `panel.to_boundary:true` and use an open U-shaped guide. Extend both ends beyond the same boundary. The straight line joining the ends determines winding only. Keep it outside the sheet. The panel inherits the intervening free edge. Both returned rims are open chains (`operation.panel.closed:false`). Hide the panel and check that the opening joins the original boundary.
 
-Read `operation.panel.inner` for ordered panel vertex IDs and `outer` for the body. The measured minimum is the shortest 3D edge-to-edge distance. The maximum is sampled from vertices to the opposite rim in both directions. These are straight distances, not arc lengths. Compare with the requested gap and inspect the corners. Use `inspect_defects` and `reflection_stripes` before adding lips with connect extend. The result consists of open skins, without hinge or thickness. Replay from the original to change the outline.
+Read `operation.panel.inner` for ordered panel vertex IDs and `outer` for the body. The measured minimum is the shortest 3D edge-to-edge distance. The maximum is sampled from vertices to the opposite rim in both directions. These are straight distances, not arc lengths. Compare with the requested gap and inspect the corners. Use `inspect_defects` and `reflection_stripes` before adding lips with connect extend. Without `fit` the result consists of open skins. Replay from the original to change the outline.
 
-Smooth surfaces retain interpolated corner normals on the trimmed faces and their immediate neighbours. Editing a stored face's positions, topology or shading invalidates its transferred normals. Keep the native project for subsequent edits.
+For a bonnet extending into a wheel arch, start with one continuous sheet over the top and shoulder. Choose an outward diagonal normal such as [0,1,1] for a +Y top and +Z flank. Both ends of the open guide must run past the arch into empty space. Hide the insert to check that the upper arch went with it. A guide on a solid with a second layer may leave a blocked opening.
+
+```json
+{"command":"object_separate_faces","object":1,"panel":{"guide":"shut","name":"Bonnet","normal":[0,1,1],"to_boundary":true,"gap":0.008,"fit":{"thickness":0.004,"inset":0.001,"returns":[[0.014,1]]}}}
+```
+
+Each return station is [depth inward along the projection normal, lateral scale about the rim centre]. Scale 1 follows the original outline. The insert receives thickness and the body receives the return. Keep `floor` off for open cuts. Compare `operation.panel.measured` before fitting with `operation.fit.measured` on the final visible rims. Neither measurement checks hidden returns, trim or hinge travel. Inspect the underside and run a spatial check after fitting.
+
+See `panel-edge-finishes` for chamfer, roll and fold examples. Smooth surfaces retain interpolated corner normals on the trimmed faces and their immediate neighbours. Editing a stored face's positions, topology or shading invalidates its transferred normals. Keep the native project for subsequent edits.
+
+### Panel edge finishes
+
+On a fitted opening, supply `panel.fit.returns` during `object_separate_faces`. This continues the body edge as connected faces. For the insert use `fit.thickness`. Start with the open bonnet cut in `curved-panel-cuts`. On a free closed rim after extraction use `connect` with action `extend` and a surface frame instead. See `boundary-extension` for the distance-based profile syntax.
+
+For an opening about one metre wide, try one of the following `fit` fragments. Replace the returns array, keeping the insert thickness and inset. All depths below are in metres. Each station is absolute. Scale acts in the projection plane around the rim centre, so a 0.997 scale shifts a point 0.5 m from the centre by 1.5 mm towards it. The width varies around an irregular opening. Use these profiles for visual edge shaping where an exact constant radius is unnecessary.
+
+- Chamfer the face into a straight wall.
+```json
+{"returns":[[0.003,0.997],[0.014,0.997]]}
+```
+- Approximate a rolled lip with three short steps into the wall.
+```json
+{"returns":[[0.0006,0.998],[0.002,0.997],[0.004,0.9965],[0.014,0.9965]]}
+```
+- Fold the wall back under the body. The final station comes forward while staying behind the outer skin.
+```json
+{"returns":[[0.014,1],[0.014,1.01],[0.008,1.01]]}
+```
+
+Hide the insert for a close oblique view of the open ends. Then restore it and run `inspect_defects` with `spatial:true` to check the return against the insert and itself. A positive front rim gap alone cannot rule out hidden collisions.
 
 ## Panel joints and clear covers
 
@@ -2224,4 +2322,12 @@ Use object_instance with array.axis and array.pivot for a full ring around a wor
 
 The master occupies the first position. Seven new linked objects make eight equally spaced positions. Each copy rotates around the pivot, including its local origin. Axis accepts X, Y or Z. The existing 1–256 copy and 150,000 new vertex limits apply. Omit linear step and value. The result lists new IDs in station order. Undo removes the array as one edit.
 
+For a cut pattern, pass the master and the returned copy IDs as `solid_boolean.tools` with `operation:"difference"`. Set `consume_tools:true` for a disposable ring. Include every linked copy and keep the base for later edits. A Boolean accepts at most 64 tools.
+
 For staggered rows, start each row with its own master at the desired angular offset. To resize an unscaled radial array, supply its ordered copy IDs in array.members, the same master, axis, pivot and name prefix, and a new count. For example, use {"command":"object_instance","object":1,"name":"Stud","array":{"axis":"X","pivot":[0,0.47,1.65],"members":[2,3,4,5,6,7,8],"count":5}} to keep IDs 2 through 6, remove copies 7 and 8 and redistribute the retained copies. Guard the revision and keep the returned IDs for subsequent edits. Growth appends copies. Reordered, scaled or independently repositioned members are rejected. Omit members only when creating a new ring. Geometry edits on the master propagate through the linked copies.
+
+## Construction warnings
+
+Use `{"command":"inspect_defects","spatial":true,"quality":{"ground_y":0,"max_aspect":40,"gaps":[{"a":{"object":1},"b":{"object":2},"max":0},{"a":{"faces":[10]},"b":{"faces":[20]},"min":0.002,"max":0.004}]}}` with actual IDs. Read `quality.warnings` separately from defect counts and coverage. Ground and sliver checks report the worst selected face per object. Aspect is longest edge divided by shortest altitude after triangulation. Narrow the selection if truncated (64 warnings).
+
+Supply up to 16 explicit pairs independent of selection. Use max zero to flag floating fittings. Sample separate patches along a seam to check consistency. Each pair measures only nearest unsigned distance in metres within inspection tolerance. Contact alone cannot prove support or exclude penetration.

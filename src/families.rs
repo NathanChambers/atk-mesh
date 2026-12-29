@@ -61,9 +61,10 @@ const FAMILIES: &[Family] = &[
     },
     Family {
         name: "refine",
-        description: "Improve spacing, relax triangles, change diagonals or evaluate subdivision on a separate object.",
+        description: "Improve spacing, fair smooth quad patches, relax triangles, change diagonals or evaluate subdivision on a separate object.",
         routes: &[
             ("optimize", "optimize_surface"),
+            ("fair", "fair_surface"),
             ("relax", "relax_surface"),
             ("triangles", "improve_triangulation"),
             ("subdivide", "subdivision_surface"),

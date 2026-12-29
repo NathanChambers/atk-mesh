@@ -215,7 +215,11 @@ fn both_catalogs_expose_families_and_hide_legacy_commands() {
             count += actions.len();
             assert_eq!(actions.len(), schema["allOf"].as_array().unwrap().len());
         }
-        assert_eq!(count, 27);
+        assert_eq!(count, 28);
+        let refine = catalog.iter().find(|t| t["name"] == "refine").unwrap();
+        let actions = &refine["inputSchema"]["properties"]["action"]["enum"];
+        assert!(actions.as_array().unwrap().contains(&json!("fair")));
+        assert!(catalog.iter().any(|t| t["name"] == "inspect_surface_bends"));
         assert!(
             catalog
                 .iter()

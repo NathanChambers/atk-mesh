@@ -366,6 +366,11 @@ impl Document {
             "inspect_structure" | "preview_structure" => structure::query(&self.mesh, &request, self.revision),
             "inspect_topology" | "query_surfaces" => surface_intent::query(&self.mesh,&request,self.revision),
             "query_surface_deviation" => guide_fit::query(&self.mesh, &request, self.revision),
+            "inspect_surface_bends" => {
+                let (mut report, _) = subdivision::continuity::evaluate(&self.mesh, &request)?;
+                report["revision"] = json!(self.revision);
+                Ok(report)
+            }
             "inspect_edge_flow" | "select_guide_band" => edge_flow::inspect(&self.mesh, &request, self.revision),
             "remesh_surface" if request.get("preview").is_some() => {
                 let preview = request["preview"].as_bool().ok_or("preview must be boolean")?;
@@ -802,6 +807,7 @@ impl Document {
             "reroute_edge_flow" => return edge_flow::route(&mut self.mesh, request).map(Some),
             "sculpt_profile" => return edge_flow::profile::apply(&mut self.mesh, request).map(Some),
             "sculpt_grab" => return grab::apply(&mut self.mesh, request).map(Some),
+            "fair_surface" => return subdivision::continuity::fair(&mut self.mesh, request).map(Some),
             "move_vertices" => return surface::move_vertices(&mut self.mesh, request).map(Some),
             "rake_opening" => return opening_feature::rake(&mut self.mesh, request).map(Some),
             "shape_region" => return surface::shape_region(&mut self.mesh, request).map(Some),

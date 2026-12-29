@@ -127,7 +127,7 @@ fn extract_images(value: &mut Value, content: &mut Vec<Value>) {
 
 // Compact editor replies move PNGs to files. Request image bytes at source for MCP.
 fn inline_capture(name: &str, args: &mut Value) {
-    if matches!(name, "capture" | "capture_uv" | "inspect_section") {
+    if matches!(name, "capture" | "capture_uv" | "inspect_section") || (name == "capture_views" && (args["form"] == true || args["surface_quality"] == true)) {
         if let Some(fields) = args.as_object_mut() {
             if !fields.contains_key("response") || fields["response"] == "compact" {
                 fields.insert("response".into(), json!("full"));

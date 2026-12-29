@@ -66,13 +66,63 @@ pub(super) fn freeze(input: &Value, mesh: &crate::Mesh) -> Result<Value, String>
     Ok(json!(cameras))
 }
 
+mod surface_quality;
+
+fn form_camera(input: &Value, mesh: &crate::Mesh, size: usize) -> Result<Value, String> {
+    let entries = input.as_array().filter(|v| v.len() == 1)
+        .ok_or("form requires one named camera")?;
+    let mut entry = entries[0].clone();
+    if entry.as_object().is_none_or(|fields| fields.keys().any(|k| !matches!(k.as_str(), "name" | "view" | "visibility"))) {
+        return Err("form accepts only name, view and visibility".into());
+    }
+    let mut camera = entry["view"].clone();
+    if !camera.is_object() {
+        return Err("form requires a view camera".into());
+    }
+    camera["width"] = json!(size);
+    camera["height"] = json!(size);
+    if let Some(mut bounds) = crate::render::FrameBounds::animation(&camera)? {
+        bounds.include_pose(mesh, &mesh.vertices, &entry["visibility"])?;
+        if bounds.has_extent() {
+            bounds.fit(&mut camera)?;
+        }
+    }
+    entry["view"] = camera;
+    let frozen = freeze(&json!([entry]), mesh)?;
+    Ok(frozen[0].clone())
+}
+
+fn form_views(input: &Value, mesh: &crate::Mesh) -> Result<Value, String> {
+    let camera = form_camera(input, mesh, 192)?;
+    let mut views = Vec::new();
+    for (name, mode) in [("Silhouette", "silhouette"), ("Shaded", "shaded"), ("Highlights", "reflection_stripes")] {
+        let mut tile = camera.clone();
+        tile["name"] = json!(name);
+        tile["mode"] = json!(mode);
+        views.push(tile);
+    }
+    Ok(Value::Array(views))
+}
+
 pub(crate) fn batch(document: &mut Document, request: &Value) -> Result<Value, String> {
-    let cameras = freeze(&request["views"], &document.mesh)?;
+    let form = request.get("form").map_or(Ok(false), |v| v.as_bool().ok_or("form must be boolean"))?;
+    if request.get("surface_quality").map_or(Ok(false), |v| v.as_bool().ok_or("surface_quality must be boolean"))? {
+        if form {
+            return Err("choose either form or surface_quality".into());
+        }
+        return surface_quality::sheet(document, &request["views"]);
+    }
+    let cameras = if form {
+        form_views(&request["views"], &document.mesh)?
+    } else {
+        freeze(&request["views"], &document.mesh)?
+    };
     if request["views"].as_array().unwrap().iter().any(|v| v.get("reference").is_some()) {
         return Err("use review_define for registered image comparisons".into());
     }
     let mut views = Map::new();
-    capture(document, &cameras, &json!({}), &mut views, false)?;
+    let output = if form { Output::Sheet } else { Output::Batch };
+    capture(document, &cameras, &json!({}), &mut views, output)?;
     Ok(json!({"revision":document.revision(), "views":views}))
 }
 
@@ -88,12 +138,18 @@ pub(super) fn geometry(document: &Document, preset: &Value) -> Result<(Value, Va
     Ok((defects, metrics))
 }
 
+pub(super) enum Output {
+    Sheet,
+    Batch,
+    Inspection,
+}
+
 pub(super) fn capture(
     document: &mut Document,
     cameras: &Value,
     preset: &Value,
     views: &mut Map<String, Value>,
-    inspect: bool,
+    output: Output,
 ) -> Result<Option<(Value, Value)>, String> {
     let entries = cameras
         .as_array()
@@ -156,7 +212,7 @@ pub(super) fn capture(
     let mut measurements = None;
     for group in requests.chunks(workers) {
         let shared = &*document;
-        let concurrent = inspect && rendered.is_empty() && available > 1 && !large && shared.mesh.faces.len() <= 50_000;
+        let concurrent = matches!(output, Output::Inspection) && rendered.is_empty() && available > 1 && !large && shared.mesh.faces.len() <= 50_000;
         let frames = std::thread::scope(|scope| {
             let checks = concurrent.then(|| scope.spawn(|| geometry(shared, preset)));
             let handles: Vec<_> = group.iter().map(|request| scope.spawn(move || shared.render_static(request))).collect();
@@ -166,7 +222,10 @@ pub(super) fn capture(
             handles.into_iter().map(|handle| handle.join().map_err(|_| "render worker failed")?).collect::<Result<Vec<_>, String>>()
         })?;
         for (result, view) in frames {
-            rendered.push(document.remember_view(result, view));
+            rendered.push(match output {
+                Output::Sheet => result,
+                _ => document.remember_view(result, view),
+            });
         }
     }
     for (index, (entry, mut view)) in entries.iter().zip(rendered).enumerate() {
@@ -187,11 +246,15 @@ pub(super) fn capture(
                 pixels[dst..dst + 3].copy_from_slice(&rgb[src..src + 3]);
             }
         }
-        let key = format!("view_{}", index + 1);
-        labels.push(json!({"name":name,"artifact":key,"mode":view["mode"]}));
         draw_label(&mut pixels, width, tile, x0, y0, name);
-        view["name"] = json!(name);
-        views.insert(key, view);
+        let mut label = json!({"name":name,"mode":view["mode"]});
+        if !matches!(output, Output::Sheet) {
+            let key = format!("view_{}", index + 1);
+            label["artifact"] = json!(key);
+            view["name"] = json!(name);
+            views.insert(key, view);
+        }
+        labels.push(label);
     }
     let png = comparison::encode(width, height, &pixels)?;
     views.insert(

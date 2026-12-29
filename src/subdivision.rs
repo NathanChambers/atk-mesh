@@ -2,6 +2,8 @@ use crate::{Mesh, geometry::add, geometry::mul, objects, rig::Influence};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod continuity;
+
 type Edge = [usize; 2];
 
 fn edge(a: usize, b: usize) -> Edge {
@@ -9,14 +11,17 @@ fn edge(a: usize, b: usize) -> Edge {
 }
 
 #[derive(Clone, Default)]
-struct Point {
+struct Point<K = String> {
     position: [f64; 3],
     color: Option<[f64; 3]>,
-    weights: BTreeMap<String, f64>,
+    weights: BTreeMap<K, f64>,
 }
 
-impl Point {
-    fn blend<'a>(terms: impl IntoIterator<Item = (&'a Point, f64)>) -> Self {
+impl<K: Ord + Clone + Default> Point<K> {
+    fn blend<'a>(terms: impl IntoIterator<Item = (&'a Point<K>, f64)>) -> Self
+    where
+        K: 'a,
+    {
         let mut result = Point::default();
         let mut color = [0.0; 3];
         let mut has_color = false;
@@ -39,13 +44,13 @@ struct Face {
     source: u64,
 }
 
-struct Cage {
-    points: Vec<Point>,
+struct Cage<K = String> {
+    points: Vec<Point<K>>,
     faces: Vec<Face>,
     sharp: BTreeSet<Edge>,
 }
 
-impl Cage {
+impl<K: Ord + Clone + Default> Cage<K> {
     fn refine(self) -> Result<Self, String> {
         let mut edges = BTreeMap::<Edge, Vec<usize>>::new();
         let mut centers = Vec::new();
@@ -155,7 +160,7 @@ impl Cage {
 }
 
 pub(super) fn refined_positions(positions: &[[f64; 3]], quads: &[[usize; 4]]) -> Result<Vec<[f64; 3]>, String> {
-    let points = positions.iter().map(|&position| Point { position, ..Point::default() }).collect();
+    let points: Vec<Point> = positions.iter().map(|&position| Point { position, ..Point::default() }).collect();
     let faces = quads.iter().map(|q| Face { vertices: q.to_vec(), uvs: None, source: 0 }).collect();
     let cage = Cage { points, faces, sharp: BTreeSet::new() };
     let refined = cage.refine()?;

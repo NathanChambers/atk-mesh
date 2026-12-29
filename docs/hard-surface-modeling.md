@@ -1,6 +1,6 @@
 # Hard-surface modeling
 
-Start with the closest intended view and one angle that exposes depth. Save the camera and lighting for comparisons. If the reference has a simple outline, preserve it. A rectangular machine can look convincing through the way its parts meet.
+Follow `construction-and-feature-importance` for the initial shape and visual checkpoint. Use the closest intended view and one angle that exposes depth to budget detail. Save the camera and lighting for comparisons. If the reference has a simple outline, preserve it. A rectangular machine can look convincing through the way its parts meet.
 
 ## Plan the representation before construction
 
@@ -8,7 +8,8 @@ List the features that dominate the closest shot. For each, decide what must sur
 
 | Visible cue | First technique to try | Check |
 | --- | --- | --- |
-| Outline, opening or moving joint | Separate solids and real clearance | Orbit until the opening is nearly edge-on. |
+| Outline or visible opening | Shape the contour and model the visible gap | Check the profile and look through the opening at an angle. |
+| Required mechanical fit or motion | Separate parts with working clearance | Check the specified fit or travel. |
 | A bracket slides across its backing in the view | Offset the bracket and recess the backing | Look for parallax and a contact shadow. |
 | Light catches a plate rim | Geometric bevel | Move a grazing light across the edge. |
 | Shallow grooves, welds or stamped fasteners | Height-derived tangent normals and roughness | Check both light directions for inverted relief. |
@@ -28,7 +29,7 @@ Compare the transition at delivery size and at a grazing angle. If the interior 
 1. **Primary form.** Inspect the main masses in plain shading. Compare the proportions and negative space with the reference. If the outline already matches, lock those dimensions for the next pass.
 2. **Secondary form.** Trace how a load reaches the main body. For a cargo rack, follow the container shoe through a diagonal brace into the upright. Give the shoe a seat, the brace a pivot and the upright a flange. Leave a visible gap behind the brace. A dark service channel can carry several shallow cable runs on one backing surface.
 3. **Edge treatment.** Cutting corners off a profile changes its outline. The cap can still meet the side at a sharp angle. For a new solid plate, try extrude_polygon with bevel and bevel_segments. On existing geometry check bevel_edges eligibility for an isolated edge or a complete convex rim. Start with one segment and increase it only if the highlight breaks into visible facets. Inspect thin lips and adjacent gaps after the cut.
-4. **Repetition.** Fit one master between its neighbours. Check it loaded and empty, including the clearance for service access. Use object_instance for shared parts, with array for regular spacing. Check both ends of the run. Keep distinct end fittings independent. Shared UVs repeat the same damage and serials, so reserve unique markings for separately mapped surfaces.
+4. **Repetition.** Fit one master between its neighbours. Check its visible support. Test loading or service access when the brief requires it. Use object_instance for shared parts, with array for regular spacing. Check both ends of the run. Keep distinct end fittings independent. Shared UVs repeat the same damage and serials, so reserve unique markings for separately mapped surfaces.
 
 ## Finish and inspect
 

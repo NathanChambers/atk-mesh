@@ -60,6 +60,7 @@ pub(crate) fn native_tools() -> &'static [Value] {
             })),
             tool("viewer_snapshot", "Read a saved mesh viewer snapshot by its ID.", json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"]})),
         ]);
+        tools.extend(crate::subdivision::continuity::tools());
         tools.extend(crate::cage::tools());
         tools.extend(crate::fitting::tools());
         tools.extend(crate::guide_fit::tools());

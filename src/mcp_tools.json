@@ -276,7 +276,7 @@
           "type": "object",
           "properties": {
             "compact": {"type":"boolean","description":"Return shared result fields once in common_result."},
-            "summary": {"type":"boolean","description":"Return completed count, revision, counts and validation for collection_create, collection_update, collection_delete, mold_panel, extrude_polygon, object_profile, object_instance, object_move, object_rotate, object_scale, revolve, sweep, object_create_box, object_add_box, uv_project, texture_assign, texture_assign_many, material_import, object_duplicate and vertex_color_set. query_mesh results appear in queries by one-based step."},
+            "summary": {"type":"boolean","description":"Return completed count, revision, counts and validation for collection_create, collection_update, collection_delete, object_delete, solid_boolean, mold_panel, extrude_polygon, object_profile, object_instance, object_move, object_rotate, object_scale, revolve, sweep, object_create_box, object_add_box, uv_project, texture_assign, texture_assign_many, material_import, object_duplicate and vertex_color_set. query_mesh results appear in queries by one-based step."},
             "save_once": {"type":"boolean","description":"Save successful edits together at batch exit, including on step failure. Debug sessions still save per step."},
             "commands": {
               "type": "array",
@@ -443,8 +443,10 @@
       },
       {
         "name": "capture_views",
-        "description": "Render a named static camera batch and contact sheet on one revision. Use review_define for persistent reference image sets.",
+        "description": "Render a named static camera batch and contact sheet on one revision. Use form:true with one camera at shape milestones for a single silhouette, shaded and stripe sheet. Use surface_quality:true instead with one camera for opposing lights and signed curvature on a smooth surface. Use review_define for persistent reference image sets.",
         "inputSchema": {"type":"object","required":["views"],"properties":{
+          "form":{"type":"boolean"},
+          "surface_quality":{"type":"boolean"},
           "views":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","required":["name","view"],"properties":{
             "name":{"type":"string"},"view":{"type":"object"},"mode":{"type":"string"},"visibility":{"type":"object"},"lighting":{"type":"object"},"form_guides":{}
           }}},
@@ -605,6 +607,7 @@
         "description":"Build editable named parts into a collection, repeat a recipe with optional mirroring and handed overrides, rotate at a named pivot or finish multiple groups.",
         "inputSchema":{"type":"object","required":["action"],"properties":{
           "action":{"enum":["build","finish","rotate"]},"name":{"type":"string"},"from":{"type":"integer"},"mirror_x":{"type":"boolean"},
+          "mirror_axis":{"enum":["X","Y","Z"],"description":"Reflect through world coordinate zero on this axis. Use instead of mirror_x. Overrides are in final coordinates."},
           "parent":{"type":"string"},"parts":{"type":"array","maxItems":64,"items":{"type":"object","required":["role","create"]}},
           "overrides":{"type":"object"},"finish":{"type":"object"},"groups":{"type":"array","items":{"type":"integer"}},
           "group":{"type":"integer"},"pivot":{"type":"string"},"value":{"type":"array"}
@@ -1004,13 +1007,11 @@
           "type": "object",
           "properties": {
             "pressing": {
-              "type": "object",
-              "description": "Closed points inside the cap and a profile of increasing [inset, inward depth] pairs on both caps. Project UVs separately.",
-              "required": ["points","profile"],
-              "properties": {
-                "points": {"type":"array","items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},
-                "profile": {"type":"array","minItems":1,"maxItems":16,"items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}}
-              }
+              "description": "One stamp or a list. Closed points inside the bevel, clear of holes and other stamps on that side. Profile is increasing [inset,inward depth] pairs. Start is the center plane, end is at positive depth. Project UVs separately.",
+              "oneOf": [
+                {"type":"object","required":["points","profile"],"properties":{"points":{"type":"array","items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"profile":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"side":{"enum":["start","end","both"],"default":"both"}}},
+                {"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","required":["points","profile"],"properties":{"points":{"type":"array","items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"profile":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"side":{"enum":["start","end","both"],"default":"both"}}}}
+              ]
             },
             "axis": {
               "type": "string"
@@ -1325,6 +1326,7 @@
           "type": "object",
           "properties": {
             "response":{"enum":["compact","full"]},
+            "quality":{"type":"object","description":"Separate advisory warnings. Selected triangles: ground Y and longest edge / shortest altitude. Explicit gaps: unsigned nearest surface distance in metres, max 0 for contact.","properties":{"openings":{"type":"array","maxItems":32,"description":"World-space [start,end] XYZ probes through openings. First blocking face per segment. Use all faces or include_neighbors:true.","items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}}},"ground_y":{"type":"number"},"max_aspect":{"type":"number","minimum":1},"gaps":{"type":"array","maxItems":16,"items":{"type":"object","required":["a","b","max"],"properties":{"a":{"type":"object"},"b":{"type":"object"},"min":{"type":"number","minimum":0},"max":{"type":"number","minimum":0}}}}}},
             "spatial":{"type":"boolean","description":"Use a spatial index for complete large surface checks. Read complete and coverage."},
             "group_by":{"enum":["object_pair"],"description":"Rank part pairs by unallowed findings. Implies spatial. total counts pairs, finding_count counts face findings. Check complete."},
             "objects":{"type":"array","items":{"type":"integer"}},
@@ -1725,7 +1727,7 @@
               "type": "boolean"
             },
             "closed": {},
-            "side_faces": {"type":"string","enum":["quads","warped_quads","triangles"],"description":"For cloth and subdivision cages use warped_quads to keep convex projected spans in continuous rows. Default quads require planar spans."},
+            "side_faces": {"type":"string","enum":["quads","warped_quads","triangles"],"description":"Contour lofts preserve quad rows on valid twisted spans. Explicit quads require planar spans. Ellipses default to triangles."},
             "side_diagonal": {"type":"string","enum":["forward","backward"]},
             "ellipses": {
               "type":"object","required":["axis","sides","stations"],
@@ -2160,6 +2162,7 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "check_source":{"enum":["self","neighbors"],"description":"Reject unresolved or incomplete source surface checks before copying. neighbors also includes adjacent geometry. Inspect placements afterwards."},
             "name": {
               "type": "string"
             },
@@ -2182,12 +2185,25 @@
       },
       {
         "name": "object_instance",
-        "description": "Master object, unique name, optional translation value:[x,y,z] Create a linked copy; master shape, topology and shading edits propagate",
+        "description": "Linked copies inherit master edits. Use value for translation or array with a name prefix. Linear arrays take step. Radial arrays take axis and pivot. Count excludes the master.",
         "inputSchema": {
           "type": "object",
           "properties": {
+            "check_source":{"enum":["self","neighbors"],"description":"Reject unresolved or incomplete source surface checks before copying. neighbors also includes adjacent geometry. Inspect placements afterwards."},
             "array": {
-              "type": "object"
+              "type": "object",
+              "required": ["count"],
+              "properties": {
+                "count": {"type":"integer","minimum":1,"maximum":256},
+                "step": {"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Nonzero linear spacing in world coordinates."},
+                "axis": {"type":"string","enum":["X","Y","Z"]},
+                "pivot": {"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"World-space centre of the ring."},
+                "members": {"type":"array","items":{"type":"integer"},"description":"Ordered copy IDs when resizing a radial array."}
+              },
+              "oneOf": [
+                {"required":["step"],"not":{"anyOf":[{"required":["axis"]},{"required":["pivot"]},{"required":["members"]}]}},
+                {"required":["axis","pivot"],"not":{"required":["step"]}}
+              ]
             },
             "name": {
               "type": "string"
@@ -2262,7 +2278,13 @@
           "type": "object",
           "properties": {
             "align": {
-              "type": "object"
+              "type":"object","required":["target","axis","from","to"],
+              "description":"Move a single object along the world axis using bounds. Use instead of value. Verify actual surface spacing with measure_clearance.",
+              "properties":{
+                "target":{"type":"integer"},"axis":{"enum":["X","Y","Z"]},
+                "from":{"enum":["min","center","max"]},"to":{"enum":["min","center","max"]},
+                "offset":{"type":"number","description":"Signed distance added to the target coordinate."}
+              }
             },
             "collection": {},
             "object": {
@@ -2348,7 +2370,7 @@
       },
       {
         "name": "object_scale",
-        "description": "Scale a whole object by the supplied value.",
+        "description": "Scale a linked instance only. For ordinary mesh geometry use move_vertices with per-vertex offsets or scale a vertex selection.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2378,7 +2400,22 @@
                 "to_boundary":{"type":"boolean","description":"Use an open guide crossing the same free boundary at both ends."},
                 "normal":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"},"description":"Outward projection normal."},
                 "gap":{"type":"number","exclusiveMinimum":0,"description":"Full nominal surface gap, in mesh units."},
-                "fit":{"type":"object","description":"Optional insert thickness and inset, return profile, recessed floor, trim profiles and attached parts."},
+                "fit":{
+                  "type":"object",
+                  "additionalProperties":false,
+                  "description":"Finish the cut in one edit. Compare operation.panel.measured before fitting with operation.fit.measured on the final front rims.",
+                  "properties":{
+                    "thickness":{"type":"number","minimum":0,"description":"Insert thickness along the projection normal."},
+                    "inset":{"type":"number","minimum":0,"description":"Recess the insert along the negative normal."},
+                    "returns":{"type":"array","maxItems":32,"description":"Body rim stations [inward depth, positive lateral scale] relative to the original rim.","items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},
+                    "floor":{"type":"boolean","description":"Close a recessed backing. Requires returns and a closed guide."},
+                    "attach":{"type":"array","items":{"type":"integer"},"description":"Existing independent objects to group with the insert."},
+                    "trim":{"type":"array","maxItems":16,"items":{"type":"object","required":["name","profile"],"properties":{
+                      "name":{"type":"string"},
+                      "profile":{"type":"array","minItems":2,"maxItems":32,"items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}}
+                    }}}
+                  }
+                },
                 "offset":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"},"description":"Translate the cutter and explicit pivot before projection on an uncut source."},
                 "origin":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}
               }
@@ -3380,13 +3417,15 @@
       },
       {
         "name": "revolve",
-        "description": "Y up. Axis X/Y/Z (case insensitive). Name or object, segments 8..512, profile [[radius,height],...]. Either winding (counterclockwise preferred). Ring order preserved. Solid: radius 0 at both ends. Off-axis loop: closed_profile:true.",
+        "description": "Y up. Axis X/Y/Z. Use name or object with mode append or replace_region. Segments 8..512. Profile [[radius,height],...] either winding, counterclockwise preferred. Solid ends at radius 0. Off-axis loop needs closed_profile:true.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "axis": {},
             "center": {},
             "closed_profile": {},
+            "mode": {"type":"string","enum":["append","replace_region"],"description":"Required when targeting an existing object."},
+            "region": {"type":"string","description":"Named region for replacement."},
             "name": {
               "type": "string"
             },
@@ -3785,12 +3824,16 @@
       },
       {
         "name": "solid_boolean",
-        "description": "Combine closed outward-wound solids using base, 1 to 64 distinct tools and operation. Creates a uniquely named result unless name or a distinct destination object is supplied. Preserves inputs. Chain using the returned operation.object as the next base.",
+        "description": "Combine closed outward-wound base and 1..64 distinct tools. Inputs survive by default. Use consume_tools for disposable cutters. Result is new unless object targets a distinct destination. Chain with operation.object.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "base": {
               "type": "integer"
+            },
+            "consume_tools": {
+              "type":"boolean","default":false,
+              "description":"Remove only listed tools in the same undo step. Keep the base. Include all linked copies of a consumed master. Result has no replay recipe."
             },
             "mode": {
               "type": "string"
@@ -3943,6 +3986,7 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "surface":{"type":"object","description":"Fit the centerline to the closest target surface within max_move. Steps per segment precede projection and scale sampling.","required":["object","max_move"],"properties":{"object":{"type":"integer"},"max_move":{"type":"number","exclusiveMinimum":0},"steps":{"type":"integer","minimum":1,"maximum":32}}},
             "axis": {
               "type": "string"
             },
@@ -4249,7 +4293,7 @@
       },
       {
         "name": "thicken",
-        "description": "Give faces thickness along a direction, creating new geometry.",
+        "description": "Thicken an open sheet by a positive distance. Use direction: \"normals\" for curved fabric, a fixed vector for translation, or omit direction for planar sheets.",
         "inputSchema": {
           "type": "object",
           "properties": {

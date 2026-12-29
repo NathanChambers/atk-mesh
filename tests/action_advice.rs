@@ -77,7 +77,7 @@ fn every_public_action_has_matching_online_and_offline_parameters() {
             count += 1;
         }
     }
-    assert_eq!(count, 27);
+    assert_eq!(count, 28);
 }
 
 #[test]

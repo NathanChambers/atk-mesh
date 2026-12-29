@@ -40,7 +40,9 @@ fn natural_briefs_find_modelling_intent() {
         let reply = doc.execute(json!({"command":"help","intent":brief})).unwrap();
         let read = &reply["techniques"][0]["read"];
         assert_eq!(read["topic"], "modelling-intent", "{brief}");
-        let page = doc.execute(read.clone()).unwrap();
+        let mut request = read.clone();
+        request["limit"] = json!(256);
+        let page = doc.execute(request).unwrap();
         let text = page["text"].as_str().unwrap();
         assert!(text.contains("Default to a complete object"));
         assert!(text.contains("Low-poly describes a construction style"));
@@ -67,15 +69,35 @@ fn critical_review_follows_the_brief_and_is_discoverable_directly() {
 }
 
 #[test]
+fn radial_patterns_and_pressed_windows_are_discoverable() {
+    let mut doc = atk_mesh::Document::empty();
+    for intent in ["radial array", "repeat tyre tread", "circular studs"] {
+        let help = doc.execute(json!({"command":"help","intent":intent})).unwrap();
+        let read = &help["techniques"][0]["read"];
+        assert_eq!(read["topic"], "linked-radial-patterns", "{intent}");
+        let page = doc.execute(read.clone()).unwrap();
+        assert!(page["text"].as_str().unwrap().contains("array.pivot"));
+    }
+    let help = doc.execute(json!({"command":"help","intent":"pressed door window"})).unwrap();
+    let page = doc.execute(help["techniques"][0]["read"].clone()).unwrap();
+    let example = page["text"].as_str().unwrap().lines()
+        .find(|line| line.contains("\"pressing\"")).unwrap();
+    let result = doc.execute(serde_json::from_str(example).unwrap()).unwrap();
+    assert_eq!(result["operation"]["hole_count"], 1);
+}
+
+#[test]
 fn construction_questions_find_interface_checks() {
     let mut doc = atk_mesh::Document::empty();
-    for intent in ["construction authenticity", "feature importance", "manufacturing interfaces"] {
+    for intent in ["construction authenticity", "feature importance", "manufacturing interfaces", "bonnet latches"] {
         let reply = doc.execute(json!({"command":"help","intent":intent})).unwrap();
         let read = &reply["techniques"][0]["read"];
         assert_eq!(read["topic"], "construction-and-feature-importance", "{intent}");
         let page = doc.execute(read.clone()).unwrap();
         let text = page["text"].as_str().unwrap();
         assert!(text.contains("Rank features by omission"));
+        assert!(text.contains("upper wheel arch"));
+        assert!(text.contains("solid_boolean"));
         assert!(text.contains("inspect_defects"));
     }
 }

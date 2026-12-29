@@ -252,3 +252,128 @@ fn art_direction_reaches_existing_modelling_and_review_topics() {
         assert!(text.contains(cue), "{topic}");
     }
 }
+
+#[test]
+fn static_vehicle_brief_reaches_the_visual_checkpoint() {
+    let discover = |args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_atk-mesh-cli"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()["result"].clone()
+    };
+    let results = discover(&["discover", "manufactured truck"]);
+    let topic = results["techniques"][0]["read"]["topic"].as_str().unwrap();
+    assert_eq!(topic, "construction-and-feature-importance");
+    let page = discover(&["discover", "--topic", topic]);
+    let text = page["text"].as_str().unwrap();
+    for cue in ["cross-section", "form:true", "Skip small edits", "critical-review"] {
+        assert!(text.contains(cue), "{cue}");
+    }
+    let reference = discover(&["discover", "--topic", "reference-modelling-workflow"]);
+    let workflow = reference["text"].as_str().unwrap();
+    assert!(workflow.contains("Batch resolved edits within a milestone"));
+    assert!(!workflow.contains("after each change"));
+    for route in ["workflow", "hard-surface-modeling", "primary-form-blockout", "blockout-review", "vehicle-body-surfacing"] {
+        let page = discover(&["discover", "--topic", route]);
+        assert!(page["text"].as_str().unwrap().contains(topic), "{route}");
+    }
+    let review = discover(&["discover", "--topic", "critical-review"]);
+    assert!(review["text"].as_str().unwrap().contains("only for a fit or motion brief"));
+}
+
+#[test]
+fn assembly_review_is_discoverable_before_modelling() {
+    let cli = env!("CARGO_BIN_EXE_atk-mesh-cli");
+    for (topic, evidence) in [
+        ("reference-modelling-workflow", "actual images"),
+        ("construction-and-feature-importance", "through every layer"),
+        ("critical-review", "intentional_count"),
+    ] {
+        let page = std::process::Command::new(cli).args(["discover", "--topic", topic]).output().unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&page.stdout).unwrap();
+        assert!(reply["result"]["text"].as_str().unwrap().contains(evidence), "{topic}");
+    }
+}
+
+#[test]
+fn portrait_advice_survives_neutral_names_and_offline_builds() {
+    let root = std::env::temp_dir().join(format!("mesh-portrait-guidance-{}", std::process::id()));
+    let mut session = Session::new(root.clone()).unwrap();
+    let brief = json!({"command":"intent","description":"An original human portrait bust"});
+    let saved = session.execute(brief.clone());
+    let read = &saved["result"]["suggestion"]["request"];
+    assert_eq!(read["topic"], "anatomical-edge-flow", "{saved}");
+    assert!(session.execute(brief.clone())["result"].get("suggestion").is_none());
+
+    let page = session.execute(read.clone());
+    let text = page["result"]["text"].as_str().unwrap();
+    let example = text.lines().find(|line| line.trim_start().starts_with(r#"{"command":"surface_add""#)).unwrap();
+    let patch: serde_json::Value = serde_json::from_str(example).unwrap();
+    let before = session.batch_summary()["counts"]["faces"].as_u64().unwrap();
+    let study = session.execute(patch);
+    assert_eq!(study["ok"], true, "{study}");
+    assert_eq!(session.batch_summary()["counts"]["faces"], before + 210);
+    assert!(study["result"].get("suggestion").is_none());
+
+    let points: Vec<_> = (0..65 * 65).map(|i| [i % 65, i / 65, 0]).collect();
+    let polygons: Vec<_> = (0..64 * 64).map(|i| {
+        let start = i + i / 64;
+        [start, start + 1, start + 66, start + 65]
+    }).collect();
+    let grid = json!({"command":"surface_add","name":"Study","points":points,"polygons":polygons});
+    let edit = session.execute(grid.clone());
+    assert_eq!(edit["result"]["suggestion"]["request"], *read);
+    assert!(edit["result"]["suggestion"]["reason"].as_str().unwrap().contains("4096 explicit"));
+    drop(session);
+
+    let recipe = root.join("portrait.json");
+    std::fs::write(&recipe, json!([brief, grid]).to_string()).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_atk-mesh-cli"))
+        .current_dir(&root)
+        .args(["--new-workspace", "native", "--file", "portrait.json", "--output", "portrait.glb"])
+        .output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let receipt: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt["result"]["suggestion"]["request"], *read);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn explicit_density_counts_committed_edits_once_and_respects_opt_out() {
+    let mut construction = atk_mesh::Construction::default();
+    let mut seen = Default::default();
+    let surface = json!({"command":"surface_add","polygons":vec![[0,1,2];2048]});
+    let mut result = json!({"counts":{"faces":20000}});
+    construction.observe(&json!({"command":"transaction","commit":false,"commands":[surface]}));
+    construction.observe(&json!({"command":"surface_add","suggestions":false,"polygons":surface["polygons"]}));
+    construction.observe(&json!({"command":"surface_add","flow":{"bands":[]}}));
+    construction.observe(&surface);
+    construction.suggest(&mut result, &mut seen);
+    assert!(result.get("suggestion").is_none());
+    construction.observe(&json!({"command":"transaction","commit":true,"commands":[surface]}));
+    construction.suggest(&mut result, &mut seen);
+    assert_eq!(result["suggestion"]["request"]["topic"], "edge-networks");
+    result.as_object_mut().unwrap().remove("suggestion");
+    construction.suggest(&mut result, &mut seen);
+    assert!(result.get("suggestion").is_none());
+}
+
+#[test]
+fn brief_guidance_distinguishes_portraits_from_product_faces() {
+    let root = std::env::temp_dir().join(format!("mesh-subject-{}", std::process::id()));
+    let mut session = Session::new(root.clone()).unwrap();
+    for (description, topic) in [
+        ("The face of a watch", None),
+        ("A jacket with a lining", Some("physical-construction")),
+        ("A full body human character", Some("character-construction")),
+        ("An industrial vehicle", Some("construction-and-feature-importance")),
+        ("A human face", Some("anatomical-edge-flow")),
+    ] {
+        let result = session.execute(json!({"command":"intent","description":description}));
+        assert_eq!(result["result"]["suggestion"]["request"]["topic"].as_str(), topic);
+    }
+    drop(session);
+    std::fs::remove_dir_all(root).unwrap();
+}

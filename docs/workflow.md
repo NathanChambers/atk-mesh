@@ -6,7 +6,7 @@ For a new asset, send one help intent with the shape, finish and any known comma
 
 For existing work, start with `{"command":"query_mesh","kind":"objects"}` for object IDs. Use `query_resources` for linked sources and work-in-progress images and `query_reviews` for saved inspection setups. Link a new source with `resource_add`.
 
-For manufactured objects read {"command":"help","topic":"hard-surface-modeling"}. Test one assembly at the intended viewing distance to choose between geometry, edge treatment and mapped detail.
+Start manufactured objects with `construction-and-feature-importance` for shape and assembly. Use `hard-surface-modeling` to choose geometry, edge treatment or mapped detail at the intended viewing distance.
 
 For figures read {"command":"help","topic":"character-construction"} before choosing topology. Check the shoulder, hip and face studies before extending them.
 
@@ -18,7 +18,7 @@ Scale the process to the job. A single edit can go directly to action help. For 
 
 1. Identify landmarks, silhouettes and depth relationships. Take an imaginary cut through the hardest junction. Decide which surfaces continue, separate or turn back.
 2. Describe the primary masses with sparse guides or a structure. Distinguish measured contours from required mesh edges. Compare a continuous surface with a local patch or a shared guide network where directions change.
-3. Inspect a coarse study from two directions. Change one proportion and compare the same views. Resolve the silhouette before a detailed coordinate batch makes revision expensive.
+3. Use the first assembled view to judge proportions. Add another angle if depth is unclear. Correct visible silhouette problems before adding detail.
 4. Test one junction in context. Trace edge paths into both neighbours. Reserve transition space and pin only genuine constraints. If every local cut travels around the whole asset, reconsider the layout.
 5. Add density where curvature requires it. Inspect the cage, one subdivision and a section through an attachment. Check shape, flow, spacing and intersections independently. A closed mesh can still have an unintended crease.
 
@@ -66,7 +66,7 @@ For a head, establish the silhouette and place fixed landmarks for the brow, lid
 
 - Generating inside an existing object requires explicit `mode:"append"` or `mode:"replace_region"`. Query components before appending; replace a named region when iterating the same part. Bounds overlap warnings are candidates, not surface-intersection findings.
 - Distinguish object joining, face deletion, bridging and welding. `object_join` combines ownership only. `delete_faces` requires an explicit orphan-vertex choice. Preview a multi-step repair with protections, read the final report, then commit the accepted `preview_id` with its revision. A changed revision requires a fresh preview.
-- Scope `inspect_defects` to the changed surfaces and their neighbors for local overlap checks. Use `measure_clearance` for unsigned surface separation and `inspect_volume` for protected-box intrusion. Check moving interfaces in representative poses. Read completeness and limitations. Record intentional contact only for explicit face or region pairs with reasons.
+- Scope `inspect_defects` to the changed surfaces and their neighbors for local overlap checks. When functional fit or movement matters, use `measure_clearance` for unsigned surface separation, `inspect_volume` for protected-box intrusion and representative poses for moving interfaces. Read completeness and limitations. Record intentional contact only for explicit face or region pairs with reasons.
 - Save fixed camera presets for player height and comparison angles. A written brief can use camera-only `review_run` presets with scoped dimensions, clearances, and protected volumes. Include wireframe, tessellation, or defect reports where the planned edit needs them. Reference presets can also render overlays. Change framing through `review_update` and read the evidence before assessing. Use named regions and recorded construction parameters where practical.
 - Plan edge flow around curves, recesses, seams, and parts expected to move or change. For curved sections that will bend or subdivide, read `loft-topology` before choosing diagonals. A flat static cap can use a planar n-gon. Compare clean `topology` and `tessellation` captures before accepting a complex panel or preparing export. Use `retriangulate_region` for a planar patch that needs a better fill. Rebuild warped or edit-sensitive surfaces with deliberate loops and validate one likely future edit.
 - Verify camera framing with a capture before running a new preset with clearance or defect checks. Reuse a successful transaction preview receipt while its revision is current.

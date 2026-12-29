@@ -12,6 +12,14 @@ struct Technique {
 
 const CARDS: &[Technique] = &[
     Technique {
+        name: "Linked radial patterns",
+        terms: "radial circular array repeat repeated pattern tread lugs studs bolts spokes",
+        approach: "Place one master, then call object_instance with array.count, axis and pivot. Count excludes the master.",
+        avoid: "Use a separate master for each staggered row. Omit step and value for rings.",
+        commands: &["object_instance", "query_mesh"],
+        topic: "linked-radial-patterns",
+    },
+    Technique {
         name: "Review feedback",
         terms: "annotation annotations comments recording recordings queue reviewer",
         approach: "Read project review_feedback, verify the model and claim one queued item before editing.",
@@ -21,8 +29,8 @@ const CARDS: &[Technique] = &[
     },
     Technique {
         name: "Critical review",
-        terms: "critical critique credibility shortcuts realism giveaway giveaways self-review",
-        approach: "Inspect the first complete pass at delivery size. Rank visible failures and verify corrections in matched views.",
+        terms: "critical critique credibility shortcuts realism giveaway giveaways self-review assembly acceptance blocked openings contact triage",
+        approach: "Check assembled openings and reference views. Triage all spatial findings and quality warnings. Verify corrections in matched views.",
         avoid: "Keep the original scope. Preserve successful features and stop when further changes are speculative.",
         commands: &["capture","inspect_defects","inspect_uv"],
         topic: "critical-review",
@@ -45,10 +53,10 @@ const CARDS: &[Technique] = &[
     },
     Technique {
         name: "Construction and feature importance",
-        terms: "authenticity believable manufactured manufacturing fabrication prioritize prioritise importance attachments junctions interfaces",
-        approach: "Trace how the product is used, supported and assembled. Resolve the most visible interfaces before repeating details.",
+        terms: "authenticity believable manufactured manufacturing fabrication vehicles truck prioritize prioritise importance attachments junctions interfaces bonnet clamshell latches pressing pressed door window emboss handle recess stamping",
+        approach: "Resolve the silhouette, changing sections and visible joins before detail. Replace one milestone preview with a form sheet and fix the largest visible mismatch.",
         avoid: "Do not substitute decorative parts for missing contact, retention or access geometry.",
-        commands: &["query_mesh","inspect_defects","capture"],
+        commands: &["extrude_polygon","query_mesh","inspect_defects","capture_views"],
         topic: "construction-and-feature-importance",
     },
     Technique {
@@ -61,10 +69,10 @@ const CARDS: &[Technique] = &[
     },
     Technique {
         name: "Fitted assemblies",
-        terms: "assembly assemblies repeat repeated recipe mirrored handed pivot finish bezels seals thickness jambs returns recessed sill pockets fitted optical lamp lamps headlights quarter glass buttons keys dials knobs radio keypad engines nozzles cluster",
-        approach: "Use assembly build for independently editable parts with shared UVs and finish slots. Repeat a recipe for the other side. For fitted optics, cut the panel on the uncut shell first.",
-        avoid: "Reproject from the original shell when moving a pocket. Inspect both rims and check clearance before repeating.",
-        commands: &["object_separate_faces","assembly","inspect_defects","transaction"],
+        terms: "assembly assemblies repeat repeated recipe mirror mirrored reflected opposite handed pivot align offset clearance placement finish bezels seals thickness jambs returns recessed sill pockets fitted optical lamp lamps headlights quarter glass buttons keys dials knobs radio keypad engines nozzles cluster",
+        approach: "Repeat assembly build with from and mirror_axis for the other side. Place independent parts with object_move.align. For functional fit use measure_clearance.",
+        avoid: "Reproject from the original shell when moving a pocket. Inspect both rims and the visible seam before repeating.",
+        commands: &["object_separate_faces","assembly","object_move","measure_clearance","inspect_defects","transaction"],
         topic: "fitted-assemblies",
     },
     Technique {
@@ -233,7 +241,7 @@ const CARDS: &[Technique] = &[
     Technique {
         name: "Loft topology",
         terms: "loft lofting warped quads cloak cloaks cape capes skirt poncho draped deforming contours cage",
-        approach: "Align matching contour points along folds or ridges. For curved spans that must bend or subdivide, set side_faces to warped_quads. Check one bend before extending the grid.",
+        approach: "Align matching contour points along folds or ridges. Contour lofts accept warped_quads when a span twists but stays convex in projection. Set side_faces to quads for strict planarity. Ellipse stations default to triangles. Cut openings with delete_faces after lofting. Check one bend before extending the grid.",
         avoid: "Triangulating a failed span locks in a diagonal. Check winding, correspondence and spacing first.",
         commands: &["loft", "inspect_edge_flow", "capture", "query_animation"],
         topic: "loft-topology",
@@ -241,7 +249,7 @@ const CARDS: &[Technique] = &[
     Technique {
         name: "Vehicle body surfacing",
         terms: "automotive car cars roadster vehicle bodywork fuselage helicopter aircraft hull fairing continuous shell elliptical stations arches fender wheelbase zebra stripes body validate joins intersections early",
-        approach: "Build a continuous skin with connect loft ellipses or connect strip section_guides. For a subdivision cage read loft-topology. Inspect the shell and one fitted part with inspect_defects group_by object_pair before repetition.",
+        approach: "For separate assemblies start with construction-and-feature-importance. For continuous skins use connect loft ellipses or connect strip section_guides. For a subdivision cage read loft-topology. Inspect the shell and one fitted part with inspect_defects group_by object_pair before repetition.",
         avoid: "Overlapping closed solids leave internal faces. Check shared rims and reflection stripes before panel cuts.",
         commands: &["loft", "inspect_defects", "form_guide_set", "query_form_guides", "quad_strip", "subdivision_surface", "regenerate_component", "capture"],
         topic: "vehicle-body-surfacing",
@@ -257,9 +265,9 @@ const CARDS: &[Technique] = &[
     Technique {
         name: "Feature-first construction",
         terms: "anatomy anatomical organic character characters creature alien humanoid portrait bust muzzle eyes eye face facial head heads cheek mouth lips jaw brow topology flow",
-        approach: "Read anatomical-edge-flow and edge-networks. Start with surface_add flow.curves. Specify ellipses, offset profiles and smooth sections. Mesh samples paths, bridges partial orbital and muzzle arcs across the cheek and mirrors quads. Check the shaded profile separately.",
+        approach: "Start a portrait with a sparse lid, lip and shared cheek in surface_add flow. See the runnable half-face in anatomical-edge-flow. Check the shaded profile and edge directions together before extending the skull. Add resolution locally.",
         avoid: "A circular rim welded into a rectangular grid still boxes the feature. Carry direction across the transition. Keep the ear root continuous and release only the free fold.",
-        commands: &["surface_add", "form_guide_set", "define_structure", "inspect_loop", "inspect_edge_flow", "inspect_patch", "replace_patch", "inspect_defects"],
+        commands: &["surface_add", "form_guide_set", "define_structure", "inspect_loop", "inspect_edge_flow", "inspect_patch", "replace_patch", "inspect_surface_bends", "fair_surface", "inspect_defects"],
         topic: "anatomical-edge-flow",
     },
     Technique {
@@ -295,10 +303,18 @@ const CARDS: &[Technique] = &[
         topic: "junction-review",
     },
     Technique {
+        name: "Panel edge finishes",
+        terms: "rolled lip chamfer folded returns return flange hem opening edge finishing",
+        approach: "Use panel.fit.returns for a fitted opening or connect extend for a free closed rim. Inspect the cross section and the back.",
+        avoid: "Return scale depends on the opening size. Check the actual strip for intersections, especially at tight corners.",
+        commands: &["object_separate_faces", "query_boundaries", "inspect_defects", "capture"],
+        topic: "panel-edge-finishes",
+    },
+    Technique {
         name: "Curved panel cuts",
-        terms: "curved panel cuts constant width shut line door bonnet hatch bodywork gap seam extraction split",
-        approach: "Place a closed spline guide on a smooth untextured sheet. Cut with object_separate_faces.panel and inspect the measured rim distances and reflection stripes before adding returns.",
-        avoid: "A projected cut needs a single front-facing surface. Keep both offsets inside its silhouette and away from openings.",
+        terms: "curved panel cuts constant width shut line door bonnet hood hatch bodywork gap seam extraction extract split arch arches boundary returns",
+        approach: "Cut an untextured shell with object_separate_faces.panel. For a bonnet reaching a wheel arch use an open guide and to_boundary. Add fit.returns and check fit.measured after inset.",
+        avoid: "Choose a normal facing every crossed facet. Keep closed guides inside the sheet. Both ends of an open cut must cross the same free boundary.",
         commands: &["form_guide_set", "object_separate_faces", "query_boundaries", "inspect_defects", "capture"],
         topic: "curved-panel-cuts",
     },
@@ -381,10 +397,10 @@ const CARDS: &[Technique] = &[
     },
     Technique {
         name: "Surface refinement",
-        terms: "curvature continuity lofts refinement local relax relaxation smoothing smooth pinch pinching sculpt shading subdivision refine dent",
-        approach: "Compare the control cage and subdivision. Move a small neighborhood with protected rim points. Use deform region for connected falloff and pinned relaxation on quads or triangles.",
+        terms: "curvature continuity lofts refinement local fair fairing ripple ripples bends relax relaxation smoothing smooth pinch pinching sculpt shading subdivision refine dent",
+        approach: "For an unintended ridge on smooth quads use inspect_surface_bends on the cage and refine fair on the affected patch. Pin landmarks. Use deform region for connected falloff and pinned relaxation on quads or triangles.",
         avoid: "Broad smoothing can erase a fold or shrink an opening.",
-        commands: &["capture", "move_vertices", "shape_region", "sculpt_grab", "relax_surface"],
+        commands: &["capture", "inspect_surface_bends", "fair_surface", "move_vertices", "shape_region", "sculpt_grab", "relax_surface"],
         topic: "local-sculpting",
     },
 ];
@@ -437,7 +453,7 @@ pub(super) fn regional(mesh: &crate::Mesh, request: &Value, revision: u64) -> Re
     Ok(result)
 }
 
-fn words(s: &str) -> BTreeSet<String> {
+pub(super) fn words(s: &str) -> BTreeSet<String> {
     s.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)

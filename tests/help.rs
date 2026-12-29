@@ -19,8 +19,8 @@ fn help_exposes_embedded_guidance_with_exact_pages_and_no_model_changes() {
     let tasks = index["result"]["tasks"].as_object().unwrap();
     assert_eq!(tasks["export_assets"], json!(["export","export-verification"]));
     assert_eq!(tasks["sculpt_geometry"][0], "local-sculpting");
-    let sculpt = session.execute(json!({"command":"help","topic":"local-sculpting"}));
-    let sculpt_alias = session.execute(json!({"command":"help","topic":"sculpt"}));
+    let sculpt = session.execute(json!({"command":"help","topic":"local-sculpting","limit":256}));
+    let sculpt_alias = session.execute(json!({"command":"help","topic":"sculpt","limit":256}));
     assert_eq!(sculpt_alias["result"], sculpt["result"]);
     let sculpt_text = sculpt["result"]["text"].as_str().unwrap();
     for term in ["move_vertices", "sculpt_stroke", "disconnected_components"] {

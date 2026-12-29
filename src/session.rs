@@ -600,7 +600,7 @@ impl Session {
         let mut measurements = None;
         if let Some(cameras) = preset.get("views") {
             self.check_references(cameras)?;
-            measurements = inspection_views::capture(&mut self.document, cameras, &preset, &mut views, true)?;
+            measurements = inspection_views::capture(&mut self.document, cameras, &preset, &mut views, inspection_views::Output::Inspection)?;
             let scoped = coverage.as_ref().is_some_and(|c| c["mode"] == "scoped");
             self.compare_views(cameras, &preset, &mut views, scoped)?;
         }

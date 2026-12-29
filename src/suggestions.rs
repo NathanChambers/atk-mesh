@@ -163,12 +163,50 @@ pub(super) fn for_result(
     }
 }
 
+const DENSE_CAGE: usize = 4096;
+
+fn subject(description: &str) -> Option<(&'static str, &'static str)> {
+    let words = crate::techniques::words(description);
+    let has = |terms: &[&str]| terms.iter().any(|term| words.contains(*term));
+    let anatomy = has(&["human", "humanoid", "character", "creature", "person", "woman", "man", "anatomical"]);
+    let feature = has(&["face", "head"]) && anatomy;
+
+    if (feature || has(&["portrait", "bust", "facial"])) && !has(&["body", "torso", "limbs"]) {
+        return Some(("anatomical-edge-flow", "Start with a sparse lid and lip joined through the cheek. Use the surface_add flow example, then check the edge directions and shaded profile before extending the skull."));
+    }
+
+    if anatomy && has(&["body", "torso", "limbs", "character", "figure"]) {
+        return Some(("character-construction", "Establish proportions and test shared bands at a shoulder or hip before repeating detail."));
+    }
+
+    if has(&["garment", "jacket", "clothing", "cloak", "shirt", "trousers"]) {
+        return Some(("physical-construction", "Establish the drape, supporting contacts and thickness of one opening before repeating folds."));
+    }
+
+    if has(&["vehicle", "truck", "helicopter", "car", "aircraft", "forklift", "furniture", "chair", "desk", "manufactured"]) {
+        return Some(("construction-and-feature-importance", "Resolve changing cross-sections and one visible junction in the assembled silhouette before surface detail."));
+    }
+
+    None
+}
+
+pub(super) fn brief(description: &str, seen: &mut BTreeSet<&'static str>) -> Option<Value> {
+    let (topic, reason) = subject(description)?;
+    if !seen.insert(topic) {
+        return None;
+    }
+
+    Some(json!({"reason":reason,"request":{"command":"help","topic":topic}}))
+}
+
 /// Session-local command evidence. No geometry scan or persistent project state.
 #[derive(Default)]
 pub struct Construction {
     automatic_builds: usize,
     anatomical_parts: usize,
     facial_solids: usize,
+    explicit_faces: usize,
+    named_face: bool,
     automatic_face: bool,
     automatic_body: bool,
     inspected: bool,
@@ -205,7 +243,11 @@ impl Construction {
                 }
                 self.automatic_builds += 1;
             }
-            Some("surface_add") => {}
+            Some("surface_add") => {
+                if let Some(polygons) = request["polygons"].as_array() {
+                    self.explicit_faces += polygons.len();
+                }
+            }
             Some("loft") => self.lofts += 1,
             Some("object_create_box" | "extrude_polygon" | "revolve") => self.solids += 1,
             Some("move_vertices" | "sculpt_stroke" | "sculpt_profile" | "shape_region" | "sculpt_grab") => self.refined = true,
@@ -216,6 +258,7 @@ impl Construction {
         for word in name.split(|c: char| !c.is_ascii_alphabetic()) {
             match word {
                 "head" | "face" | "nose" | "jaw" | "cheek" | "lips" | "mouth" | "brow" => {
+                    self.named_face = true;
                     if matches!(request["command"].as_str(), Some("build_structure" | "revolve" | "object_create_box" | "extrude_polygon")) {
                         self.facial_solids += 1;
                         self.automatic_face |= request["command"] == "build_structure";
@@ -233,9 +276,44 @@ impl Construction {
     }
 
     pub fn suggest(&self, result: &mut Value, seen: &mut BTreeSet<&'static str>) {
-        if !result.is_object() || result.get("suggestion").is_some() {
+        let faces = result["counts"]["faces"].as_u64().unwrap_or(0) as usize;
+        self.advise(result, seen, None, faces);
+    }
+
+    pub fn suggest_for_document(&self, result: &mut Value, seen: &mut BTreeSet<&'static str>, intent: Option<&str>, document: &crate::Document) {
+        self.advise(result, seen, intent, document.mesh.faces.len());
+    }
+
+    fn advise(&self, result: &mut Value, seen: &mut BTreeSet<&'static str>, intent: Option<&str>, faces: usize) {
+        if !result.is_object() {
             return;
         }
+
+        let section = result["suggestion"]["request"]["command"] == "inspect_section";
+        if result.get("suggestion").is_some() && !section {
+            return;
+        }
+
+        if !self.inspected && faces >= DENSE_CAGE && self.explicit_faces >= DENSE_CAGE && seen.insert("cage-density") {
+            let topic = intent.and_then(subject).map(|(topic, _)| topic);
+            let (topic, check) = match topic {
+                Some("anatomical-edge-flow") => ("anatomical-edge-flow", "Trace lid and lip loops across the cheek. If rows cross the features, rebuild that patch with sparse surface_add flow before adding detail."),
+                Some("character-construction") => ("character-construction", "Check joint loops and concentrate density around bends."),
+                None if self.named_face && intent.is_none() => ("anatomical-edge-flow", "Check lid and lip loops across the cheek before adding detail."),
+                _ => ("edge-networks", "Check whether detail rows run across unrelated surfaces. Use local bands or a density transition where needed."),
+            };
+            let reason = format!("{faces} faces in the mesh, {} explicit polygons supplied before a loop or patch check. {check}", self.explicit_faces);
+            if section {
+                seen.remove("section");
+            }
+            result["suggestion"] = json!({"reason":reason,"request":{"command":"help","topic":topic}});
+            return;
+        }
+
+        if section {
+            return;
+        }
+
         let advice = if self.automatic_face && seen.insert("face-flow") {
             Some(("anatomical-edge-flow", "Check the face before extending the skull. Automatic surface cells do not follow the orbital and muzzle loops. Test a shared cheek in surface_add flow."))
         } else if self.facial_solids >= 2 && seen.insert("face-flow") {
@@ -244,7 +322,7 @@ impl Construction {
             Some(("body-anatomical-edge-flow", "Automatic surface cells follow a grid. For a deforming character use this volume as a guide and test shared shoulder and hip bands before adding density."))
         } else if self.automatic_builds >= 2 && seen.insert("cell-layout") {
             Some(("edge-networks", "Repeated automatic surface builds sample each volume separately. For a continuous skin check the join and consider shared boundary paths."))
-        } else if self.anatomical_parts > 0 && !self.inspected && result["counts"]["faces"].as_u64().unwrap_or(0) >= 4096 && seen.insert("cage-density") {
+        } else if self.anatomical_parts > 0 && !self.inspected && faces >= DENSE_CAGE && seen.insert("cage-density") {
             Some(("character-construction", "The mesh already has thousands of faces. Check a sparse joint or cheek study before adding detail."))
         } else if self.anatomical_parts >= 3 && !self.inspected && seen.insert("check-joints") {
             Some(("joint-deformation-topology", "Several anatomical regions were built without a recorded loop or patch check. Inspect shared edges at a bend before detailing or subdividing."))
