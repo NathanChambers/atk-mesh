@@ -32,6 +32,7 @@
                 <button id="workspace-open" type="button" aria-label="Browse project" aria-haspopup="dialog" aria-controls="workspace-picker" aria-keyshortcuts="Control+p Meta+p" title="Browse project (Ctrl+P)" hidden>
                     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7V5h6l2 2h10v12H3Z"/></svg>
                 </button>
+                <select id="lod-level" aria-label="Level of detail" title="Level of detail" hidden></select>
                 <div class="workspace-info">
                     <span id="workspace-path">Loading workspace…</span>
                     <div class="connection" role="status"><span id="connection-dot"></span><span id="connection">Connecting</span><span id="revision"></span></div>
@@ -197,7 +198,8 @@
                     <button id="animation-clip-open" class="icon-control" type="button" aria-label="Choose animation clip" aria-haspopup="dialog" aria-controls="animation-clip-picker" title="Choose animation clip" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg></button>
                     <span id="animation-clip-name" title="Rest pose">Rest pose</span>
                 </div>
-                <div class="rig-display" role="group" aria-label="Rig display">
+                <div id="rigid-clips" class="rig-display" role="group" aria-label="Object clips" hidden></div>
+                <div id="skeleton-tools" class="rig-display" role="group" aria-label="Rig display">
                     <button id="animation-bones" class="icon-control" type="button" aria-label="Bones" title="Bones" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 20 4-9 12-7-7 12-9 4Zm0 0 7-7 9-9M8 11l5 5"/></svg></button>
                     <button id="animation-hierarchy" class="icon-control" type="button" aria-label="Hierarchy" title="Hierarchy" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 8v4m-6 4v-4h12v4"/><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/></svg></button>
                     <button id="animation-joints" class="icon-control" type="button" aria-label="Joints" title="Joints" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><circle class="icon-fill" cx="12" cy="12" r="2"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2"/></svg></button>

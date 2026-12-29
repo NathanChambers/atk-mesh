@@ -9,6 +9,13 @@ header { position: relative; z-index: 3; display: grid; grid-template-columns: m
 .workspace { display: flex; align-items: center; gap: 9px; min-width: 0; color: #b1bac7; font-size: 12px; }
 .workspace svg { width: 17px; height: 17px; flex-shrink: 0; fill: none; stroke: #8291a3; stroke-width: 1.5; stroke-linejoin: round; }
 .workspace-info { display: grid; gap: 4px; min-width: 0; }
+#lod-level { pointer-events: auto; font: inherit; font-weight: 600; color: #dfebff; background: #20242bea; border: 1px solid #ffffff26; border-radius: 8px; padding: 7px 5px; cursor: pointer; }
+#animation-controls .rig-display[hidden], #lod-level[hidden] { display: none; }
+#rigid-clips button { overflow: hidden; text-overflow: ellipsis; max-width: 90px; }
+@media (max-width: 650px) {
+    #rigid-clips button { max-width: 56px; padding-inline: 5px; }
+    .workspace:has(#lod-level:not([hidden])) .workspace-info { display: none; }
+}
 #workspace-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: auto; }
 #workspace-open { display: grid; place-items: center; flex-shrink: 0; width: 36px; padding: 0; pointer-events: auto; background: #20242be6; border-color: #ffffff16; }
 #workspace-open[hidden] { display: none; }
@@ -143,6 +150,24 @@ select:focus-visible { outline: 2px solid #8ca9c4; outline-offset: 2px; }
     .viewer-modes button { padding-inline: 3px; }
     .header-actions .icon-control { width: 25px; }
     .header-actions { padding-inline: 2px; }
+}
+
+/* Explorer can narrow the canvas independently of the browser window. */
+#viewer:has(#lod-level:not([hidden])) { container-type: inline-size; }
+@container (max-width: 1080px) {
+    header { grid-template-columns: auto minmax(0, 1fr); gap: 6px; padding: 10px 16px; }
+    .workspace { grid-column: 1 / -1; }
+    .viewer-modes { justify-self: start; }
+    footer { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+    #animation-controls { grid-column: 1 / -1; grid-row: 1; justify-self: center; max-width: 100%; }
+    footer:has(#animation-controls:not([hidden])) :is(.metadata, .instructions) { grid-row: 2; }
+    #objects-panel { top: 114px; }
+}
+@container (max-width: 690px) {
+    .header-actions { grid-column: 1 / -1; justify-self: start; }
+    #animation-controls { grid-template-columns: minmax(72px, 1fr) auto minmax(110px, 2fr); }
+    #rigid-clips button { padding-inline: 4px; max-width: 54px; }
+    #objects-panel { top: 160px; }
 }
 @media (max-height: 520px) {
     .instructions { display: none; }

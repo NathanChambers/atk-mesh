@@ -7,8 +7,10 @@ import { createAnimationSampler } from './animation.js';
 import { ProjectBrowser } from './project-browser.js';
 
 const element = id => document.getElementById(id);
-const workspaceTarget = new URLSearchParams(window.location.search).get('workspace');
-const workspaceQuery = workspaceTarget === null ? '' : `?${new URLSearchParams({ workspace: workspaceTarget })}`;
+let workspaceTarget = new URLSearchParams(window.location.search).get('workspace');
+const queryFor = path => path === null ? '' : `?${new URLSearchParams({ workspace: path })}`;
+let workspaceQuery = queryFor(workspaceTarget);
+let pendingLevel = null;
 let viewer = null;
 let geometryKey = null;
 let savedStateTag = null;
@@ -242,8 +244,13 @@ function showAnimationFrame() {
     viewer.setRigPose(transforms, rigDisplay);
 }
 
+function availableClips(mesh) {
+    return mesh?.motion?.clips ?? mesh?.rig?.clips ?? {};
+}
+
 function selectAnimation(name, previous = null) {
-    const clip = Object.hasOwn(viewer.mesh.rig?.clips || {}, name) ? viewer.mesh.rig.clips[name] : null;
+    const clips = availableClips(viewer.mesh);
+    const clip = Object.hasOwn(clips, name) ? clips[name] : null;
     animation = clip === null ? null : {
         name, clip, sampler: createAnimationSampler(viewer.mesh, clip),
         time: Math.min(previous?.time ?? 0, clip.duration),
@@ -254,6 +261,9 @@ function selectAnimation(name, previous = null) {
     const clipName = element('animation-clip-name');
     clipName.textContent = animation?.name ?? 'Rest pose';
     clipName.title = clipName.textContent;
+    for (const button of element('rigid-clips').children) {
+        button.setAttribute('aria-pressed', String(button.textContent === name));
+    }
     const time = element('animation-time');
     time.disabled = animation === null;
     time.max = clip?.duration ?? 1;
@@ -267,19 +277,31 @@ function selectAnimation(name, previous = null) {
 
 function syncAnimationControls(mesh) {
     const bones = mesh.rig?.bones ?? [];
+    const clips = availableClips(mesh);
+    const quick = element('rigid-clips');
+    const names = Object.keys(clips);
+    quick.hidden = !mesh.motion || !names.length || names.length > 3;
+    element('skeleton-tools').hidden = !quick.hidden;
+    quick.replaceChildren(...(quick.hidden ? [] : names.map(name => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = name;
+        button.title = 'Play ' + name;
+        button.addEventListener('click', () => selectAnimation(name));
+        return button;
+    })));
     element('animation-bones').disabled = !bones.some(bone => bone.tail != null);
     element('animation-hierarchy').disabled = !bones.some(bone => bone.parent != null);
     element('animation-joints').disabled = bones.length === 0;
 
     if (animation !== null) { selectAnimation(animation.name, animation); }
     else { showAnimationFrame(); }
-    const clips = mesh.rig?.clips ?? {};
     element('animation-clip-open').disabled = Object.keys(clips).length === 0;
     if (element('animation-clip-picker').open === true) { renderClipMatches(); }
 }
 
 function renderClipMatches() {
-    const clips = viewer.mesh?.rig?.clips ?? {};
+    const clips = availableClips(viewer.mesh);
     const search = element('animation-clip-search');
     const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     clipMatches = [['', 'Rest pose'], ...Object.keys(clips).map(name => [name, name])]
@@ -353,7 +375,7 @@ function advanceAnimation(seconds) {
     const { duration, looping } = animation.clip;
     if (animation.time >= duration) {
         animation.time = looping ? animation.time % duration : duration;
-        if (looping === false) {
+        if (!looping) {
             animation.playing = false;
             element('animation-play').textContent = 'Play';
         }
@@ -474,6 +496,12 @@ function selectViewerMode(mode) {
     }
     element('animation-controls').hidden = mode !== 'animation';
     selectRenderMode(renderModes[mode]);
+    if (mode === 'animation' && animation === null && viewer.mesh?.motion) {
+        const rest = Object.entries(availableClips(viewer.mesh)).find(([, clip]) =>
+            Object.values(clip.tracks).every(([key]) =>
+                [...(key.rotation ?? []), ...(key.translation ?? [])].every(value => value === 0)));
+        if (rest) { selectAnimation(rest[0], { time: 0, playing: false }); }
+    }
     showAnimationFrame();
 }
 
@@ -483,7 +511,7 @@ function setConnection(connected) {
 }
 
 function showState(state, fileKey = null) {
-    const nextGeometryKey = fileKey ?? JSON.stringify([state.mesh.vertices, state.mesh.faces, state.mesh.objects, state.mesh.flat_faces, state.mesh.panel_normals, state.mesh.collections, state.mesh.primary_collections, state.mesh.uvs, state.mesh.textures, state.mesh.face_textures, state.mesh.vertex_colors, state.mesh.rig, state.mesh.form_guides]);
+    const nextGeometryKey = fileKey ?? JSON.stringify([state.mesh.vertices, state.mesh.faces, state.mesh.objects, state.mesh.flat_faces, state.mesh.panel_normals, state.mesh.collections, state.mesh.primary_collections, state.mesh.uvs, state.mesh.textures, state.mesh.face_textures, state.mesh.vertex_colors, state.mesh.rig, state.mesh.motion, state.mesh.form_guides]);
     if (nextGeometryKey !== geometryKey) {
         const firstLoad = geometryKey === null;
         viewer.setMesh(state.mesh);
@@ -492,7 +520,7 @@ function showState(state, fileKey = null) {
             viewer.setStyle(null);
             shaderOptions.replaceChildren();
             projectLabel = 'Project default';
-            renderModes.animation = 'vertex_color_shaded';
+            renderModes.animation = state.mesh.motion && state.mesh.textures ? 'material' : 'vertex_color_shaded';
             renderModes.mesh = state.mesh.default_shader ? 'style' : 'shaded';
             if (workspace === null) { selectRenderMode(renderModes[viewerMode]); }
         }
@@ -592,12 +620,52 @@ async function discoverWorkspaces(options) {
 
     const paths = data.result.workspaces.map(workspace => workspace.path);
     explorerPaths = paths;
+    syncLevels(paths);
     element('workspace-path').textContent = workspaceTarget ?? 'No workspace selected';
     element('workspace-path').title = workspaceTarget ?? '';
     projectBrowser.setWorkspaces(paths);
     if (!window.ATKExplorer && firstDiscovery && workspaceTarget === null && !new URLSearchParams(window.location.search).has('view_snapshots')) {
         openWorkspacePicker();
     }
+}
+
+function syncLevels(paths) {
+    const picker = element('lod-level');
+    const pattern = /^(.*\/)?lod(\d+)$/i;
+    const current = workspaceTarget?.match(pattern);
+    const levels = current ? paths.filter(path => {
+        const match = path.match(pattern);
+        return match && match[1] === current[1];
+    }).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) : [];
+    picker.hidden = levels.length < 2 || !levels.includes(workspaceTarget);
+    if (picker.hidden) { return; }
+    picker.replaceChildren(...levels.map(path => {
+        const option = document.createElement('option');
+        option.value = path;
+        option.textContent = 'LOD ' + path.match(pattern)[2];
+        return option;
+    }));
+    picker.value = pendingLevel ?? workspaceTarget;
+}
+
+function activateLevel(path) {
+    saveWorkspaceView();
+    events?.close();
+    events = null;
+    eventsOpen = false;
+    workspaceTarget = workspace = path;
+    workspaceQuery = queryFor(path);
+    viewer.textureQuery = workspaceQuery;
+    savedStateTag = null;
+    regionCache = null;
+    ++styleRequest;
+    const url = new URL(window.location.href);
+    url.searchParams.set('workspace', path);
+    window.history.replaceState(null, '', url);
+    element('workspace-path').textContent = path;
+    element('workspace-path').title = path;
+    window.dispatchEvent(new Event('atk-assets-changed'));
+    connectUpdates();
 }
 
 function fuzzySearchScore(label, terms) {
@@ -630,6 +698,13 @@ function openWorkspacePicker() {
 }
 
 function selectWorkspace(path) {
+    const picker = element('lod-level');
+    if (!picker.hidden && [...picker.options].some(option => option.value === path)) {
+        element('workspace-picker').close();
+        picker.value = path;
+        picker.dispatchEvent(new Event('change'));
+        return;
+    }
     if (path === workspaceTarget) {
         element('workspace-picker').close();
         return;
@@ -695,8 +770,9 @@ async function refresh() {
             return;
         }
 
-        const query = workspaceMode === 'viewer' ? workspaceQuery : '';
-        if (workspaceMode === 'viewer' && eventsOpen === false) {
+        const level = pendingLevel;
+        const query = level !== null ? queryFor(level) : workspaceMode === 'viewer' ? workspaceQuery : '';
+        if (level === null && workspaceMode === 'viewer' && eventsOpen === false) {
             const metadata = await readJson('/state/meta' + query, options);
             if (stopped === true) { return; }
             if (savedStateTag !== null && metadata.result.tag === savedStateTag) {
@@ -706,7 +782,7 @@ async function refresh() {
             }
         }
 
-        const request = savedStateTag === null ? options : { ...options, headers: { 'If-None-Match': savedStateTag } };
+        const request = level !== null || savedStateTag === null ? options : { ...options, headers: { 'If-None-Match': savedStateTag } };
         if (directProjects) { clearTimeout(timeout); }
         const response = await fetch((directProjects ? '/viewer-project.json' : '/state') + query, request);
         if (stopped === true) { return; }
@@ -717,10 +793,15 @@ async function refresh() {
         }
         const tag = response.headers?.get('ETag');
         const data = directProjects && response.ok
-            ? { result: await response.json(), workspace: workspaceTarget }
+            ? { result: await response.json(), workspace: level ?? workspaceTarget }
             : await checkedJson(response);
         if (stopped === true) { return; }
 
+        if (level !== pendingLevel) { return; }
+        if (level !== null) {
+            pendingLevel = null;
+            activateLevel(level);
+        }
         element('objects-open').disabled = false;
         let restoreView = false;
         if (typeof data.workspace === 'string') {
@@ -739,7 +820,11 @@ async function refresh() {
             }
         }
         element('model-name').textContent = workspaceMode === 'viewer' ? 'Saved model' : 'Live model';
-        showState(data.result, directProjects ? tag : null);
+        showState(data.result, directProjects && tag ? workspaceTarget + ':' + tag : null);
+        if (level !== null) {
+            if (viewer.displayMode === 'style') { refreshStyle(); }
+            savedViewerSnapshot = viewerSnapshot();
+        }
         if (restoreView === true) {
             restoreWorkspaceView();
             savedViewerSnapshot = viewerSnapshot();
@@ -754,6 +839,10 @@ async function refresh() {
     } catch (error) {
         if (stopped === true) { return; }
 
+        if (pendingLevel !== null) {
+            pendingLevel = null;
+            element('lod-level').value = workspaceTarget;
+        }
         setConnection(false);
         element('notice').hidden = false;
         if ((error instanceof TypeError && /fetch|network|load failed/i.test(error.message)) || error.name === 'AbortError') {
@@ -790,6 +879,10 @@ function initialize() {
         return;
     }
     inspector = new ObjectInspector(viewer);
+    element('lod-level').addEventListener('change', event => {
+        pendingLevel = event.target.value === workspaceTarget ? null : event.target.value;
+        requestRefresh();
+    });
     captures = viewerCaptures({ tool: 'atk-mesh', capture: captureContext, restore: restoreCapture, thumbnail: () => still(viewer, null, 180) });
     const review = workspaceTarget !== null && reviewFeedback(viewer, inspector, captureContext, applyViewerView);
     if (document.body) inspection(viewer, inspector, review || null);
