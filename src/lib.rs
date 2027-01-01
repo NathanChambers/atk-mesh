@@ -43,6 +43,7 @@ mod glb;
 mod help;
 mod inspection;
 mod instances;
+mod native_import;
 mod material_handoff;
 mod material_bind;
 mod cage;
@@ -92,7 +93,7 @@ mod uv;
 mod vertex_colors;
 mod workflow;
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ModelShader {
     SimpleLit,
@@ -835,6 +836,7 @@ impl Document {
             "object_join" => return cleanup::join(&mut self.mesh, request).map(Some),
             "delete_faces" => return cleanup::delete_faces(&mut self.mesh, request).map(Some),
             "uv_unwrap" | "uv_pack" => return atlas::edit(&mut self.mesh, request, command == "uv_pack").map(Some),
+            "import_mesh" => return native_import::import(&mut self.mesh, request).map(Some),
             "import_glb" => return glb::import(&mut self.mesh, request).map(Some),
             "stretch_band" => return stretch::edit(&mut self.mesh, request).map(Some),
             "import_fbx" | "import_obj" => return fbx_import::import(&mut self.mesh, request).map(Some),

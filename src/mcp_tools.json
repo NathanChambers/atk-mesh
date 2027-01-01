@@ -1223,8 +1223,79 @@
         }
       },
       {
+        "name": "import_mesh",
+        "description": "Append an editable native Mesh snapshot as a named collection. Supply exactly one of path or session. Use objects to select source IDs, value to translate and bone to bind rigidly to the destination rig.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "New collection name and prefix for each imported object."
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Native workspace folder staged inside the active workspace. Offline CLI paths resolve from the working directory."
+            },
+            "session": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Simple sibling session name under the same managed .mesh/workspaces folder. Active editor only."
+            },
+            "source_revision": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Require this saved source revision."
+            },
+            "scale": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Uniform unit conversion about the source origin before translation. Default 1."
+            },
+            "objects": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 1,
+              "description": "Source object IDs. Select the master along with a linked instance to retain the link."
+            },
+            "value": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number"
+              },
+              "description": "Additive XYZ translation in model units."
+            },
+            "bone": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Existing destination bone for rigid binding. Required when importing a rigged source."
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "session"
+              ]
+            }
+          ]
+        }
+      },
+      {
         "name": "import_glb",
-        "description": "path inside the active model workspace Append static GLB 2.0 triangle geometry as editable objects, undoable; preserves existing geometry and IDs",
+        "description": "Append editable static GLB 2.0 triangles from a workspace path. Retain TEXCOORD_0 and COLOR_0 RGB. Report dropped non-opaque alpha. Source normals are recomputed and materials and textures are omitted.",
         "inputSchema": {
           "type": "object",
           "properties": {

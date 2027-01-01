@@ -80,6 +80,30 @@ fn each_exporter_verifies_its_output_and_glb_respects_merge_and_visibility() {
 }
 
 #[test]
+fn glb_comparison_detects_repaint_without_geometry_changes() {
+    let root = std::env::temp_dir().join(format!("mesh-verify-rgb-{}", std::process::id()));
+    common::write_cube_project(&root);
+    let mut session = Session::open_workspace(root.clone()).unwrap();
+    let mut paint = json!({"command":"vertex_color_set","vertices":[1],"color":[1,0,0]});
+    send(&mut session, paint.clone());
+    let exported = send(&mut session, json!({"command":"export","format":"glb"}));
+    let path = &exported["result"]["artifacts"]["glb"]["path"];
+    let check = json!({"command":"export_verify","path":path,"baseline":"source","response":"full"});
+    let before = send(&mut session, check.clone());
+    assert_eq!(before["result"]["status"], "passed");
+    assert!(before["result"]["observed"]["primitive_hashes"][0]["COLOR_0"].is_string());
+
+    paint["color"] = json!([0,1,0]);
+    send(&mut session, paint);
+    let after = send(&mut session, check);
+    assert_eq!(after["result"]["status"], "failed");
+    let findings = after["result"]["findings"].as_array().unwrap();
+    assert!(findings.iter().any(|f| f["check"] == "primitive_hashes"));
+    drop(session);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn review_verifies_bytes_and_reuses_receipts_across_sessions() {
     let root = std::env::temp_dir().join(format!("mesh-verify-receipt-{}", std::process::id()));
     common::write_cube_project(&root);

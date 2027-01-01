@@ -104,6 +104,10 @@ pub(super) fn compact_fields(mut result: Value, selection_path: &str) -> Value {
     // Keep top-level metadata keys; bound the contents independently of field ordering.
     if let Some(object) = result.as_object_mut() {
         for (key, value) in object {
+            // A large comparison report must leave its pass/fail result readable.
+            if key == "status" && value.as_str().is_some_and(|status| status.len() <= 512) {
+                continue;
+            }
             if matches!(
                 key.as_str(),
                 "revision"

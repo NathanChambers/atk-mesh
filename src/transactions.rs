@@ -378,6 +378,7 @@ pub(super) fn execute(document: &mut Document, request: &Value) -> Result<Value,
                 | "capture"
                 | "capture_views"
                 | "measure_clearance"
+                | "import_mesh"
                 | "resource_add"
         )
             || command.starts_with("query_")

@@ -1561,6 +1561,11 @@ fn compact_mesh_discovery_and_automatic_preview_summary() {
         let response: Value = serde_json::from_slice(&out.stdout).unwrap();
         response["result"].clone()
     };
+    for (search, command) in [("import GLB with vertex colors", "import_glb"), ("import native workspace panel", "import_mesh")] {
+        let response = call("mesh_schema", json!({"search":search}));
+        let signature = &response["structuredContent"]["result"][command];
+        assert!(signature["parameters"].is_array(), "{response}");
+    }
     let cut = call("mesh_schema", json!({"command":"object_separate_faces"}));
     let panel = &cut["structuredContent"]["result"]["inputSchema"]["properties"]["panel"]["properties"];
     for key in ["thickness", "inset", "returns", "floor", "trim", "attach"] {

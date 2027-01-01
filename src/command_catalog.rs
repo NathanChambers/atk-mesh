@@ -122,6 +122,14 @@ pub fn primitive_commands(query: &str) -> Vec<&'static str> {
     let has = |terms: &[&str]| terms.iter().any(|term| words.contains(term));
     let general = has(&["primitive", "primitives"]);
     let mut commands = Vec::new();
+    if has(&["import", "importing"]) {
+        if has(&["glb"]) {
+            commands.push("import_glb");
+        }
+        if has(&["native", "workspace", "workspaces", "sibling"]) || lower.contains("import_mesh") {
+            commands.push("import_mesh");
+        }
+    }
     if general || has(&["rounded", "panel", "panels", "beveled", "bevelled", "prism"]) {
         commands.push("mold_panel");
         commands.push("extrude_polygon");

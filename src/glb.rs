@@ -79,31 +79,36 @@ pub(crate) fn accessor(
     document: &Value,
     binary: &[u8],
     index: &Value,
-    shape: &str,
+    attribute: &str,
 ) -> Result<Vec<Vec<f64>>, String> {
     let index = integer(index)?;
     let source = document["accessors"].get(index).ok_or("unknown accessor")?;
-    if source.get("sparse").is_some() || source["normalized"].as_bool().unwrap_or(false) {
-        return Err("sparse and normalized GLB accessors are not supported".into());
+    if source.get("sparse").is_some() {
+        return Err("sparse GLB accessors are not supported".into());
     }
+    let normalized = match source.get("normalized") {
+        None => false,
+        Some(value) => value.as_bool().ok_or("invalid GLB normalized flag")?,
+    };
     let component = integer(&source["componentType"])?;
-    let (width, components) = if shape != "SCALAR" {
-        if component != 5126 || source["type"] != shape {
-            return Err(format!("GLB attribute must be float {shape}"));
-        }
-        (4, if shape == "VEC2" { 2 } else { 3 })
-    } else {
-        if source["type"] != "SCALAR" || !matches!(component, 5121 | 5123 | 5125) {
-            return Err("GLB indices must be unsigned SCALAR".into());
-        }
-        (
-            match component {
-                5121 => 1,
-                5123 => 2,
-                _ => 4,
-            },
-            1,
-        )
+    let shape = source["type"].as_str().ok_or("missing GLB accessor type")?;
+    let components = match (attribute, shape) {
+        ("SCALAR", "SCALAR") => 1,
+        ("VEC3", "VEC3") => 3,
+        ("VEC2", "VEC2") => 2,
+        ("COLOR_0", "VEC3") => 3,
+        ("COLOR_0", "VEC4") => 4,
+        _ => return Err(format!("invalid GLB {attribute} accessor type {shape}")),
+    };
+    let appearance = matches!(attribute, "VEC2" | "COLOR_0");
+    let (width, divisor) = match (component, normalized) {
+        (5121, false) if components == 1 => (1, 1.0),
+        (5123, false) if components == 1 => (2, 1.0),
+        (5125, false) if components == 1 => (4, 1.0),
+        (5126, false) if components > 1 => (4, 1.0),
+        (5121, true) if appearance => (1, 255.0),
+        (5123, true) if appearance => (2, 65535.0),
+        _ => return Err(format!("unsupported GLB {attribute} component type or normalization")),
     };
     let view_index = integer(&source["bufferView"])?;
     let view = document["bufferViews"]
@@ -149,7 +154,11 @@ pub(crate) fn accessor(
                 _ => f32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as f64,
             };
             if !number.is_finite() {
-                return Err("non-finite GLB position".into());
+                return Err(format!("non-finite GLB {attribute} value"));
+            }
+            let number = number / divisor;
+            if attribute == "COLOR_0" && !(0.0..=1.0).contains(&number) {
+                return Err("GLB COLOR_0 components must be in [0,1]".into());
             }
             value.push(number);
         }
@@ -252,6 +261,9 @@ struct Importer<'a> {
     objects: Vec<u64>,
     vertices: usize,
     faces: usize,
+    uv_faces: usize,
+    colored_vertices: usize,
+    discarded_alpha_vertices: usize,
 }
 
 impl Importer<'_> {
@@ -325,10 +337,32 @@ impl Importer<'_> {
                 if self.vertices > 1_000_000 || self.faces > 1_000_000 {
                     return Err("GLB exceeds one million vertices or faces".into());
                 }
+                let read_attribute = |name: &str, kind: &str| -> Result<_, String> {
+                    let Some(index) = primitive["attributes"].get(name) else {
+                        return Ok(None);
+                    };
+                    let values = accessor(self.document, self.binary, index, kind)?;
+                    if values.len() != positions.len() {
+                        return Err(format!("{name} attribute count mismatch"));
+                    }
+                    Ok(Some(values))
+                };
+                let uvs = read_attribute("TEXCOORD_0", "VEC2")?;
+                let colors = read_attribute("COLOR_0", "COLOR_0")?;
+
                 let mut vertices = Vec::with_capacity(positions.len());
                 for position in positions {
                     let position = point(world, [position[0], position[1], position[2]]);
                     vertices.push(self.mesh.add_vertex(position)?);
+                }
+                if let Some(colors) = colors {
+                    for (&vertex, color) in vertices.iter().zip(colors) {
+                        self.mesh.vertex_colors.insert(vertex, [color[0], color[1], color[2]]);
+                        if color.get(3).is_some_and(|alpha| *alpha < 1.0) {
+                            self.discarded_alpha_vertices += 1;
+                        }
+                    }
+                    self.colored_vertices += vertices.len();
                 }
                 for triangle in indices.chunks_exact(3) {
                     let mut face = vec![
@@ -339,7 +373,16 @@ impl Importer<'_> {
                     if determinant < 0.0 {
                         face.swap(1, 2);
                     }
-                    self.mesh.add_face(face)?;
+                    let face_id = self.mesh.add_face(face)?;
+                    if let Some(coords) = &uvs {
+                        // Key corners by vertex ID, independent of reflected winding.
+                        let corners = triangle.iter().map(|&i| {
+                            let uv = &coords[i];
+                            (vertices[i], [uv[0], 1.0 - uv[1]])
+                        });
+                        self.mesh.uvs.insert(face_id, corners.collect());
+                        self.uv_faces += 1;
+                    }
                 }
                 self.mesh
                     .objects
@@ -397,6 +440,9 @@ pub(crate) fn import_document(mesh: &mut Mesh, document: &Value, binary: &[u8]) 
         objects: vec![],
         vertices: 0,
         faces: 0,
+        uv_faces: 0,
+        colored_vertices: 0,
+        discarded_alpha_vertices: 0,
     };
     for root in roots {
         importer.node(integer(root)?, IDENTITY, 0)?;
@@ -404,7 +450,20 @@ pub(crate) fn import_document(mesh: &mut Mesh, document: &Value, binary: &[u8]) 
     if importer.objects.is_empty() {
         return Err("GLB scene contains no mesh objects".into());
     }
-    Ok(
-        json!({"objects":importer.objects,"vertices":importer.vertices,"faces":importer.faces,"warnings":["Geometry only: UVs, materials, textures, colors and source normals are not retained. Shading is recomputed by the mesh tool.","Node transforms are baked into vertices; mesh nodes become independent editable objects. Vertices are not welded or simplified."]}),
-    )
+    let mut warnings = vec![
+        "Materials, textures and source normals are not retained. Shading is recomputed by the mesh tool.",
+        "Node transforms are baked into vertices. Mesh nodes become independent editable objects without welding.",
+    ];
+    if importer.discarded_alpha_vertices > 0 {
+        warnings.push("COLOR_0 contains non-opaque alpha. Only RGB is retained.");
+    }
+    Ok(json!({
+        "objects": importer.objects,
+        "vertices": importer.vertices,
+        "faces": importer.faces,
+        "uv_faces": importer.uv_faces,
+        "colored_vertices": importer.colored_vertices,
+        "discarded_alpha_vertices": importer.discarded_alpha_vertices,
+        "warnings": warnings,
+    }))
 }

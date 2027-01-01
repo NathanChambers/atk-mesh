@@ -121,7 +121,7 @@ pub(super) fn execute(request: &Value, mesh: &crate::Mesh, revision: u64) -> Res
                 "get_started":["minimal-example","physical-construction","project-integration"],
                 "model_geometry":["reference-preparation","workflow","form-guides","joint-guides","semantic-form-guide-markings","editable-solids-and-subdivision","command-api","batch-commands"],
                 "finish_or_revise":["critical-review","silhouette-and-finish-pass","saved-reference-reviews","reference-alignment"],
-                "model_characters":["character-construction","character-proportions","anatomical-edge-flow","body-anatomical-edge-flow","joint-deformation-topology","hands-and-feet","loft-topology","edge-networks","critical-review","form-guides","build-and-revise-an-eyelid-strip","layered-character-geometry","boundary-preserving-patch-edits","saved-reference-reviews"],
+                "model_characters":["character-construction","character-proportions","anatomical-edge-flow","body-anatomical-edge-flow","joint-deformation-topology","hands-and-feet","loft-topology","edge-networks","critical-review","form-guides","build-and-revise-an-eyelid-strip","layered-character-geometry","modular-equipment-import","boundary-preserving-patch-edits","saved-reference-reviews"],
                 "sculpt_geometry":["local-sculpting","bounded-surface-cleanup"],
                 "inspect_and_review":["visual-picking","workspace-resources","capture-cameras","validation-render-modes","saved-reference-reviews"],
                 "plan_repeated_parts":["linked-mesh-instances"],
@@ -130,6 +130,7 @@ pub(super) fn execute(request: &Value, mesh: &crate::Mesh, revision: u64) -> Res
                 "check_moving_parts":["junction-review","independent-defect-diagnostics"],
                 "edit_materials":["uv-editing-and-vertex-painting","layered-textures-and-material-previews"],
                 "rig_and_animate":["motion-authoring","rigging-and-animation"],
+                "import_assets":["modular-equipment-import","importing-glb-geometry"],
                 "export_assets":["export","export-verification"],
                 "report_cli_feedback":["cli-feedback"]
             },

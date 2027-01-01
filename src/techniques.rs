@@ -68,6 +68,22 @@ const CARDS: &[Technique] = &[
         topic: "reference-modelling-workflow",
     },
     Technique {
+        name: "Modular equipment import",
+        terms: "gear loadout native sibling workspace workspaces sessions snapshot pouches components",
+        approach: "Use import_mesh for editable gear from a saved Mesh workspace. Choose source objects and an optional destination bone, then check the fitted collection against its neighbours.",
+        avoid: "A snapshot is independent of later source edits. Include the master to retain a linked instance. Source rigs and animation stay in the source.",
+        commands: &["import_mesh", "query_mesh", "inspect_defects", "material_handoff"],
+        topic: "modular-equipment-import",
+    },
+    Technique {
+        name: "Static GLB import",
+        terms: "importing uv uvs rgb colors colours",
+        approach: "Use import_glb for editable triangles with primary UVs and RGB vertex colors. Use import_mesh for a native workspace with texture maps.",
+        avoid: "Static GLB import skips materials and source normals. Skinned nodes and animation are unsupported.",
+        commands: &["import_glb", "query_mesh", "material_handoff"],
+        topic: "importing-glb-geometry",
+    },
+    Technique {
         name: "Fitted assemblies",
         terms: "assembly assemblies repeat repeated recipe mirror mirrored reflected opposite handed pivot align offset clearance placement finish bezels seals thickness jambs returns recessed sill pockets fitted optical lamp lamps headlights quarter glass buttons keys dials knobs radio keypad engines nozzles cluster",
         approach: "Repeat assembly build with from and mirror_axis for the other side. Place independent parts with object_move.align. For functional fit use measure_clearance.",
@@ -500,6 +516,12 @@ pub fn search(r: &Value) -> Result<Value, String> {
         if card.topic == "character-construction" && (motion || portrait) {
             continue;
         }
+        if card.topic == "importing-glb-geometry" && intent != "*" && !(query.contains("glb") && contains(&["import", "importing"])) {
+            continue;
+        }
+        if card.topic == "modular-equipment-import" && contains(&["glb", "fbx", "obj"]) && !contains(&["native", "modular"]) {
+            continue;
+        }
         let exact = card.name.eq_ignore_ascii_case(intent);
         let (commands, actions) = crate::families::guidance(card.commands);
         let suggestion = json!({
@@ -528,11 +550,18 @@ pub fn search(r: &Value) -> Result<Value, String> {
         3
     };
     let results: Vec<_> = matches.into_iter().take(limit).map(|x| x.2).collect();
-    let mut result = json!({"techniques":results,"browse":{"command":"help","intent":"*"}});
     let mut primitives = crate::command_catalog::primitive_commands(intent);
     if primitives == ["revolve"] {
         primitives.push("vertex_color_set");
     }
+    for card in &results {
+        match card["read"]["topic"].as_str() {
+            Some("modular-equipment-import") => primitives.push("import_mesh"),
+            Some("importing-glb-geometry") => primitives.push("import_glb"),
+            _ => {}
+        }
+    }
+    let mut result = json!({"techniques":results,"browse":{"command":"help","intent":"*"}});
     let tools = crate::command_catalog::editor_tools();
     if orbital {
         primitives.extend(["revolve", "extrude_polygon"]);

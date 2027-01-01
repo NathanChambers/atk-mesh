@@ -486,3 +486,31 @@ fn brief_guidance_distinguishes_portraits_from_product_faces() {
     drop(session);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn static_glb_discovery_distinguishes_native_assembly() {
+    let mut document = atk_mesh::Document::empty();
+    let guide = document.execute(json!({"command":"help","intent":"import GLB with UVs and vertex colours"})).unwrap();
+    assert_eq!(guide["techniques"][0]["read"]["topic"], "importing-glb-geometry");
+    assert!(guide["signatures"]["import_glb"].is_object());
+    assert!(guide["signatures"]["import_mesh"].is_null());
+}
+
+#[test]
+fn modular_character_gear_discovers_native_mesh_import() {
+    let mut document = atk_mesh::Document::empty();
+    let intent = "modular character gear assembly from a sibling workspace";
+    let guide = document.execute(json!({"command":"help","intent":intent})).unwrap();
+    let card = &guide["techniques"][0];
+    assert_eq!(card["read"]["topic"], "modular-equipment-import");
+    let signature = &guide["signatures"]["import_mesh"];
+    assert_eq!(signature["required"], json!(["name"]));
+    for key in ["name", "path", "session", "source_revision", "objects", "scale", "value", "bone"] {
+        assert!(signature["parameters"].as_array().unwrap().contains(&json!(key)), "{key}");
+    }
+    let topic = document.execute(card["read"].clone()).unwrap();
+    let text = topic["text"].as_str().unwrap();
+    for term in ["import_mesh", "Chest", "operation.object_map", "include_neighbors"] {
+        assert!(text.contains(term), "{term}");
+    }
+}

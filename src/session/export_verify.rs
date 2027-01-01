@@ -167,6 +167,10 @@ fn glb_summary(bytes: &[u8]) -> Result<Value, String> {
                     let normals = crate::glb::accessor(&document, binary, index, "VEC3")?;
                     hashes[key] = json!(accessor_hash(&normals));
                 }
+                if key == "COLOR_0" {
+                    let colors = crate::glb::accessor(&document, binary, index, "COLOR_0")?;
+                    hashes[key] = json!(accessor_hash(&colors));
+                }
                 if key == "TEXCOORD_0" {
                     let coordinates = crate::glb::accessor(&document, binary, index, "VEC2")?;
                     hashes[key] = json!(accessor_hash(&coordinates));

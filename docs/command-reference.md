@@ -1227,12 +1227,31 @@ To recover an exact array or object from a previous compact reply, send `query_r
 | `cube` | â€” | Reset mesh, undoable |
 | `save` | optional `response:"full"` | Default: `artifacts.project` path and size; full: versioned native project |
 | `load` | `project: {version:6,mesh:...}` | Validate and replace document, undoable; versions 1â€“5 also load |
-| `import_glb` | `path` inside the active model workspace | Append static GLB 2.0 triangle geometry as editable objects, undoable; preserves existing geometry and IDs |
+| `import_mesh` | `name`, exactly one of `path` or `session`, optional `source_revision`, `objects`, `scale`, `value`, `bone` | Append editable native objects to a new named collection. See Modular equipment import. |
+| `import_glb` | `path` inside the active model workspace | Append editable static GLB triangles with primary UVs and RGB vertex colors. Existing geometry and IDs are preserved. |
 | `import_fbx` | `path` inside the active model workspace | Import static geometry or inspect takes and load skinned characters. See motion-authoring |
 | `import_obj` | `path` inside the active model workspace | Append Wavefront OBJ polygon geometry as editable objects, undoable; preserves existing geometry and IDs |
 | `export` | optional `format: "fbx"`, `"glb"`, `"stl"` or `"obj"`, `response:"full"` | Compact replies provide a file path and size under `artifacts`. Full replies return `fbx_base64`, `glb_base64`, `stl_base64` or `obj`. The API defaults to OBJ. CLI output extensions `.fbx`, `.glb` and `.stl` select their corresponding formats. |
 
 Cube face 4 is the top. IDs remain stable through transforms; extrusion and inset preserve the cap face ID. New topology commands return an `operation` object alongside the normal inspection result, including created IDs, removed IDs or vertex remapping as appropriate. Deleting vertices or faces does not recycle their IDs in subsequent edits. Allocation high-water marks are included in native projects; older version-1 projects without them still load. Undo/redo restores the full mesh state, including selections and ID allocation. Loading or resetting a document replaces its ID namespace. Views expire after 32 captures and become stale after any document mutation. History retains 100 edits. The browser checks for CLI edits every 400 ms.
+
+### Modular equipment import
+
+Use `import_mesh` to assemble a character from gear authored in separate native Mesh workspaces. The destination gets a snapshot of the saved geometry. The source stays read-only, and later source edits leave the fitted gear unchanged.
+
+Supply a new collection `name` and exactly one source. In an active editor, `session` is a sibling name under the same managed `.mesh/workspaces` directory. For `path`, stage the native workspace folder inside the active model workspace. To assemble directly across projects, use an offline CLI recipe with absolute paths or paths relative to the working directory. Use a fresh destination for each rebuild.
+
+To fit a pouch from a managed sibling to a character with an existing `Chest` bone, first check the source revision and object IDs with `query_mesh` and `kind:"objects"`. Then run this command in the destination, substituting the observed IDs and revision.
+
+```json
+{"command":"import_mesh","name":"Belt pouch","session":"pouch","source_revision":12,"objects":[2,3],"bone":"Chest","value":[0.081,0,0]}
+```
+
+To bring in an entire unrigged workspace as a separate equipment collection, use `{"command":"import_mesh","name":"Pack","path":"parts/pack"}`. The importer prefixes each object name with the collection name and a space. Set `scale` to a positive factor such as 0.001 to convert millimetres to metres. It scales positions, pivots and instance anchors about the source world origin. Optional `value` then adds an XYZ offset in destination model units. The optional `source_revision` guards the saved source version.
+
+The snapshot retains editable polygons, shading, UVs, vertex colors, used textures and the selected portions of source collections. Select the master together with its instances to retain their links. A rigged source requires `bone`, which rigidly binds the imported objects to a destination bone. Source rigs, animation and procedural history stay behind.
+
+Use a regular batch with individual replies for imports. Set `response:"full"` on the import when you need complete ID maps for large selections. Record `operation.collection`, `operation.objects`, `operation.source_revision` and the source-to-destination IDs in `operation.object_map`. Check `operation.warnings`, `operation.collection_map` and `operation.texture_map`. The destination retains its shader defaults. Check the imported IDs with `inspect_defects` and `include_neighbors:true`, then use `material_handoff` to inspect paint and UV coverage before export.
 
 ### Importing GLB geometry
 
@@ -1242,7 +1261,9 @@ For OBJ, send `{"command":"import_obj","path":"scan.obj"}`. Coordinates retain t
 
 For animated FBX use the motion-authoring topic for inspect, character and animation modes. For static FBX, send `{"command":"import_fbx","path":"cargo.fbx"}`. The same workspace path and undo rules apply. FBX import keeps polygon boundaries and transforms each mesh node into an independent object with its node origin as pivot. Coordinates convert to right-handed Y-up meters. Static import takes base geometry and omits UVs, source normals, colors, materials, textures, rigs and animation. FBX sources are limited to 512 MiB. Polygons with repeated vertex references or degenerate area are skipped and counted in the import result. FBX export remains available through `export` with `format:"fbx"`.
 
-Import is geometry only: UVs, textures, materials, vertex colors and source normals are not retained; the tool recomputes shading. Keep the original GLB alongside the project. Animation, skins, morph targets, required extensions, sparse/normalized geometry accessors, external buffers and non-triangle primitives are rejected. Imports are limited to 64 MiB and one million vertices/faces. Container and transform conventions follow the [Khronos glTF 2.0 specification](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html).
+Static GLB import retains `TEXCOORD_0` per face corner and `COLOR_0` RGB per vertex. Both accept floats or normalized unsigned 8-bit and 16-bit components. UVs are VEC2 and the importer converts V to `1 - V` to match the native convention. Colors are VEC3 or VEC4 in [0,1]. RGB values are copied numerically. The importer drops alpha and warns when any value is below one. Read `uv_faces`, `colored_vertices` and `discarded_alpha_vertices` in the operation receipt. The last count covers only non-opaque vertices. GLB export verification includes the source color values in the per-primitive hashes.
+
+GLB materials, textures and source normals are omitted. Mesh recomputes shading. Keep the original GLB alongside the project. Animation, skins, morph targets, required extensions, sparse accessors, normalized positions or indices, external buffers and non-triangle primitives are rejected. Imports are limited to 64 MiB and one million vertices/faces. Container and transform conventions follow the [Khronos glTF 2.0 specification](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html).
 
 Set `$env:MESH_PORT = "7879"` before starting a server and invoking the CLI to work alongside another workspace. Without a configured port, each server gets an available port from the OS. Pass the printed port to the CLI with `--port PORT`.
 

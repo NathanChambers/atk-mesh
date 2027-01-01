@@ -707,18 +707,31 @@ fn weight_ramp(mesh: &Mesh, request: &Value) -> Result<BTreeMap<u64, Vec<Influen
     Ok(weights)
 }
 
-fn rigid_weights(mesh: &Mesh, request: &Value, bone: &Value) -> Result<BTreeMap<u64, Vec<Influence>>, String> {
+fn rigid_influence(mesh: &Mesh, bone: &Value) -> Result<Influence, String> {
     let rig = mesh.rig.as_ref().ok_or("define a rig first")?;
     let bone = bone.as_str().ok_or("bone must be a name")?;
     if !rig.bones.iter().any(|candidate| candidate.name == bone) {
         return Err(format!("unknown bone {bone}"));
     }
+    Ok(Influence { bone: bone.to_owned(), weight: 1.0 })
+}
+
+// Import supplies newly allocated vertex IDs. The document validates the entire edit once.
+pub(super) fn bind_rigid(mesh: &mut Mesh, vertices: impl Iterator<Item = u64>, bone: &Value) -> Result<(), String> {
+    let influence = rigid_influence(mesh, bone)?;
+    let rig = mesh.rig.as_mut().ok_or("define a rig first")?;
+    rig.weights.extend(vertices.map(|id| (id, vec![influence.clone()])));
+    Ok(())
+}
+
+fn rigid_weights(mesh: &Mesh, request: &Value, bone: &Value) -> Result<BTreeMap<u64, Vec<Influence>>, String> {
+    let influence = rigid_influence(mesh, bone)?;
     if request.get("vertices").is_some() {
         return Err("rigid binding uses object scope".into());
     }
     let object = request["object"].as_u64().and_then(|id| mesh.objects.get(&id))
         .ok_or("rigid binding requires an existing object")?;
-    let influences = vec![Influence { bone: bone.to_owned(), weight: 1.0 }];
+    let influences = vec![influence];
     Ok(object.vertices.iter().map(|&id| (id, influences.clone())).collect())
 }
 

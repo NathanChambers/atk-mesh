@@ -1255,12 +1255,43 @@ impl Session {
         self.document.execute(edit)
     }
 
-    fn import_mesh(&mut self, request: &Value, format: &str) -> Result<Value, String> {
+    fn import_native(&mut self, request: &Value) -> Result<Value, String> {
+        if request.get("session").is_none() {
+            return self.import_file(request, "native mesh");
+        }
+        if request.get("path").is_some() {
+            return Err("provide exactly one native mesh path or session".into());
+        }
+        let name = request["session"].as_str().ok_or("session must be a workspace name")?;
+        if name.trim().is_empty() || name.contains(['/', '\\', ':']) || name.ends_with(['.', ' ']) || name.chars().any(char::is_control) {
+            return Err("invalid mesh session".into());
+        }
+        let root = self.workflow_directory().canonicalize().map_err(|e| e.to_string())?;
+        let base = root.parent().filter(|path| path.ends_with(".mesh/workspaces"))
+            .ok_or("session import requires a managed .mesh/workspaces destination")?;
+        let source = base.join(name).canonicalize().map_err(|e| e.to_string())?;
+        if source.parent() != Some(base) {
+            return Err("source must be a sibling Mesh workspace".into());
+        }
+        if source == root {
+            return Err("cannot import the current workspace into itself".into());
+        }
+
+        let mut edit = request.clone();
+        edit.as_object_mut().unwrap().remove("session");
+        edit["path"] = json!(source);
+        self.document.execute(edit)
+    }
+
+    fn import_file(&mut self, request: &Value, format: &str) -> Result<Value, String> {
         let path = request["path"].as_str().ok_or("path is required")?;
         let directory = fs::canonicalize(self.workflow_directory()).map_err(|e| e.to_string())?;
         let path = fs::canonicalize(directory.join(path)).map_err(|e| e.to_string())?;
         if !path.starts_with(&directory) {
             return Err(format!("{format} must remain inside workspace"));
+        }
+        if path == directory {
+            return Err("cannot import the current workspace into itself".into());
         }
         let mut edit = request.clone();
         edit["path"] = json!(path);
@@ -1539,12 +1570,14 @@ impl Session {
             self.import_material(&request, true)
         } else if request["command"] == "texture_import" {
             self.import_texture(&request)
+        } else if request["command"] == "import_mesh" {
+            self.import_native(&request)
         } else if request["command"] == "import_glb" {
-            self.import_mesh(&request, "GLB")
+            self.import_file(&request, "GLB")
         } else if request["command"] == "import_obj" {
-            self.import_mesh(&request, "OBJ")
+            self.import_file(&request, "OBJ")
         } else if request["command"] == "import_fbx" {
-            self.import_mesh(&request, "FBX")
+            self.import_file(&request, "FBX")
         } else if request["command"] == "query_record" {
             self.query_record(&request)
         } else if request["command"] == "compare_reference" {

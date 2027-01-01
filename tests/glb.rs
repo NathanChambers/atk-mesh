@@ -15,7 +15,11 @@ impl Fixture {
         Self(path)
     }
 
-    fn write(&self, mut source: Value) -> PathBuf {
+    fn write(&self, source: Value) -> PathBuf {
+        self.write_with_attributes(source, &[])
+    }
+
+    fn write_with_attributes(&self, mut source: Value, extra: &[u8]) -> PathBuf {
         let mut binary = vec![];
         for position in [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
             for component in position {
@@ -24,9 +28,14 @@ impl Fixture {
             binary.extend([0; 4]);
         }
         binary.extend([0, 1, 2, 0]);
+        binary.extend_from_slice(extra);
         source["asset"] = json!({"version":"2.0"});
         source["buffers"] = json!([{"byteLength":binary.len()}]);
         source["bufferViews"] = json!([{"buffer":0,"byteLength":48,"byteStride":16},{"buffer":0,"byteOffset":48,"byteLength":3}]);
+        if !extra.is_empty() {
+            let view = json!({"buffer":0,"byteOffset":52,"byteLength":extra.len(),"byteStride":8});
+            source["bufferViews"].as_array_mut().unwrap().push(view);
+        }
         if source.get("accessors").is_none() {
             source["accessors"] = json!([{"bufferView":0,"componentType":5126,"type":"VEC3","count":3},{"bufferView":1,"componentType":5121,"type":"SCALAR","count":3}]);
         }
@@ -224,4 +233,84 @@ fn unsupported_features_and_out_of_bounds_accessors_fail_atomically() {
         document.execute(json!({"command":"inspect"})).unwrap(),
         before
     );
+}
+
+fn painted_triangle() -> Value {
+    let mut data = source();
+    data["accessors"] = json!([
+        {"bufferView":0,"componentType":5126,"type":"VEC3","count":3},
+        {"bufferView":1,"componentType":5121,"type":"SCALAR","count":3},
+        {"bufferView":2,"componentType":5123,"normalized":true,"type":"VEC2","count":3},
+        {"bufferView":2,"componentType":5121,"normalized":true,"type":"VEC4","count":3,"byteOffset":4}
+    ]);
+    data["meshes"] = json!([{"primitives":[{
+        "attributes":{"POSITION":0,"TEXCOORD_0":2,"COLOR_0":3},"indices":1
+    }]}]);
+    data
+}
+
+// Three interleaved normalized UV16 / RGBA8 records.
+const PAINT: [u8; 24] = [
+    0, 0, 0, 0, 255, 0, 0, 255,
+    255, 255, 0, 0, 0, 128, 0, 255,
+    0, 0, 255, 255, 0, 0, 255, 120,
+];
+
+#[test]
+fn import_keeps_paint_and_uv_corners_under_reflection() {
+    let fixture = Fixture::new();
+    let path = fixture.write_with_attributes(painted_triangle(), &PAINT);
+    let mut doc = Document::default();
+    let result = doc.execute(json!({"command":"import_glb","path":path})).unwrap();
+    let receipt = &result["operation"];
+    assert_eq!(receipt["uv_faces"], 2);
+    assert_eq!(receipt["colored_vertices"], 6);
+    assert_eq!(receipt["discarded_alpha_vertices"], 2);
+    assert!(receipt["warnings"].to_string().contains("non-opaque alpha"));
+
+    let mesh = &result["mesh"];
+    assert_eq!(mesh["faces"]["7"], json!([9,11,10]));
+    assert_eq!(mesh["uvs"]["7"], json!({"9":[0.0,1.0],"10":[1.0,1.0],"11":[0.0,0.0]}));
+    assert_eq!(mesh["uvs"]["8"]["14"], json!([0.0,0.0]));
+    assert_eq!(mesh["vertex_colors"]["10"], json!([0.0,128.0/255.0,0.0]));
+    assert_eq!(mesh["vertex_colors"]["11"], json!([0.0,0.0,1.0]));
+
+    doc.execute(json!({"command":"undo"})).unwrap();
+    assert_eq!(doc.execute(json!({"command":"redo"})).unwrap()["mesh"], *mesh);
+}
+
+#[test]
+fn import_float_rgb_and_uv_retains_tiled_coordinates() {
+    let fixture = Fixture::new();
+    let mut data = painted_triangle();
+    data["accessors"][2] = json!({"bufferView":2,"componentType":5126,"type":"VEC2","count":3});
+    data["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = json!(0);
+    let uv = [-0.5_f32, 1.25, 0.0, 0.0, 1.0, 1.0];
+    let bytes: Vec<_> = uv.into_iter().flat_map(f32::to_le_bytes).collect();
+    let path = fixture.write_with_attributes(data, &bytes);
+    let mut doc = Document::default();
+    let result = doc.execute(json!({"command":"import_glb","path":path})).unwrap();
+    assert_eq!(result["mesh"]["uvs"]["7"]["9"], json!([-0.5,-0.25]));
+    assert_eq!(result["mesh"]["vertex_colors"]["10"], json!([1.0,0.0,0.0]));
+    assert_eq!(result["operation"]["discarded_alpha_vertices"], 0);
+}
+
+#[test]
+fn invalid_attribute_layouts_leave_the_document_unchanged() {
+    let fixture = Fixture::new();
+    let mut doc = Document::default();
+    let before = doc.execute(json!({"command":"inspect"})).unwrap();
+    for (accessor, key, value) in [
+        (2, "count", json!(2)),
+        (3, "count", json!(2)),
+        (3, "normalized", json!(false)),
+        (3, "type", json!("VEC2")),
+        (2, "byteOffset", json!(6)),
+    ] {
+        let mut data = painted_triangle();
+        data["accessors"][accessor][key] = value;
+        let path = fixture.write_with_attributes(data, &PAINT);
+        assert!(doc.execute(json!({"command":"import_glb","path":path})).is_err());
+        assert_eq!(doc.execute(json!({"command":"inspect"})).unwrap(), before);
+    }
 }

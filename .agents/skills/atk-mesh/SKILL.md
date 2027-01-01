@@ -19,6 +19,8 @@ Follow applicable curated procedures. Read each needed topic once through next_o
 
 ## Build and verify
 
+For assembly from saved components, see `modular-equipment-import` for editable native snapshots and `importing-glb-geometry` for static interchange. Check what each route retains before choosing.
+
 For open designs, let a moment of use drive the main forms. Judge the plain blockout from the audience's position before detailing or repeating parts. If the intended impression depends on the description, revise the forms and compare the same views. Respect fixed designs and intentional simplicity.
 
 ### Playable interiors
