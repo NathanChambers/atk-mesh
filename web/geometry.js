@@ -105,7 +105,8 @@ export function buildMeshData(mesh, origin, scale) {
         const complete = face.every(vertex => Object.hasOwn(uvValues, vertex));
         let group = groups.at(-1);
         if (group === undefined || group.object !== object || group.texture !== texture) {
-            group = { object, texture, first: surfaceOffset / 3, count: 0, edgeFirst: edgeOffset / 3, edgeCount: 0 };
+            const linearPaint = mesh.objects?.[object]?.vertex_color_space === 'linear';
+            group = { object, texture, linearPaint, first: surfaceOffset / 3, count: 0, edgeFirst: edgeOffset / 3, edgeCount: 0 };
             groups.push(group);
         }
         const normal = [0, 0, 0];

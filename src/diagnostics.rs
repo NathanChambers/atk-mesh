@@ -1,7 +1,7 @@
 use crate::{Mesh, geometry::*, normals};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Allowance {
@@ -118,29 +118,80 @@ pub(super) fn faces(mesh: &Mesh, request: &Value) -> Result<BTreeSet<u64>, Strin
         .collect())
 }
 
-pub(super) fn components(mesh: &Mesh, object: u64) -> Vec<BTreeSet<u64>> {
-    let mut adjacency: BTreeMap<_, BTreeSet<u64>> = mesh.objects[&object]
-        .vertices
-        .iter()
-        .map(|id| (*id, BTreeSet::new()))
-        .collect();
-    for face in mesh
-        .faces
-        .values()
-        .filter(|f| mesh.objects[&object].vertices.contains(&f[0]))
-    {
-        for i in 0..face.len() {
-            adjacency
-                .get_mut(&face[i])
-                .unwrap()
-                .insert(face[(i + 1) % face.len()]);
-            adjacency
-                .get_mut(&face[(i + 1) % face.len()])
-                .unwrap()
-                .insert(face[i]);
+// Each vertex has exactly one owner and faces cannot cross object boundaries.
+// Linking to the smaller seed preserves the old traversal's component order.
+struct ComponentIndex {
+    parents: HashMap<u64, u64>,
+    count: usize,
+}
+
+impl ComponentIndex {
+    fn new(vertices: impl Iterator<Item = u64>) -> Self {
+        let parents: HashMap<_, _> = vertices.map(|id| (id, id)).collect();
+        Self { count: parents.len(), parents }
+    }
+
+    fn seed(&mut self, mut vertex: u64) -> u64 {
+        while self.parents[&vertex] != vertex {
+            let parent = self.parents[&vertex];
+            let grandparent = self.parents[&parent];
+            self.parents.insert(vertex, grandparent);
+            vertex = grandparent;
+        }
+        vertex
+    }
+
+    fn connect(&mut self, a: u64, b: u64) {
+        let a = self.seed(a);
+        let b = self.seed(b);
+        if a != b {
+            self.parents.insert(a.max(b), a.min(b));
+            self.count -= 1;
         }
     }
-    connected_components(&adjacency)
+
+    fn groups(&mut self, vertices: &BTreeSet<u64>) -> BTreeMap<u64, BTreeSet<u64>> {
+        let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
+        for &vertex in vertices {
+            let seed = self.seed(vertex);
+            groups.entry(seed).or_default().insert(vertex);
+        }
+        groups
+    }
+
+    fn details(&mut self, mesh: &Mesh) -> Vec<Value> {
+        let mut faces_by_seed = HashMap::<_, Vec<_>>::new();
+        for (&id, face) in &mesh.faces {
+            let seed = self.seed(face[0]);
+            faces_by_seed.entry(seed).or_default().push(id);
+        }
+
+        let mut groups = Vec::with_capacity(self.count);
+        for (id, object) in &mesh.objects {
+            for (seed, vertices) in self.groups(&object.vertices) {
+                let faces = faces_by_seed.remove(&seed).unwrap_or_default();
+                groups.push(json!({
+                    "object":id, "seed_vertex":seed, "vertex_count":vertices.len(),
+                    "face_count":faces.len(), "faces":faces,
+                    "bounds":crate::construction::bounds(mesh, &vertices)
+                }));
+            }
+        }
+        groups
+    }
+}
+
+pub(super) fn components(mesh: &Mesh, object: u64) -> Vec<BTreeSet<u64>> {
+    let vertices = &mesh.objects[&object].vertices;
+    let mut index = ComponentIndex::new(vertices.iter().copied());
+    for face in mesh.faces.values() {
+        if index.parents.contains_key(&face[0]) {
+            for &vertex in &face[1..] {
+                index.connect(face[0], vertex);
+            }
+        }
+    }
+    index.groups(vertices).into_values().collect()
 }
 
 pub(super) fn connected_components(adjacency: &BTreeMap<u64, BTreeSet<u64>>) -> Vec<BTreeSet<u64>> {
@@ -161,14 +212,67 @@ pub(super) fn connected_components(adjacency: &BTreeMap<u64, BTreeSet<u64>>) -> 
 }
 
 pub(super) fn topology(mesh: &Mesh) -> Value {
+    topology_report(mesh, true)
+}
+
+pub(super) fn topology_summary(mesh: &Mesh) -> Value {
+    topology_report(mesh, false)
+}
+
+fn topology_report(mesh: &Mesh, details: bool) -> Value {
     let edges = crate::surface_ops::edges(mesh, None);
-    let (loops, branching) = crate::surface_ops::boundaries(mesh, None);
-    let edge_findings:Vec<_>=edges.iter().filter(|(_,owners)|owners.len()>2 || (owners.len()==2 && owners[0].1==owners[1].1)).map(|((a,b),owners)|{
-        let objects:BTreeSet<_>=mesh.objects.iter().filter(|(_,object)|object.vertices.contains(a)).map(|(id,_)|*id).collect();
-        json!({"kind":if owners.len()>2{"non_manifold_edge"}else{"inconsistent_winding"},"vertices":[a,b],"faces":owners.iter().map(|item|item.0).collect::<Vec<_>>(),"objects":objects,"location":lerp(mesh.vertices[a],mesh.vertices[b],0.5),"limitation":"edge incidence; vertex fan validation is separate"})
-    }).collect();
-    let groups:Vec<_>=mesh.objects.keys().flat_map(|id|components(mesh,*id).into_iter().map(move |vertices|{let faces:Vec<_>=mesh.faces.iter().filter(|(_,face)|vertices.contains(&face[0])).map(|(id,_)|*id).collect();json!({"object":id,"seed_vertex":vertices.first(),"vertex_count":vertices.len(),"face_count":faces.len(),"faces":faces,"bounds":crate::construction::bounds(mesh,&vertices)})})).collect();
-    json!({"non_manifold_edges":edges.values().filter(|v|v.len()>2).count(),"inconsistent_winding_edges":edges.values().filter(|v|v.len()==2 && v[0].1==v[1].1).count(),"edge_findings":edge_findings,"vertex_fans":"not_checked","boundary_edges":edges.values().filter(|v|v.len()==1).count(),"boundary_loops":loops.len(),"branching_boundary_vertices":branching,"disconnected_components":groups.len(),"components":groups,"self_intersections":"not_checked"})
+    let mut components = ComponentIndex::new(mesh.vertices.keys().copied());
+    let mut edge_findings = Vec::new();
+    let mut vertex_owners = HashMap::new();
+    let mut non_manifold = 0;
+    let mut inconsistent = 0;
+    let mut boundary = 0;
+    for (&(a, b), owners) in &edges {
+        components.connect(a, b);
+        let kind = match owners.as_slice() {
+            [_] => {
+                boundary += 1;
+                continue;
+            }
+            [left, right] if left.1 == right.1 => {
+                inconsistent += 1;
+                "inconsistent_winding"
+            }
+            [_, _, _, ..] => {
+                non_manifold += 1;
+                "non_manifold_edge"
+            }
+            _ => continue,
+        };
+        if !details {
+            continue;
+        }
+
+        if vertex_owners.is_empty() {
+            for (&object, part) in &mesh.objects {
+                vertex_owners.extend(part.vertices.iter().map(|&id| (id, object)));
+            }
+        }
+        edge_findings.push(json!({
+            "kind":kind, "vertices":[a,b], "faces":owners.iter().map(|item|item.0).collect::<Vec<_>>(),
+            "objects":[vertex_owners[&a]], "location":lerp(mesh.vertices[&a],mesh.vertices[&b],0.5),
+            "limitation":"edge incidence; vertex fan validation is separate"
+        }));
+    }
+    drop(vertex_owners);
+
+    let (loops, branching) = crate::surface_ops::boundaries_from_edges(edges);
+    let mut result = json!({
+        "non_manifold_edges":non_manifold, "inconsistent_winding_edges":inconsistent,
+        "vertex_fans":"not_checked", "boundary_edges":boundary, "boundary_loops":loops.len(),
+        "branching_boundary_vertices":branching, "disconnected_components":components.count,
+        "self_intersections":"not_checked"
+    });
+    if details {
+        result["edge_findings"] = Value::Array(edge_findings);
+        result["components"] = Value::Array(components.details(mesh));
+    }
+    result
 }
 
 fn coplanar_overlap(
@@ -872,4 +976,100 @@ pub(super) fn volume(mesh: &Mesh, request: &Value) -> Result<Value, String> {
     Ok(
         json!({"detected":!findings.is_empty() || !containment.is_empty(),"findings":findings.into_values().collect::<Vec<_>>(),"containment":containment,"min":min,"max":max,"containment_not_checked_objects":open_objects,"limitation":"triangle/axis-aligned-box clipping includes touching; closed whole objects additionally use center-point parity containment. Open or partial regions have no solid-inside interpretation."}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn add_object(mesh: &mut Mesh, name: &str, vertices: impl IntoIterator<Item = u64>) -> u64 {
+        let object = crate::objects::destination_object(mesh, &json!({"name":name})).unwrap();
+        let part = mesh.objects.get_mut(&object).unwrap();
+        for id in vertices {
+            let x = id as f64;
+            mesh.vertices.insert(id, [x, x * x, 0.0]);
+            part.vertices.insert(id);
+        }
+        object
+    }
+
+    #[test]
+    fn topology_preserves_object_seed_and_face_order() {
+        let mut mesh = Mesh::default();
+        let first = add_object(&mut mesh, "First", [80, 90, 70, 25, 40, 30, 50, 60, 65, 35]);
+        let second = add_object(&mut mesh, "Second", [4, 9, 1]);
+        mesh.faces.insert(7, vec![70, 80, 90]);
+        mesh.faces.insert(8, vec![1, 4, 9]);
+        mesh.faces.insert(12, vec![50, 60, 65]);
+        mesh.faces.insert(13, vec![30, 40, 35]);
+        mesh.faces.insert(17, vec![35, 40, 50, 65]);
+
+        let parts = components(&mesh, first);
+        assert_eq!(parts, vec![
+            BTreeSet::from([25]),
+            BTreeSet::from([30, 35, 40, 50, 60, 65]),
+            BTreeSet::from([70, 80, 90]),
+        ]);
+        let report = topology(&mesh);
+        let groups = &report["components"];
+        assert_eq!(report["disconnected_components"], 4);
+        assert_eq!(groups[0], json!({
+            "object":first,"seed_vertex":25,"vertex_count":1,"face_count":0,"faces":[],
+            "bounds":{"min":[25.0,625.0,0.0],"max":[25.0,625.0,0.0]}
+        }));
+        assert_eq!(groups[1], json!({
+            "object":first,"seed_vertex":30,"vertex_count":6,"face_count":3,"faces":[12,13,17],
+            "bounds":{"min":[30.0,900.0,0.0],"max":[65.0,4225.0,0.0]}
+        }));
+        assert_eq!(groups[2]["seed_vertex"], 70);
+        assert_eq!(groups[2]["faces"], json!([7]));
+        assert_eq!(groups[3]["object"], second);
+        assert_eq!(groups[3]["seed_vertex"], 1);
+        assert_eq!(groups[3]["faces"], json!([8]));
+    }
+
+    #[test]
+    fn summary_preserves_edge_counts_and_branching_without_details() {
+        let mut mesh = Mesh::default();
+        let object = add_object(&mut mesh, "Crossing", 1..=6);
+        mesh.faces.insert(20, vec![1, 2, 3]);
+        mesh.faces.insert(22, vec![1, 2, 4]);
+        mesh.faces.insert(30, vec![2, 1, 5]);
+        mesh.faces.insert(53, vec![2, 3, 6]);
+
+        let mut report = topology(&mesh);
+        let findings = &report["edge_findings"];
+        assert_eq!(findings[0]["kind"], "non_manifold_edge");
+        assert_eq!(findings[0]["faces"], json!([20, 22, 30]));
+        assert_eq!(findings[0]["objects"], json!([object]));
+        assert_eq!(findings[1]["kind"], "inconsistent_winding");
+        assert_eq!(findings[1]["vertices"], json!([2, 3]));
+        assert_eq!(report["non_manifold_edges"], 1);
+        assert_eq!(report["inconsistent_winding_edges"], 1);
+        assert_eq!(report["boundary_edges"], 7);
+        assert_eq!(report["branching_boundary_vertices"], json!([1, 2]));
+        report.as_object_mut().unwrap().remove("components");
+        report.as_object_mut().unwrap().remove("edge_findings");
+        assert_eq!(topology_summary(&mesh), report);
+    }
+
+    #[test]
+    fn many_disconnected_faces_keep_distinct_components() {
+        let mut mesh = Mesh::default();
+        for object in 0..64 {
+            let start = object * 96 + 1;
+            add_object(&mut mesh, &format!("Part {object}"), start..start + 96);
+            for id in (start..start + 96).step_by(3) {
+                mesh.faces.insert(id, vec![id, id + 1, id + 2]);
+            }
+        }
+
+        let report = topology_summary(&mesh);
+        assert_eq!(report["disconnected_components"], 2048);
+        assert_eq!(report["boundary_loops"], 2048);
+        assert_eq!(report["boundary_edges"], 6144);
+        assert!(report.get("components").is_none());
+        let full = topology(&mesh);
+        assert_eq!(full["components"][2047]["faces"], json!([6142]));
+    }
 }

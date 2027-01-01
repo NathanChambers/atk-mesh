@@ -560,6 +560,16 @@ fn is_independent_mcp_request(request: &Value) -> bool {
     background_transaction || command_catalog::editor_control_path(name).is_some()
 }
 
+#[test]
+fn viewer_adapts_the_shared_paint_inputs_and_pbr_dispatch() {
+    let (status, _, module) = viewer_asset("/renderer.js");
+    assert_eq!(status, 200);
+    assert!(module.contains("vec3 surfacePaint;"));
+    assert!(!module.contains("in vec3 surfacePaint;"));
+    assert!(module.contains("vec3 base = meshBase(texel.rgb);"));
+    assert!(module.contains("if (surfaceUv.z < 0.5 && !paintOnly)"));
+}
+
 fn viewer_asset(path: &str) -> (u16, &'static str, String) {
     let (content_type, content) = match path {
         "/" => ("text/html", include_str!("../web/index.html")),
@@ -567,8 +577,13 @@ fn viewer_asset(path: &str) -> (u16, &'static str, String) {
         "/studio.js" => ("text/javascript", include_str!("../web/studio.js")),
         "/screen-pipeline.js" => ("text/javascript", include_str!("../web/screen-pipeline.js")),
         "/renderer.js" => {
+            // Adapt the shared display-paint presets at the Mesh shader boundary.
+            let surfaces = atk_render::viewer_surfaces()
+                .replace("in vec3 surfacePaint;", "vec3 surfacePaint;")
+                .replace("linearRgb(texel.rgb) * linearRgb(surfacePaint)", "meshBase(texel.rgb)")
+                .replace("if (surfaceUv.z < 0.5)", "if (surfaceUv.z < 0.5 && !paintOnly)");
             let module = include_str!("../web/renderer.js")
-                .replace("/* atk-surfaces */", &atk_render::viewer_surfaces())
+                .replace("/* atk-surfaces */", &surfaces)
                 .replace("/* atk-dispatch */", &atk_render::viewer_dispatch())
                 .replace("/* atk-presets */[]", &json!(atk_render::PRESETS).to_string());
             return (200, "text/javascript", module);

@@ -575,7 +575,14 @@ impl Drop for Stage<'_> {
 }
 
 pub fn open(root: &Path) -> Result<Document> {
-    Document::from_saved_value(Session::workspace_value(root, &source(root)?)?)
+    let project = if present(root) {
+        let mut project = read_tree(root)?;
+        Session::expand_textures(root, &mut project)?;
+        project
+    } else {
+        Session::workspace_value(root, &source(root)?)?
+    };
+    Document::from_saved_value(project)
 }
 
 fn apply(doc: &mut Document, args: &[String]) -> Result<Vec<Value>> {

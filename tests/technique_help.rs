@@ -446,6 +446,10 @@ fn portrait_advice_survives_neutral_names_and_offline_builds() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let receipt: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(receipt["result"]["suggestion"]["request"], *read);
+    assert!(!root.join("native/sessions").exists());
+    let workflow = std::fs::read(root.join("native/workflow.json")).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&workflow).unwrap();
+    assert_eq!(saved["workflow"]["intent"], receipt["result"]["modelling_intent"]);
     std::fs::remove_dir_all(root).unwrap();
 }
 

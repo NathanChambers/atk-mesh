@@ -175,6 +175,11 @@ pub(super) fn generate(mesh: &mut Mesh, request: &Value) -> Result<Value, String
         return Err("subdivision destination must be separate from the source cage".into());
     }
     let source = mesh.objects.get(&id).ok_or("unknown cage object")?;
+    if let Some(target) = request["object"].as_u64().and_then(|id| mesh.objects.get(&id))
+        && target.vertex_color_space != source.vertex_color_space
+    {
+        return Err("subdivision requires matching vertex color spaces for cage and destination".into());
+    }
     let levels = request
         .get("levels")
         .map_or(Some(1), Value::as_u64)
@@ -285,6 +290,7 @@ pub(super) fn generate(mesh: &mut Mesh, request: &Value) -> Result<Value, String
         }
     }
     if request.get("object").is_none() {
+        mesh.objects.get_mut(&object).unwrap().vertex_color_space = mesh.objects[&id].vertex_color_space;
         mesh.objects.get_mut(&object).unwrap().smooth_angle =
             mesh.objects[&id].smooth_angle.or(Some(60.0));
     }

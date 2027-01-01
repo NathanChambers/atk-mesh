@@ -218,6 +218,7 @@ pub(super) fn shade(
     uv: [f64; 2],
     lod: f64,
     paint: [f64; 3],
+    linear_paint: bool,
     normal: [f64; 3],
     frame: Option<[[f64; 3]; 2]>,
     view: [f64; 3],
@@ -230,8 +231,9 @@ pub(super) fn shade(
             [rgba[0], rgba[1], rgba[2]]
         })
     };
-    let base = sample("base_color", [0.5; 3]);
-    let base: [f64; 3] = std::array::from_fn(|axis| studio::linear(base[axis]) * studio::linear(paint[axis]));
+    let base = sample("base_color", if linear_paint { [1.0; 3] } else { [0.5; 3] });
+    let tint = if linear_paint { paint } else { paint.map(studio::linear) };
+    let base: [f64; 3] = std::array::from_fn(|axis| studio::linear(base[axis]) * tint[axis]);
     let roughness = sample("roughness", [0.65; 3])[0].clamp(0.045, 1.0);
     let metallic = sample("metallic", [0.0; 3])[0];
     let specular = sample("specular", [0.04; 3]);
@@ -311,6 +313,7 @@ pub(super) fn shade(
 
 #[path = "studio.rs"]
 mod studio;
+pub(super) use studio::srgb;
 
 fn smoothstep(edge0: f64, edge1: f64, value: f64) -> f64 {
     let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);

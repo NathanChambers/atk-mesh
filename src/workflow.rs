@@ -108,6 +108,12 @@ impl Workflow {
         Ok(serde_json::from_value(value["workflow"].clone())?)
     }
 
+    pub fn set_intent(&mut self, directory: &Path, text: &str) -> Result<(), String> {
+        let text = text.trim();
+        self.intent = (!text.is_empty()).then(|| text.to_owned());
+        self.save(directory)
+    }
+
     pub fn save(&self, directory: &Path) -> Result<(), String> {
         let temporary = directory.join("workflow.tmp");
         let bytes =

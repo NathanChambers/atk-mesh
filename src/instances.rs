@@ -285,6 +285,9 @@ pub(super) fn link_existing(mesh: &mut Mesh, id: u64, request: &Value) -> Result
     }) {
         return Err("target is already a master; detach its followers before linking it".into());
     }
+    if source.vertex_color_space != target.vertex_color_space {
+        return Err("objects must have matching vertex color spaces".into());
+    }
     if source.vertices.len() != target.vertices.len() || source.smooth_angle != target.smooth_angle
     {
         return Err("objects must have matching vertex counts and smoothing".into());
@@ -495,7 +498,8 @@ pub(super) fn finish(before: &Mesh, mesh: &mut Mesh, request: &Value) -> Result<
                 && unchanged_faces
                 && object.vertices == after.vertices
                 && object.smooth_angle == after.smooth_angle
-                && object.area_weighted == after.area_weighted;
+                && object.area_weighted == after.area_weighted
+                && object.vertex_color_space == after.vertex_color_space;
             if !placement && !unchanged_shape {
                 return Err(format!(
                     "object {id} is an instance; edit master {} or use object_make_unique first",
@@ -687,6 +691,7 @@ pub(super) fn finish(before: &Mesh, mesh: &mut Mesh, request: &Value) -> Result<
         }
         object.smooth_angle = source.smooth_angle;
         object.area_weighted = source.area_weighted;
+        object.vertex_color_space = source.vertex_color_space;
         object.vertices = link.vertices.values().copied().collect();
         object.instance = Some(link);
     }

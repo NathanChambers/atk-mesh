@@ -1078,6 +1078,10 @@ impl Session {
         saved.externalize(root, &self.state["mesh"], &self.document.mesh.textures)
     }
 
+    pub(crate) fn expand_textures(root: &Path, project: &mut Value) -> std::io::Result<()> {
+        texture_files::expand(root, project)
+    }
+
     pub fn workspace_value(root: &Path, source: &str) -> std::io::Result<Value> {
         let mut project = serde_json::from_str(source.trim_start_matches('\u{feff}'))?;
         texture_files::expand(root, &mut project)?;
@@ -1298,12 +1302,19 @@ impl Session {
         self.document.execute(edit)
     }
 
+    /// Set an offline build's brief without reopening the mesh or creating a debug recording.
+    pub fn save_build_intent(root: &Path, description: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let _lock = Self::lock_workspace(root)?;
+        let mut workflow = crate::workflow::Workflow::open(root)?;
+        workflow.set_intent(root, description)?;
+        Ok(())
+    }
+
     fn intent(&mut self, request: &Value) -> Result<Value, String> {
         if let Some(value) = request.get("description") {
             let text = value.as_str().ok_or("intent description must be text")?.trim();
             let mut workflow = self.workflow.clone();
-            workflow.intent = (!text.is_empty()).then(|| text.to_owned());
-            workflow.save(self.workflow_directory())?;
+            workflow.set_intent(self.workflow_directory(), text)?;
             self.workflow = workflow;
         }
         Ok(json!({"description": self.workflow.intent}))

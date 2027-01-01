@@ -32,6 +32,13 @@ pub fn linear(value: f64) -> f64 {
     ((value + 0.055) / 1.055).powf(2.4)
 }
 
+pub fn srgb(linear: f64) -> f64 {
+    if linear <= 0.0031308 {
+        return 12.92 * linear;
+    }
+    1.055 * linear.powf(1.0 / 2.4) - 0.055
+}
+
 // Six log-encoded PMREM levels, equirectangular, stacked vertically.
 pub fn room([x, y, z]: [f64; 3], roughness: f64) -> f64 {
     let u = (x.atan2(z) / std::f64::consts::TAU + 0.5) * 256.0 + 255.5;
@@ -68,11 +75,7 @@ pub fn display(rgb: [f64; 3]) -> [u8; 3] {
     ]
     .map(|v| {
         let v = v.clamp(0.0, 1.0);
-        let encoded = if v <= 0.0031308 {
-            12.92 * v
-        } else {
-            1.055 * v.powf(1.0 / 2.4) - 0.055
-        };
+        let encoded = srgb(v);
         (255.0 * encoded).round() as u8
     })
 }

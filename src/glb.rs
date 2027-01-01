@@ -356,6 +356,7 @@ impl Importer<'_> {
                     vertices.push(self.mesh.add_vertex(position)?);
                 }
                 if let Some(colors) = colors {
+                    self.mesh.objects.get_mut(&id).unwrap().vertex_color_space = objects::VertexColorSpace::Linear;
                     for (&vertex, color) in vertices.iter().zip(colors) {
                         self.mesh.vertex_colors.insert(vertex, [color[0], color[1], color[2]]);
                         if color.get(3).is_some_and(|alpha| *alpha < 1.0) {

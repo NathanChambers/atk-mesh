@@ -98,6 +98,7 @@ pub(super) fn import(mesh: &mut Mesh, request: &Value) -> Result<Value, String> 
         copy.vertices = members;
         copy.smooth_angle = object.smooth_angle;
         copy.area_weighted = object.area_weighted;
+        copy.vertex_color_space = object.vertex_color_space;
     }
 
     copy_faces(mesh, source, &mut ids, name)?;

@@ -82,7 +82,7 @@ out vec3 surfaceColor;
 out vec3 surfaceObjectColor;
 out vec3 surfaceCollectionColor;
 out vec3 surfaceUv;
-out vec3 surfacePaint;
+out vec3 rawPaint;
 void main() {
     surfaceNormal = normal;
     worldPosition = position;
@@ -90,7 +90,7 @@ void main() {
     surfaceObjectColor = objectColor;
     surfaceCollectionColor = collectionColor;
     surfaceUv = uvCoordinate;
-    surfacePaint = vertexColor;
+    rawPaint = vertexColor;
     gl_Position = projection * camera * vec4(position, 1.0);
     // Arrow wing vertices carry the axis base in normal and the wing side in uvCoordinate.x.
     if (mode == 6 && uvCoordinate.x != 0.0) {
@@ -118,10 +118,24 @@ uniform bool showGrid;
 uniform vec3 groundCenter;
 uniform float groundRadius;
 uniform int surfaceMode;
+uniform bool linearPaint;
+in vec3 rawPaint;
 ${style ? 'uniform int styleSlot;\n' + style.source : ''}
 uniform vec2 depthRange;
 
+vec3 meshBase(vec3 texel);
+bool paintOnly;
 /* atk-surfaces */
+
+vec3 meshBase(vec3 texel) {
+    if (paintOnly) { return rawPaint; }
+    return linearRgb(texel) * (linearPaint ? rawPaint : linearRgb(rawPaint));
+}
+
+vec3 encodePaint(vec3 c) {
+    return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThanEqual(c, vec3(0.0031308)));
+}
+
 void main() {
     vec3 background = vec3(0.090, 0.102, 0.125);
     if (mode >= 100) {
@@ -170,6 +184,9 @@ void main() {
         color = vec4(mix(background, ground, fade), 1.0);
         return;
     }
+    // Encode after interpolation. Shared display shaders expect sRGB, PBR reads rawPaint.
+    paintOnly = surfaceMode == 11 && linearPaint && !hasTexture;
+    surfacePaint = linearPaint && surfaceMode != 11 ? encodePaint(rawPaint) : rawPaint;
     vec3 n = normalize(surfaceNormal);
     if (surfaceMode == 18) {
         vec3 ray = parallelView ? towardCamera : normalize(eye - worldPosition);
@@ -254,7 +271,7 @@ export class ModelViewer {
 
         this.program = this.createProgram();
         this.locations = {};
-        for (const name of ['styleSlot', 'projection', 'camera', 'viewportSize', 'eye', 'mode', 'showGrid', 'groundCenter', 'groundRadius', 'surfaceMode', 'towardCamera', 'depthRange', 'textureImage', 'singleSided', 'hasTexture', 'alphaCutoff', 'normalImage', 'roughnessImage', 'metallicImage', 'specularImage', 'hasNormal', 'hasRoughness', 'hasMetallic', 'hasSpecular', 'hasOcclusion', 'occlusionImage', 'studioImage', 'scatteringImage', 'keyDirectionPbr', 'environmentIntensity', 'exposure', 'parallelView']) {
+        for (const name of ['styleSlot', 'projection', 'camera', 'viewportSize', 'eye', 'mode', 'showGrid', 'groundCenter', 'groundRadius', 'surfaceMode', 'linearPaint', 'towardCamera', 'depthRange', 'textureImage', 'singleSided', 'hasTexture', 'alphaCutoff', 'normalImage', 'roughnessImage', 'metallicImage', 'specularImage', 'hasNormal', 'hasRoughness', 'hasMetallic', 'hasSpecular', 'hasOcclusion', 'occlusionImage', 'studioImage', 'scatteringImage', 'keyDirectionPbr', 'environmentIntensity', 'exposure', 'parallelView']) {
             this.locations[name] = this.gl.getUniformLocation(this.program, name);
         }
         this.mesh = null;
@@ -289,6 +306,7 @@ export class ModelViewer {
         this.poseEdgesDirty = false;
         this.hiddenObjects = new Set();
         this.groups = [];
+        this.uniformLinearPaint = false;
         this.textures = new Map();
         this.createDefaults();
         this.vertexOwners = new Map();
@@ -507,6 +525,8 @@ export class ModelViewer {
         this.edges = edges;
         this.setFormGuides(mesh.form_guides || {});
         this.groups = data.groups;
+        const firstPaint = this.groups[0]?.linearPaint ?? false;
+        this.uniformLinearPaint = this.groups.every(group => group.linearPaint === firstPaint) ? firstPaint : null;
         this.hovered = null;
         this.edgeIssues = null;
         this.depthPoints = Object.entries(mesh.vertices).map(([id, point]) => ({ id, object: data.owners.get(id), point: point.map((value, axis) => (value - this.origin[axis]) / this.scale) }));
@@ -1107,8 +1127,10 @@ export class ModelViewer {
     }
 
     drawVisible(mode, edges) {
-        if (this.hiddenObjects.size === 0 && (edges === true || this.textures.size === 0)) {
+        const uniformSurface = this.textures.size === 0 && this.uniformLinearPaint !== null;
+        if (this.hiddenObjects.size === 0 && (edges === true || uniformSurface)) {
             this.gl.uniform1i(this.locations.singleSided, false);
+            if (edges === false) { this.gl.uniform1i(this.locations.linearPaint, this.uniformLinearPaint); }
             this.gl.drawArrays(mode, 0, edges === true ? this.edges.count : this.surfaces.count);
             return;
         }
@@ -1138,6 +1160,7 @@ export class ModelViewer {
 
     drawGroup(mode, edges, group) {
         if (edges === false) {
+            this.gl.uniform1i(this.locations.linearPaint, group.linearPaint);
             if (this.displayMode === 'style' && this.style) {
                 const { bindings } = this.style;
                 const slot = Object.hasOwn(bindings, group.texture) ? bindings[group.texture] : this.style.default;

@@ -209,6 +209,7 @@ vertex_color_clear
 vertex_color_gradient
 vertex_color_set
 vertex_color_shade
+vertex_color_space
 viewer_context
 viewer_snapshot
 visual_brief

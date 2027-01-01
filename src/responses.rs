@@ -300,8 +300,8 @@ pub(super) fn query_mesh(mesh: &Mesh, request: &Value, revision: u64) -> Result<
         let names = input.as_array().filter(|a| !a.is_empty()).ok_or("fields requires a nonempty array")?;
         for name in names {
             let key = name.as_str().ok_or("expected an object field name")?;
-            if !matches!(key, "id" | "name" | "vertex_count" | "face_count" | "bounds" | "origin" | "master_object") {
-                return Err(format!("unknown object field {key}; use id, name, bounds, vertex_count, face_count, origin or master_object"));
+            if !matches!(key, "id" | "name" | "vertex_count" | "face_count" | "bounds" | "origin" | "master_object" | "vertex_color_space") {
+                return Err(format!("unknown object field {key}; use id, name, bounds, vertex_count, face_count, origin, master_object or vertex_color_space"));
             }
             fields.insert(key);
         }
@@ -387,6 +387,7 @@ pub(super) fn query_mesh(mesh: &Mesh, request: &Value, revision: u64) -> Result<
                                     "name" => json!(object.name),
                                     "origin" => json!(object.origin),
                                     "master_object" => json!(object.instance.as_ref().map(|link| link.master)),
+                                    "vertex_color_space" => json!(object.vertex_color_space),
                                     "vertex_count" => json!(object.vertices.len()),
                                     "bounds" => crate::construction::bounds(mesh, &object.vertices),
                                     "face_count" => json!(object.vertices.iter().filter_map(|v| face_counts.get(v)).sum::<usize>()),
@@ -399,7 +400,7 @@ pub(super) fn query_mesh(mesh: &Mesh, request: &Value, revision: u64) -> Result<
                             let link = instance.instance.as_ref()?;
                             (link.master == *id).then(|| json!({"id":instance_id,"name":instance.name}))
                         }).collect();
-                        let mut record = json!({"id":id,"name":object.name,"origin":object.origin,"vertex_count":object.vertices.len(),"smooth_angle":object.smooth_angle,"master_object":object.instance.as_ref().map(|link| link.master),"instance_count":instances.len(),"instances":instances,"primary_collection":mesh.primary_collections.get(id),"collections":mesh.collections.iter().filter(|(_,c)| c.objects.contains(id)).map(|(id,_)| *id).collect::<Vec<_>>()});
+                        let mut record = json!({"id":id,"name":object.name,"origin":object.origin,"vertex_count":object.vertices.len(),"smooth_angle":object.smooth_angle,"vertex_color_space":object.vertex_color_space,"master_object":object.instance.as_ref().map(|link| link.master),"instance_count":instances.len(),"instances":instances,"primary_collection":mesh.primary_collections.get(id),"collections":mesh.collections.iter().filter(|(_,c)| c.objects.contains(id)).map(|(id,_)| *id).collect::<Vec<_>>()});
                         object_context(mesh, *id, &mut record);
                         record
                     },

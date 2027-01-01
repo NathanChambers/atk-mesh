@@ -283,6 +283,51 @@ test('camera gizmo keeps opposite axes selectable and switches projection indepe
     }
 });
 
+test('linear paint keeps raw RGB and follows visible object groups without textures', () => {
+    const environment = browserEnvironment();
+    let viewer;
+    try {
+        viewer = new ModelViewer(environment.document.getElementById('viewport'));
+        viewer.displayMode = 'vertex_colors';
+        viewer.wireframe = false;
+        const source = objectMesh();
+        source.vertex_colors = { 1: [0.5, 0.25, 0], 5: [0.5, 0.25, 0] };
+        source.objects[9].vertex_color_space = 'linear';
+        const data = buildMeshData(source, [0, 0, 0], 1);
+        assert.deepEqual(Array.from(data.vertexColors.slice(0, 3)), [0.5, 0.25, 0]);
+        assert.deepEqual(Array.from(data.vertexColors.slice(18, 21)), [0.5, 0.25, 0]);
+
+        function surfaceDraws() {
+            environment.calls.length = 0;
+            viewer.render();
+            const draws = [];
+            let linear = null;
+            for (const [call, key, value, count] of environment.calls) {
+                if (call === 'uniform1i' && key === 'linearPaint') { linear = value; }
+                if (call === 'drawArrays' && key === 'TRIANGLES') { draws.push([linear, value, count]); }
+            }
+            return draws;
+        }
+
+        viewer.setMesh(source);
+        assert.deepEqual(surfaceDraws(), [[false, 0, 6], [true, 6, 6]]);
+        viewer.isolateObjects([9]);
+        assert.deepEqual(surfaceDraws(), [[true, 6, 6]]);
+        viewer.isolateObjects([2]);
+        assert.deepEqual(surfaceDraws(), [[false, 0, 6]]);
+        viewer.showAllObjects();
+
+        source.objects[2].vertex_color_space = 'linear';
+        viewer.setMesh(source);
+        assert.deepEqual(surfaceDraws(), [[true, 0, 12]]);
+        viewer.setMesh(objectMesh());
+        assert.deepEqual(surfaceDraws(), [[false, 0, 12]]);
+    } finally {
+        viewer?.dispose();
+        environment.restore();
+    }
+});
+
 test('visibility filters surface and wireframe draws without GPU uploads or mesh mutation', () => {
     const environment = browserEnvironment();
     let viewer;

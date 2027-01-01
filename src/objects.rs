@@ -19,6 +19,20 @@ impl ObjectStage {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VertexColorSpace {
+    #[default]
+    Display,
+    Linear,
+}
+
+impl VertexColorSpace {
+    fn is_display(&self) -> bool {
+        *self == Self::Display
+    }
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct MeshObject {
     pub name: String,
@@ -28,6 +42,8 @@ pub struct MeshObject {
     pub smooth_angle: Option<f64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub area_weighted: bool,
+    #[serde(default, skip_serializing_if = "VertexColorSpace::is_display")]
+    pub vertex_color_space: VertexColorSpace,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<crate::instances::MeshInstance>,
     #[serde(default, skip_serializing_if = "ObjectStage::is_blockout")]
@@ -69,7 +85,8 @@ pub(super) fn initialize(mesh: &mut Mesh) {
                 origin: [0.0; 3],
                 vertices: mesh.vertices.keys().copied().collect(),
                 smooth_angle: None,
-            area_weighted: false,
+                area_weighted: false,
+                vertex_color_space: VertexColorSpace::default(),
                 instance: None,
                 stage: ObjectStage::default(),
                 stage_note: None,
@@ -445,6 +462,7 @@ pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Va
             copied.vertices = vertices.values().copied().collect();
             copied.smooth_angle = object.smooth_angle;
             copied.area_weighted = object.area_weighted;
+            copied.vertex_color_space = object.vertex_color_space;
             mesh.selection = copied.vertices.clone();
             for collection in mesh.collections.values_mut() {
                 if collection.objects.contains(&id) {
@@ -602,6 +620,7 @@ pub(super) fn destination_object(mesh: &mut Mesh, request: &Value) -> Result<u64
             vertices: BTreeSet::new(),
             smooth_angle: None,
             area_weighted: false,
+            vertex_color_space: VertexColorSpace::default(),
             instance: None,
             stage: ObjectStage::default(),
             stage_note: None,

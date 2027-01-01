@@ -81,6 +81,10 @@ impl Coverage {
 
 pub(super) fn query(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value, String> {
     let ids = uv::faces(mesh, request)?;
+    let linear_objects: Vec<_> = mesh.objects.iter()
+        .filter(|(_, object)| object.vertex_color_space == crate::objects::VertexColorSpace::Linear)
+        .map(|(id, _)| *id)
+        .collect();
     let mut groups = BTreeMap::<Option<&str>, Coverage>::new();
     for &id in &ids {
         let key = mesh.face_textures.get(&id).map(String::as_str);
@@ -111,7 +115,8 @@ pub(super) fn query(mesh: &Mesh, request: &Value, revision: u64) -> Result<Value
             "base_color":"sRGB RGB, linear alpha for MASK only",
             "normal":"linear tangent space with green inverted for flipped V",
             "metallic_roughness":"linear roughness G / metallic B",
-            "vertex_color":"display RGB floats copied to linear COLOR_0. Check gamma and texture multiplication."
+            "vertex_color":"Raw RGB floats copied to linear COLOR_0. Display paint can appear brighter in GLB.",
+            "linear_vertex_color_objects":linear_objects
         },
         "face_average_rgb":{
             "ignored_texture_faces":bound,

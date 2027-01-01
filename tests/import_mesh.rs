@@ -59,6 +59,7 @@ fn selected_parts_keep_materials_and_editable_links_after_reopen() {
             "rgba_base64":pixels,"maps":{"roughness":roughness}}),
         json!({"command":"texture_assign","faces":[2],"texture":"Sand"}),
         json!({"command":"vertex_color_set","vertices":[5],"color":[0.5,1,1]}),
+        json!({"command":"vertex_color_space","objects":[1],"space":"linear"}),
         json!({"command":"object_instance","object":1,"name":"Spare","value":[4,0,0]}),
         json!({"command":"object_create_box","name":"Omitted","min":[8,0,0],"max":[9,1,1]}),
     ] {
@@ -98,6 +99,8 @@ fn selected_parts_keep_materials_and_editable_links_after_reopen() {
     let spare = &mesh["objects"][follower.to_string()];
     assert_eq!(pad["name"], "Gear Pad");
     assert_eq!(spare["name"], "Gear Spare");
+    assert_eq!(pad["vertex_color_space"], "linear");
+    assert_eq!(spare["vertex_color_space"], "linear");
     assert_eq!(pad["origin"], json!([1.0, 0.0, 0.0]));
     assert_eq!(spare["origin"], json!([3.0, 0.0, 0.0]));
     let link = &spare["instance"];

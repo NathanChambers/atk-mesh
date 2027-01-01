@@ -244,7 +244,7 @@ impl Document {
     fn from_saved_value(project: Value) -> Result<Self, Box<dyn std::error::Error>> {
         let saved_revision = project["revision"].as_u64().filter(|revision| *revision < u64::MAX);
         let mut document = Self::empty();
-        document.execute(json!({"command":"load","project":project}))?;
+        document.execute_recipe_step(json!({"command":"load","project":project}))?;
         document.undo.clear();
         if let Some(revision) = saved_revision {
             document.revision = revision;
@@ -709,6 +709,9 @@ impl Document {
         ) {
             return appearance_tools::edit(&mut self.mesh, command, request).map(Some);
         }
+        if command == "vertex_color_space" {
+            return vertex_colors::set_space(&mut self.mesh, request).map(Some);
+        }
         if matches!(command, "vertex_color_set" | "vertex_color_clear") {
             return vertex_colors::edit(&mut self.mesh, command, request).map(Some);
         }
@@ -1119,7 +1122,11 @@ impl Document {
                 *edges.entry((a.min(b), a.max(b))).or_default() += 1;
             }
         }
-        let mut topology = diagnostics::topology(&self.mesh);
+        let mut topology = if object.is_some() {
+            diagnostics::topology(&self.mesh)
+        } else {
+            diagnostics::topology_summary(&self.mesh)
+        };
         let suggestion = object.and_then(|id| suggestions::joint(&topology, id));
         topology.as_object_mut().unwrap().remove("components");
         topology.as_object_mut().unwrap().remove("edge_findings");

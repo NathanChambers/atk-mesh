@@ -2,6 +2,40 @@ use crate::Mesh;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+/// Interpret existing samples in place. Linked copies inherit the master's setting.
+pub(super) fn set_space(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
+    use crate::objects::VertexColorSpace;
+
+    let space: VertexColorSpace = serde_json::from_value(request["space"].clone())
+        .map_err(|_| "space must be linear or display")?;
+    let targets: Vec<u64> = match (request.get("objects"), request.get("all")) {
+        (Some(ids), None) => serde_json::from_value(ids.clone())
+            .map_err(|_| "objects must be an array of master IDs")?,
+        (None, Some(Value::Bool(true))) => mesh.objects.iter()
+            .filter_map(|(&id, object)| object.instance.is_none().then_some(id))
+            .collect(),
+        _ => return Err("choose objects or all:true".into()),
+    };
+    if targets.is_empty() {
+        return Err("at least one master object is required".into());
+    }
+
+    let mut seen = BTreeSet::new();
+    for &id in &targets {
+        let object = mesh.objects.get(&id).ok_or("unknown object")?;
+        if object.instance.is_some() {
+            return Err("edit the master to change linked vertex color space".into());
+        }
+        if !seen.insert(id) {
+            return Err("objects must be distinct".into());
+        }
+    }
+    for id in &targets {
+        mesh.objects.get_mut(id).unwrap().vertex_color_space = space;
+    }
+    Ok(json!({"objects":targets,"space":space}))
+}
+
 pub(super) fn edit(mesh: &mut Mesh, command: &str, request: &Value) -> Result<Value, String> {
     let object = request
         .get("object")

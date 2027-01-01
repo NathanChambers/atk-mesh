@@ -119,12 +119,8 @@ fn offline_build(workspace: &Path, output: &Path, request: Value) -> Result<(), 
     let mut result = json!({"commands":count,"revision":document.revision(),"bytes":bytes.len()});
     let description = intent.as_deref().filter(|text| !text.is_empty());
     if let Some(description) = description {
-        let mut session = atk_mesh::session::Session::open_workspace(workspace.to_owned())?;
-        let reply = session.execute(json!({"command":"intent","description":description}));
-        if reply["ok"] != true {
-            return Err(reply.to_string().into());
-        }
-        result["modelling_intent"] = reply["result"]["description"].clone();
+        atk_mesh::session::Session::save_build_intent(workspace, description)?;
+        result["modelling_intent"] = json!(description);
     } else {
         result["brief_advice"] = json!({"kind":"missing_brief","message":"Infer the finished asset from the request. Save a subject-specific intent for review or handoff."});
     }

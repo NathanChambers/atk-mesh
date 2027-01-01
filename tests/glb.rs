@@ -269,6 +269,9 @@ fn import_keeps_paint_and_uv_corners_under_reflection() {
     assert!(receipt["warnings"].to_string().contains("non-opaque alpha"));
 
     let mesh = &result["mesh"];
+    assert_eq!(mesh["objects"]["2"]["vertex_color_space"], "linear");
+    assert_eq!(mesh["objects"]["3"]["vertex_color_space"], "linear");
+    assert!(mesh["objects"]["1"].get("vertex_color_space").is_none());
     assert_eq!(mesh["faces"]["7"], json!([9,11,10]));
     assert_eq!(mesh["uvs"]["7"], json!({"9":[0.0,1.0],"10":[1.0,1.0],"11":[0.0,0.0]}));
     assert_eq!(mesh["uvs"]["8"]["14"], json!([0.0,0.0]));

@@ -21,6 +21,91 @@ fn image(value: &Value) -> (usize, Vec<u8>) {
     (info.width as usize, pixels)
 }
 
+fn center_rgb(doc: &mut Document, mode: &str) -> [u8; 3] {
+    let capture = doc.execute(json!({"command":"capture","mode":mode,"yaw":0,"pitch":0,"zoom":200,"width":128,"height":128})).unwrap();
+    let (width, pixels) = image(&capture);
+    let center = (64 * width + 64) * 3;
+    pixels[center..center + 3].try_into().unwrap()
+}
+
+#[test]
+fn linear_paint_changes_interpretation_without_changing_samples_or_glb() {
+    let mut doc = Document::default();
+    doc.execute(json!({"command":"vertex_color_set","object":1,"color":[0.5,0.5,0.5]})).unwrap();
+    let glb = doc.execute(json!({"command":"export","format":"glb"})).unwrap();
+    assert_eq!(center_rgb(&mut doc, "vertex_colors"), [128; 3]);
+    assert_eq!(center_rgb(&mut doc, "material"), [255, 0, 255]);
+
+    doc.execute(json!({"command":"vertex_color_space","all":true,"space":"linear"})).unwrap();
+    assert_eq!(center_rgb(&mut doc, "vertex_colors"), [188; 3]);
+    let untextured = center_rgb(&mut doc, "material");
+    assert_ne!(untextured, [255, 0, 255]);
+    assert_eq!(doc.execute(json!({"command":"export","format":"glb"})).unwrap(), glb);
+
+    let saved = doc.execute(json!({"command":"save"})).unwrap();
+    assert_eq!(saved["mesh"]["vertex_colors"]["1"], json!([0.5,0.5,0.5]));
+    doc.execute(json!({"command":"undo"})).unwrap();
+    assert_eq!(center_rgb(&mut doc, "vertex_colors"), [128; 3]);
+    doc.execute(json!({"command":"redo"})).unwrap();
+    assert_eq!(center_rgb(&mut doc, "vertex_colors"), [188; 3]);
+
+    front_uvs(&mut doc);
+    let white = base64::encode(&[255; 4]);
+    doc.execute(json!({"command":"texture_define","name":"white","width":1,"height":1,"rgba_base64":white})).unwrap();
+    doc.execute(json!({"command":"texture_assign","faces":[2],"texture":"white"})).unwrap();
+    assert_eq!(center_rgb(&mut doc, "material"), untextured);
+    doc.execute(json!({"command":"vertex_color_space","objects":[1],"space":"display"})).unwrap();
+    let srgb = 0.7353569830524495;
+    doc.execute(json!({"command":"vertex_color_set","object":1,"color":[srgb,srgb,srgb]})).unwrap();
+    assert_eq!(center_rgb(&mut doc, "material"), untextured);
+}
+
+#[test]
+fn mixed_paint_spaces_remain_explicit_when_combining_objects() {
+    let mut doc = Document::default();
+    doc.execute(json!({"command":"object_duplicate","object":1,"name":"Other","value":[4,0,0]})).unwrap();
+    doc.execute(json!({"command":"vertex_color_space","objects":[1],"space":"linear"})).unwrap();
+    let query = json!({"command":"query_mesh","kind":"objects","fields":["vertex_color_space"]});
+    let list = doc.execute(query).unwrap();
+    assert_eq!(list["items"][0]["vertex_color_space"], "linear");
+    assert_eq!(list["items"][1]["vertex_color_space"], "display");
+
+    let before = doc.execute(json!({"command":"save"})).unwrap();
+    let join = json!({"command":"object_join","target":1,"objects":[2]});
+    let subdivide = json!({"command":"subdivision_surface","source":1,"object":2,"mode":"append"});
+    assert!(doc.execute(join.clone()).unwrap_err().contains("color spaces"));
+    assert!(doc.execute(subdivide).unwrap_err().contains("color spaces"));
+    assert_eq!(doc.execute(json!({"command":"save"})).unwrap(), before);
+    doc.execute(json!({"command":"vertex_color_space","objects":[2],"space":"linear"})).unwrap();
+    doc.execute(join).unwrap();
+}
+
+#[test]
+fn retagging_is_scoped_atomic_and_linked() {
+    let mut doc = Document::default();
+    doc.execute(json!({"command":"object_instance","object":1,"name":"linked","value":[4,0,0]})).unwrap();
+    doc.execute(json!({"command":"object_duplicate","object":1,"name":"independent","value":[8,0,0]})).unwrap();
+    let before = doc.execute(json!({"command":"save"})).unwrap();
+    for invalid in [
+        json!({"objects":[1,99],"space":"linear"}),
+        json!({"objects":[1,2],"space":"linear"}),
+        json!({"objects":[1,1],"space":"linear"}),
+        json!({"objects":[1],"all":true,"space":"linear"}),
+        json!({"all":true,"space":"unknown"}),
+        json!({"space":"linear"}),
+    ] {
+        let mut request = invalid;
+        request["command"] = json!("vertex_color_space");
+        assert!(doc.execute(request).is_err());
+        assert_eq!(doc.execute(json!({"command":"save"})).unwrap(), before);
+    }
+    doc.execute(json!({"command":"vertex_color_space","objects":[1],"space":"linear"})).unwrap();
+    let list = doc.execute(json!({"command":"query_mesh","kind":"objects"})).unwrap();
+    assert_eq!(list["items"][0]["vertex_color_space"], "linear");
+    assert_eq!(list["items"][1]["vertex_color_space"], "linear");
+    assert_eq!(list["items"][2]["vertex_color_space"], "display");
+}
+
 #[test]
 fn exact_corner_values_allow_seams_and_transactional_experimentation() {
     let mut document = Document::default();

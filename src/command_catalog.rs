@@ -143,6 +143,9 @@ pub fn primitive_commands(query: &str) -> Vec<&'static str> {
     if general || has(&["pipe", "tube", "cable", "hose", "wire"]) {
         commands.push("sweep");
     }
+    if has(&["linear", "gamma", "srgb"]) || lower.contains("color space") || lower.contains("colour space") {
+        commands.push("vertex_color_space");
+    }
     if !has(&["material", "texture", "shader", "clear", "query", "shade"]) && has(&["paint", "painting", "color", "colour", "colors", "colours", "colored", "coloured"]) {
         commands.push("vertex_color_set");
     }

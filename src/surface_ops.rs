@@ -24,7 +24,12 @@ pub(super) fn edges(
 }
 
 pub(super) fn boundaries(mesh: &Mesh, object: Option<u64>) -> (Vec<Vec<u64>>, Vec<u64>) {
-    let edges = edges(mesh, object);
+    boundaries_from_edges(edges(mesh, object))
+}
+
+pub(super) fn boundaries_from_edges(
+    edges: BTreeMap<(u64, u64), Vec<(u64, u64, u64)>>,
+) -> (Vec<Vec<u64>>, Vec<u64>) {
     let mut adjacency = BTreeMap::<u64, Vec<u64>>::new();
     let mut remaining = BTreeSet::new();
     for ((a, b), incident) in edges {

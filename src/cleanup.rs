@@ -23,6 +23,9 @@ pub(super) fn join(mesh: &mut Mesh, request: &Value) -> Result<Value, String> {
     involved.insert(target);
     for id in &involved {
         let object = mesh.objects.get(id).ok_or("unknown source object")?;
+        if object.vertex_color_space != destination.vertex_color_space {
+            return Err("object_join requires matching vertex color spaces. Check vertex_color_space before joining.".into());
+        }
         if object.instance.is_some()
             || mesh.objects.values().any(|other| {
                 other
@@ -203,8 +206,10 @@ pub(super) fn separate(mesh: &mut Mesh, request: &Value) -> Result<Value, String
                 return Err("part faces must belong to source and cannot overlap".into());
             }
         }
-        mesh.objects.get_mut(&destination).unwrap().smooth_angle = object.smooth_angle;
-        mesh.objects.get_mut(&destination).unwrap().area_weighted = object.area_weighted;
+        let part = mesh.objects.get_mut(&destination).unwrap();
+        part.smooth_angle = object.smooth_angle;
+        part.area_weighted = object.area_weighted;
+        part.vertex_color_space = object.vertex_color_space;
         for collection in mesh.collections.values_mut() {
             if collection.objects.contains(&source) {
                 collection.objects.insert(destination);

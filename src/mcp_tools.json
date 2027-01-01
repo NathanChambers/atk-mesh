@@ -1295,7 +1295,7 @@
       },
       {
         "name": "import_glb",
-        "description": "Append editable static GLB 2.0 triangles from a workspace path. Retain TEXCOORD_0 and COLOR_0 RGB. Report dropped non-opaque alpha. Source normals are recomputed and materials and textures are omitted.",
+        "description": "Append editable static GLB 2.0 triangles from a workspace path. Retain TEXCOORD_0 and COLOR_0 RGB. Imported vertex paint uses linear RGB. Report dropped non-opaque alpha. Source normals are recomputed and materials and textures are omitted.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2732,7 +2732,7 @@
           "type": "object",
           "properties": {
             "response":{"enum":["compact","full"]},
-            "fields":{"type":"array","minItems":1,"items":{"enum":["id","name","vertex_count","face_count","bounds","origin","master_object"]},"description":"Object records always include id."},
+            "fields":{"type":"array","minItems":1,"items":{"enum":["id","name","vertex_count","face_count","bounds","origin","master_object","vertex_color_space"]},"description":"Object records always include id."},
             "if_revision": {"type":"integer","description":"For objects, return unchanged when this same-session query is cached at this revision."},
             "collection": {},
             "ids": {
@@ -4666,6 +4666,20 @@
           "type": "object",
           "properties": {},
           "additionalProperties": false
+        }
+      },
+      {
+        "name": "vertex_color_space",
+        "description": "Interpret existing RGB samples as linear (GLB COLOR_0) or display (legacy Mesh). Select master objects or all:true. Linked copies follow. Stored colors and GLB values stay unchanged.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "space": {"enum": ["linear", "display"], "type": "string"},
+            "objects": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "uniqueItems": true},
+            "all": {"type": "boolean", "const": true}
+          },
+          "required": ["space"],
+          "oneOf": [{"required": ["objects"]}, {"required": ["all"]}]
         }
       },
       {

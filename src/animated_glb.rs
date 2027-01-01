@@ -1,6 +1,6 @@
 use crate::{Mesh, geometry::{add, sub, mul, cross, dot}, normals, rig::Interpolation};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Default)]
 struct Buffer {
@@ -248,18 +248,29 @@ pub(super) fn export(mesh: &Mesh, visibility: &crate::render::CaptureVisibility,
     if !mesh.motion.empty() && merge.is_some(){return Err("merge rigid parts before animation".into())}
     let mut rigid_nodes=BTreeMap::new();
     let normals = normals::corners(mesh);
-    for group in crate::export_groups::groups(mesh,visibility,merge)? {
+    let groups = crate::export_groups::groups(mesh, visibility, merge)?;
+    let mut batches = vec![BTreeMap::<Option<&str>, Vec<_>>::new(); groups.len()];
+    let mut owners = HashMap::new();
+    for (index, group) in groups.iter().enumerate() {
+        for (_, object) in &group.members {
+            owners.extend(object.vertices.iter().map(|&vertex| (vertex, index)));
+        }
+    }
+
+    // Every face belongs to one object. Scan in face ID order even when a group merges objects.
+    for (face_id, face) in &mesh.faces {
+        let Some(&index) = owners.get(&face[0]) else { continue };
+        let name = mesh.face_textures.get(face_id).map(String::as_str);
+        let binding = name.filter(|_| crate::uv::complete(mesh, *face_id));
+        batches[index].entry(binding).or_default().push((face_id, face));
+    }
+    drop(owners);
+
+    for (group, batch) in groups.into_iter().zip(batches) {
         let object = group.members[0].1;
         let name = group.name;
-        let vertices = group.vertices();
-        let mut groups = BTreeMap::<Option<&str>, Vec<_>>::new();
-        for (face_id, face) in mesh.faces.iter().filter(|(_, face)| vertices.contains(&face[0])) {
-            let name = mesh.face_textures.get(face_id).map(String::as_str);
-            let binding = name.filter(|_| crate::uv::complete(mesh, *face_id));
-            groups.entry(binding).or_default().push((face_id, face));
-        }
         let mut primitives = Vec::new();
-        for (texture, faces) in groups {
+        for (texture, faces) in batch {
             let mut positions = Vec::new();
             let mut shading = Vec::new();
             let mut uv = Vec::new();

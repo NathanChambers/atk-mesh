@@ -495,6 +495,14 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
     let corner_normals = crate::normals::corners(mesh);
     let curvature = (options.mode == Mode::Curvature).then(|| crate::appearance_tools::curvature_colors(mesh));
     let vertex_colors = curvature.as_ref().unwrap_or(&mesh.vertex_colors);
+    let mut linear_vertices = BTreeSet::new();
+    if matches!(options.mode, Mode::VertexColors | Mode::LitVertexColors | Mode::Textured | Mode::Material) {
+        for object in mesh.objects.values() {
+            if object.vertex_color_space == crate::objects::VertexColorSpace::Linear {
+                linear_vertices.extend(object.vertices.iter().copied());
+            }
+        }
+    }
     let materials: BTreeMap<_, _> = if options.mode == Mode::Material {
         mesh.textures
             .iter()
@@ -527,6 +535,7 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
     let mut nonplanar_sample = Vec::new();
     for (index, (id, face)) in mesh.faces.iter().enumerate() {
         let complete_uv = crate::uv::complete(mesh, *id);
+        let linear_paint = linear_vertices.contains(&face[0]);
         let texture = if options.mode == Mode::Textured {
             mesh.face_textures
                 .get(id)
@@ -677,12 +686,19 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                                 })
                                 .sum()
                         });
+                        // Interpolate linear samples before converting them for display.
+                        let paint = if linear_paint && matches!(options.mode, Mode::VertexColors | Mode::Textured) {
+                            paint.map(crate::material::srgb)
+                        } else {
+                            paint
+                        };
                         if matches!(options.mode, Mode::VertexColors | Mode::Curvature) {
                             return Some(paint
                                 .map(|channel| (channel * 255.0).round().clamp(0.0, 255.0) as u8));
                         }
                         let lit_paint = options.mode == Mode::LitVertexColors;
-                        let uv = if lit_paint {
+                        let untextured_linear = linear_paint && options.mode == Mode::Material && material.is_none();
+                        let uv = if lit_paint || untextured_linear {
                             [0.0; 2]
                         } else if complete_uv {
                             std::array::from_fn(|axis| {
@@ -716,6 +732,7 @@ fn capture_image(mesh: &Mesh, view: &View, options: &Options, depths: Option<&mu
                                 uv,
                                 lod,
                                 paint,
+                                linear_paint,
                                 smooth,
                                 tangent_frame,
                                 toward,
